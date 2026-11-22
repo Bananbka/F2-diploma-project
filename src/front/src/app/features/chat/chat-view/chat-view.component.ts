@@ -57,6 +57,7 @@ import { ContextMenuItem } from '../../../shared/ui/context-menu/context-menu.mo
 import { ContextMenuService } from '../../../shared/ui/context-menu/context-menu.service';
 import { DismissStackService } from '../../../shared/ui/dismiss/dismiss-layer.service';
 import { DismissOnEscapeDirective } from '../../../shared/ui/dismiss/dismiss-on-escape.directive';
+import { HelpTipComponent } from '../../../shared/ui/help-tip/help-tip.component';
 import { SkeletonComponent } from '../../../shared/ui/skeleton/skeleton.component';
 import { SkeletonRegionComponent } from '../../../shared/ui/skeleton/skeleton-region.component';
 import { avatarKindFor, DELETED_USER_LABEL } from '../../../shared/utils/display';
@@ -82,7 +83,7 @@ export const NOTICE_MS = 7000;
 
 @Component({
     selector: 'app-chat-view',
-    imports: [SkeletonComponent, SkeletonRegionComponent, NgTemplateOutlet, 
+    imports: [HelpTipComponent, SkeletonComponent, SkeletonRegionComponent, NgTemplateOutlet, 
         DismissOnEscapeDirective,
         LucideAngularModule,
         AvatarComponent,

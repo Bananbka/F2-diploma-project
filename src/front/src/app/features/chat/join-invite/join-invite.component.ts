@@ -9,6 +9,7 @@ import { ChatApiService } from '../../../core/services/chat-api.service';
 import { ChatStoreService } from '../../../core/services/chat-store.service';
 import { AvatarComponent } from '../../../shared/ui/avatar/avatar.component';
 import { BrandLogoComponent } from '../../../shared/ui/brand-logo/brand-logo.component';
+import { HelpTipComponent } from '../../../shared/ui/help-tip/help-tip.component';
 import { SkeletonComponent } from '../../../shared/ui/skeleton/skeleton.component';
 import { SkeletonRegionComponent } from '../../../shared/ui/skeleton/skeleton-region.component';
 import { avatarKindFor } from '../../../shared/utils/display';
@@ -21,7 +22,7 @@ import { avatarKindFor } from '../../../shared/utils/display';
  */
 @Component({
     selector: 'app-join-invite',
-    imports: [SkeletonComponent, SkeletonRegionComponent, LucideAngularModule, AvatarComponent, BrandLogoComponent],
+    imports: [HelpTipComponent, SkeletonComponent, SkeletonRegionComponent, LucideAngularModule, AvatarComponent, BrandLogoComponent],
     templateUrl: './join-invite.component.html',
     styleUrl: './join-invite.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,

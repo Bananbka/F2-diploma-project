@@ -9,6 +9,7 @@ import { applyServerErrors, errorTextFor } from '../../../shared/forms/server-er
 import { AvatarComponent } from '../../../shared/ui/avatar/avatar.component';
 import { AvatarCropperComponent } from '../../../shared/ui/avatar-cropper/avatar-cropper.component';
 import { EmojiButtonComponent } from '../../../shared/ui/emoji-field/emoji-button.component';
+import { HelpTipComponent } from '../../../shared/ui/help-tip/help-tip.component';
 import { SettingsService } from '../settings.service';
 
 /**
@@ -21,7 +22,7 @@ import { SettingsService } from '../settings.service';
  */
 @Component({
     selector: 'app-profile',
-    imports: [ReactiveFormsModule, LucideAngularModule, AvatarComponent, AvatarCropperComponent, EmojiButtonComponent],
+    imports: [HelpTipComponent, ReactiveFormsModule, LucideAngularModule, AvatarComponent, AvatarCropperComponent, EmojiButtonComponent],
     templateUrl: './profile.component.html',
     styleUrl: './profile.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,

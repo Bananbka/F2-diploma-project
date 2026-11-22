@@ -9,6 +9,7 @@ import { IdentityMismatchError } from '../../../core/services/crypto-errors';
 import { UnlockStage } from '../../../core/services/key-store.service';
 import { SessionService } from '../../../core/services/session.service';
 import { BrandMarkComponent } from '../../../shared/ui/brand-mark/brand-mark.component';
+import { HelpTipComponent } from '../../../shared/ui/help-tip/help-tip.component';
 import { signOutTo } from '../sign-out';
 import { SignOutActionComponent } from '../sign-out-action/sign-out-action.component';
 
@@ -31,7 +32,7 @@ const STAGES: Record<UnlockStage, StageView> = {
 
 @Component({
     selector: 'app-unlock',
-    imports: [BrandMarkComponent, ReactiveFormsModule, LucideAngularModule, SignOutActionComponent],
+    imports: [HelpTipComponent, BrandMarkComponent, ReactiveFormsModule, LucideAngularModule, SignOutActionComponent],
     templateUrl: './unlock.component.html',
     styleUrl: './unlock.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,

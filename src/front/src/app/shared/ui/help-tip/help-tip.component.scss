@@ -1,0 +1,89 @@
+:host {
+    display: inline-flex;
+    flex-shrink: 0;
+    vertical-align: middle;
+}
+
+.trigger {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.25rem;
+    height: 1.25rem;
+    padding: 0;
+    background: none;
+    border: none;
+    border-radius: 50%;
+    // Inside a message bubble the bubble's own muted colour is the right one.
+    color: var(--bubble-muted, var(--muted-foreground));
+    cursor: pointer;
+
+    // A finger-sized target without making the icon any bigger or moving its neighbours.
+    &::after {
+        position: absolute;
+        inset: -0.5rem;
+        content: '';
+    }
+
+    &:hover,
+    &[aria-expanded='true'] {
+        color: var(--primary);
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--primary);
+        outline-offset: 1px;
+    }
+
+    lucide-icon {
+        width: 1rem;
+        height: 1rem;
+    }
+}
+
+// Placed by script (left, top, width). The `popover` attribute brings UA rules (inset, margin, border,
+// overflow) that are reset here; browsers without the Popover API just see a fixed box.
+.pop {
+    position: fixed;
+    inset: auto;
+    box-sizing: border-box;
+    max-width: calc(100vw - 1rem);
+    margin: 0;
+    padding: 0.75rem 0.875rem;
+    overflow-wrap: anywhere;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 12px 32px rgb(0 0 0 / 50%);
+    color: var(--foreground);
+    font-size: 0.8125rem;
+    font-weight: 400;
+    line-height: 1.5;
+    text-align: left;
+    text-transform: none;
+    letter-spacing: normal;
+}
+
+.pop-text {
+    margin: 0;
+}
+
+.learn {
+    margin: 0.5rem 0 0;
+    padding: 0.25rem 0;
+    background: none;
+    border: none;
+    color: var(--primary);
+    font-size: 0.8125rem;
+    cursor: pointer;
+
+    &:hover {
+        text-decoration: underline;
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--primary);
+        outline-offset: 2px;
+    }
+}

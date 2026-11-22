@@ -13,6 +13,7 @@ import { KeyStoreService } from '../../../core/services/key-store.service';
 import { SessionService } from '../../../core/services/session.service';
 import { TrustStoreService } from '../../../core/services/trust-store.service';
 import { AvatarComponent } from '../../../shared/ui/avatar/avatar.component';
+import { HelpTipComponent } from '../../../shared/ui/help-tip/help-tip.component';
 import { SkeletonComponent } from '../../../shared/ui/skeleton/skeleton.component';
 import { SkeletonRegionComponent } from '../../../shared/ui/skeleton/skeleton-region.component';
 import { rosterMatchesMembers } from '../roster-commitment';
@@ -36,7 +37,7 @@ export const STATUS_LABELS: Record<MemberKeyStatus, string> = {
  */
 @Component({
     selector: 'app-encryption-panel',
-    imports: [SkeletonComponent, SkeletonRegionComponent, LucideAngularModule, AvatarComponent],
+    imports: [HelpTipComponent, SkeletonComponent, SkeletonRegionComponent, LucideAngularModule, AvatarComponent],
     templateUrl: './encryption-panel.component.html',
     styleUrl: './encryption-panel.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,

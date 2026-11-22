@@ -22,8 +22,11 @@
     </div>
 
     <p class="muted">
-        Your browser will ask for permission. Your position is sent once, end-to-end encrypted, to this chat's members.
-        It is not tracked or updated afterwards.
+        Pick any place: search, tap the map or type coordinates. It is sent once, end-to-end encrypted, to this chat's
+        members, and is not tracked or updated afterwards.
+    </p>
+    <p class="muted note">
+        Map tiles and searches go through this server to OpenStreetMap; the location you send is end-to-end encrypted.
     </p>
 
     @if (blockedReason(); as reason) {
@@ -35,6 +38,152 @@
         </p>
     }
 
+    <div class="search">
+        <label
+            class="field"
+            for="location-search"
+        >
+            <span>Search for a place</span>
+        </label>
+        <div class="search-box">
+            <lucide-icon
+                class="search-icon"
+                [img]="searchIcon"
+            />
+            <input
+                id="location-search"
+                type="search"
+                role="combobox"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="Name or address"
+                aria-autocomplete="list"
+                aria-controls="location-results"
+                [attr.aria-expanded]="listOpen()"
+                [attr.aria-activedescendant]="activeIndex() >= 0 ? 'location-result-' + activeIndex() : null"
+                [value]="query()"
+                (input)="onQueryInput($any($event.target).value)"
+                (keydown)="onSearchKeydown($event)"
+            />
+        </div>
+
+        @if (listOpen()) {
+            <ul
+                id="location-results"
+                class="results"
+                role="listbox"
+                aria-label="Search results"
+            >
+                @for (place of results(); track $index) {
+                    <li
+                        role="option"
+                        class="result"
+                        [id]="'location-result-' + $index"
+                        [class.is-active]="$index === activeIndex()"
+                        [attr.aria-selected]="$index === activeIndex()"
+                        (mousedown)="$event.preventDefault()"
+                        (click)="selectResult(place)"
+                    >
+                        <lucide-icon [img]="pinIcon" />
+                        <span class="result-text">
+                            <span class="result-title">{{ place.title }}</span>
+                            <span class="result-address">{{ place.address }}</span>
+                        </span>
+                    </li>
+                }
+            </ul>
+        }
+
+        <p
+            class="muted status"
+            role="status"
+        >
+            @switch (searchState()) {
+                @case ('loading') {
+                    Searching…
+                }
+                @case ('done') {
+                    @if (results().length === 0) {
+                        No places found. Try another name or tap the map.
+                    } @else {
+                        {{ results().length }} {{ results().length === 1 ? 'place' : 'places' }} found.
+                    }
+                }
+            }
+        </p>
+        @if (searchError(); as message) {
+            <p
+                class="error"
+                role="alert"
+            >
+                {{ message }}
+            </p>
+        }
+    </div>
+
+    <!-- Deferred so the map component, and with it Leaflet's stylesheet, stays out of the initial bundle. -->
+    @defer (on immediate) {
+        <app-map-view
+            class="map"
+            [point]="point()"
+            [pickable]="true"
+            [label]="label() || null"
+            (picked)="onMapPick($event)"
+        />
+    } @placeholder {
+        <div class="map-placeholder"></div>
+    }
+    <p class="muted hint">
+        Tap the map or drag the pin to choose a place. With the keyboard, focus the map, move it with the arrow keys and
+        press Enter to drop the pin at its centre.
+    </p>
+
+    <div class="coords-row">
+        <label class="field">
+            <span>Coordinates</span>
+            <input
+                type="text"
+                inputmode="decimal"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="50.4501, 30.5234"
+                [attr.aria-invalid]="coordError() ? 'true' : null"
+                [attr.aria-describedby]="coordError() ? 'location-coord-error' : null"
+                [value]="coordText()"
+                (input)="onCoordInput($any($event.target).value)"
+            />
+        </label>
+        @if (coordError(); as message) {
+            <p
+                id="location-coord-error"
+                class="error"
+                role="alert"
+            >
+                {{ message }}
+            </p>
+        }
+    </div>
+
+    <div class="locate">
+        <button
+            type="button"
+            class="btn"
+            [disabled]="locating()"
+            (click)="locate()"
+        >
+            <lucide-icon [img]="locateIcon" />
+            {{ locating() ? 'Finding your position…' : 'Use my current location' }}
+        </button>
+        @if (geoError(); as message) {
+            <p
+                class="error"
+                role="alert"
+            >
+                {{ message }}
+            </p>
+        }
+    </div>
+
     @if (error(); as message) {
         <p
             class="error"
@@ -44,7 +193,7 @@
         </p>
     }
 
-    @if (phase() === 'ready' && coordinates(); as coords) {
+    @if (coordinates(); as coords) {
         <div
             class="preview"
             aria-live="polite"
@@ -52,55 +201,31 @@
             <lucide-icon [img]="pinIcon" />
             <div>
                 <p class="coords">{{ coords }}</p>
-                @if (fix()!.accuracy !== null) {
-                    <p class="muted">Accurate to about {{ fix()!.accuracy!.toFixed(0) }} m</p>
+                @if (accuracy() !== null) {
+                    <p class="muted">Accurate to about {{ accuracy()!.toFixed(0) }} m</p>
                 }
             </div>
         </div>
 
         <label class="field">
-            <span>Label (optional)</span>
+            <span>Title (optional)</span>
             <input
                 type="text"
                 [attr.maxlength]="labelMax"
                 [value]="label()"
-                (input)="label.set($any($event.target).value)"
+                (input)="onLabelInput($any($event.target).value)"
             />
         </label>
     }
 
     <div class="actions">
-        @if (phase() === 'ready') {
-            <button
-                type="button"
-                class="btn"
-                (click)="locate()"
-            >
-                Locate again
-            </button>
-            <button
-                type="button"
-                class="btn is-primary"
-                [disabled]="!canSend()"
-                (click)="send()"
-            >
-                Send
-            </button>
-        } @else {
-            <button
-                type="button"
-                class="btn is-primary"
-                [disabled]="phase() === 'locating'"
-                (click)="locate()"
-            >
-                {{
-                    phase() === 'locating'
-                        ? 'Finding your position…'
-                        : phase() === 'error'
-                          ? 'Try again'
-                          : 'Use my current location'
-                }}
-            </button>
-        }
+        <button
+            type="button"
+            class="btn is-primary"
+            [disabled]="!canSend()"
+            (click)="send()"
+        >
+            Send
+        </button>
     </div>
 </div>

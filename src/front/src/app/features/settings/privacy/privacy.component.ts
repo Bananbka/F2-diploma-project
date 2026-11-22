@@ -14,6 +14,7 @@ import { Router } from '@angular/router';
 import { AlertTriangle, LucideAngularModule, UserX } from 'lucide-angular';
 
 import { SessionService } from '../../../core/services/session.service';
+import { HelpTipComponent } from '../../../shared/ui/help-tip/help-tip.component';
 import { SettingsService } from '../settings.service';
 
 /**
@@ -25,7 +26,7 @@ import { SettingsService } from '../settings.service';
  */
 @Component({
     selector: 'app-privacy',
-    imports: [ReactiveFormsModule, LucideAngularModule],
+    imports: [HelpTipComponent, ReactiveFormsModule, LucideAngularModule],
     templateUrl: './privacy.component.html',
     styleUrl: './privacy.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,

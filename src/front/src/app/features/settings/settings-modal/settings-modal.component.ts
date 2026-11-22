@@ -13,6 +13,7 @@ import {
 import {
     ArrowLeft,
     ChevronRight,
+    CircleHelp,
     FolderCog,
     Lock,
     LucideAngularModule,
@@ -23,6 +24,7 @@ import {
     X,
 } from 'lucide-angular';
 
+import { HelpService } from '../../../core/help/help.service';
 import { SessionService } from '../../../core/services/session.service';
 import { trapTab } from '../../../shared/ui/focus-trap';
 import { StickerPackManagerComponent } from '../../chat/stickers/sticker-pack-manager/sticker-pack-manager.component';
@@ -71,6 +73,7 @@ const TAB_ICONS = {
 export class SettingsModalComponent {
     protected readonly settings = inject(SettingsService);
     private readonly session = inject(SessionService);
+    private readonly helpCentre = inject(HelpService);
 
     private readonly dialog = viewChild.required<ElementRef<HTMLElement>>('dialog');
     private readonly tablist = viewChild.required<ElementRef<HTMLElement>>('tablist');
@@ -80,6 +83,7 @@ export class SettingsModalComponent {
     readonly narrow = signal(window.matchMedia(NARROW_QUERY).matches);
 
     readonly closeIcon = X;
+    readonly helpIcon = CircleHelp;
     readonly backIcon = ArrowLeft;
     readonly chevronIcon = ChevronRight;
 
@@ -109,7 +113,8 @@ export class SettingsModalComponent {
         // Escape works wherever focus is while the dialog is open, not only inside the card. Inner
         // layers stop or prevent the event first, so this only sees what is meant for the dialog.
         const onDocumentKeydown = (event: KeyboardEvent) => {
-            if (event.key === 'Escape' && !event.defaultPrevented) {
+            // The help centre opens over this dialog and answers Escape first.
+            if (event.key === 'Escape' && !event.defaultPrevented && !this.helpCentre.isOpen()) {
                 event.preventDefault();
                 this.close();
             }
@@ -130,6 +135,10 @@ export class SettingsModalComponent {
 
     close(): void {
         void this.settings.requestClose();
+    }
+
+    openHelp(): void {
+        this.helpCentre.open(null, this.dialog().nativeElement);
     }
 
     backToList(): void {

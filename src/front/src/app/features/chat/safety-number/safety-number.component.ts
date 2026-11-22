@@ -9,6 +9,7 @@ import { KeyStoreService } from '../../../core/services/key-store.service';
 import { SessionService } from '../../../core/services/session.service';
 import { safetyDigits } from '../../../core/services/trust-keys';
 import { TrustState, TrustStoreService } from '../../../core/services/trust-store.service';
+import { HelpTipComponent } from '../../../shared/ui/help-tip/help-tip.component';
 import { SkeletonComponent } from '../../../shared/ui/skeleton/skeleton.component';
 import { SkeletonRegionComponent } from '../../../shared/ui/skeleton/skeleton-region.component';
 import { safetyNumberGroups } from '../../../shared/utils/display';
@@ -30,7 +31,7 @@ export function classifySafetyError(error: unknown): SafetyFailure {
 
 @Component({
     selector: 'app-safety-number',
-    imports: [SkeletonComponent, SkeletonRegionComponent, LucideAngularModule],
+    imports: [HelpTipComponent, SkeletonComponent, SkeletonRegionComponent, LucideAngularModule],
     templateUrl: './safety-number.component.html',
     styleUrl: './safety-number.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,

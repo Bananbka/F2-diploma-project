@@ -8,6 +8,7 @@ import { DirectoryService } from '../../../core/services/directory.service';
 import { contentOf, DecryptedMessage } from '../../../core/services/message.service';
 import { PollStoreService } from '../../../core/services/poll-store.service';
 import { SessionService } from '../../../core/services/session.service';
+import { HelpTipComponent } from '../../../shared/ui/help-tip/help-tip.component';
 
 /** Voter names listed under an option before collapsing into "+N". */
 const VISIBLE_VOTERS = 4;
@@ -24,7 +25,7 @@ const MAX_TIMER_MS = 2_147_000_000;
  */
 @Component({
     selector: 'app-poll-card',
-    imports: [LucideAngularModule],
+    imports: [HelpTipComponent, LucideAngularModule],
     templateUrl: './poll-card.component.html',
     styleUrl: './poll-card.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,

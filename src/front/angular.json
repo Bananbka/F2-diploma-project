@@ -43,7 +43,8 @@
               ]
             },
             "allowedCommonJsDependencies": [
-              "qrcode"
+              "qrcode",
+              "leaflet"
             ],
             "scripts": []
           },

@@ -30,8 +30,9 @@
         <div>
             <p class="status-title">Signed, not encrypted</p>
             <p class="muted">
-                Posts in this channel are signed so you can verify who wrote them, but they are not encrypted: the
-                server and every subscriber can read them.
+                Posts here are signed so you can verify who wrote them, but anyone who can read the channel can read
+                them.
+                <app-help-tip key="channelSigned" />
             </p>
         </div>
     </section>
@@ -55,13 +56,19 @@
                 <p class="status-title">Member set could not be verified</p>
                 <p class="muted">{{ verificationError() }}</p>
             } @else if (memberSetCheck() === false) {
-                <p class="status-title">Member set does not match</p>
+                <p class="status-title">
+                    Member set does not match
+                    <app-help-tip key="memberSet" />
+                </p>
                 <p class="muted">
                     The member list does not match the commitment for the current keys. A device may have been added
                     without the members' knowledge; this client will not distribute keys while that is true.
                 </p>
             } @else if (memberSetCheck() === true) {
-                <p class="status-title">End-to-end encrypted</p>
+                <p class="status-title">
+                    End-to-end encrypted
+                    <app-help-tip key="encryptionStatus" />
+                </p>
                 <p class="muted">The member list matches the commitment for the current keys.</p>
             } @else {
                 <p class="status-title">End-to-end encrypted</p>

@@ -42,7 +42,7 @@ location content.
 | Poll | Show the question, options, counts and percentages derived from the votes (never stored), the user's own choice, and a closed state ("Closed" / "time is up"). Voter names appear only in a public poll; an anonymous poll shows counts only and says, next to the "Anonymous" label: "Anonymous only in the interface: the server knows who voted, and other members' browsers can see it too. This app merely hides it." Votes loading, a failed load (with a Retry button), votes that could not be read ("N votes could not be read") and a truncated list ("Result may be incomplete") are shown as warnings, not footnotes. An edited poll says the author edited it and that earlier votes are not counted. |
 | Poll, own vote | Not counted locally until the server accepted the control message; a failure is shown on the card. |
 | Poll, closing | Offered only to the poll's author, with a confirmation. |
-| Location | A card with rounded coordinates (full precision is kept), optional label and accuracy, and an "Open in map" link (new tab, `noopener noreferrer`). No map tiles, no request to a map provider until the user follows the link. Out-of-range coordinates show "Invalid location". |
+| Location | A card with a map thumbnail (the place pinned on a 3x3 block of tiles, `shared/ui/static-map`, fixed height), the label (title) or "Location", rounded coordinates (full precision is kept), accuracy when it is a GPS fix, and an "Open in Google Maps" link (`https://www.google.com/maps/search/?api=1&query=<lat>,<lng>`, new tab, `noopener noreferrer`, followed only on a click, with a title saying the coordinates are sent to Google). The tiles come from this origin's `/map-tiles/` proxy, never from a third-party host, and are drawn locally: the coordinates live only in the sealed message. While the middle tile loads a skeleton fills the frame; if it cannot be had the frame says "Map preview unavailable" at the same height (the text and the link are still there), so the card never changes size. Tapping the thumbnail opens a larger interactive map (`location-view-dialog`, mounted in the chat shell, read-only). Not offered (plain, non-button thumbnail, no link) during a bulk selection. Out-of-range coordinates show "Invalid location" and no map. See `docs/maps.md`. |
 | Unsupported | "Unsupported message" with the reason (unknown type, newer format, malformed contents, misplaced). **Not** shown as text, and not hidden. |
 | Vote / close | Control messages are **never** a row in the conversation, a preview, an unread count, a forward, or a plain-message export entry. |
 
@@ -53,9 +53,18 @@ carry a sealed payload). The UI offers no edit or forward for a poll or location
 accept an edit from a modified client; see `docs/tech-debt.md` section 11), and the selection bar
 explains why the forward count can be lower than the selection.
 
-The location dialog asks for the position only after an explicit button press, explains denied /
-unavailable / timeout / unsupported outcomes, never retries on its own, and previews the
-coordinates before anything is sent.
+The location dialog shares any place: tap or click the map, drag the pin, press Enter on the focused
+map (drops the pin at its centre; arrow keys pan, +/- zoom), search by name or address (debounced,
+at most 6 results, a listbox with arrow keys / Enter / Escape), or type "lat, lng" (validated, with
+the offending half named). "Use my current location" stays as a quick action: the browser is asked
+only after that button press, denied / unavailable / timeout / unsupported outcomes are shown inline
+and never block the map, search or coordinates, it never retries on its own, and only a GPS fix
+carries an accuracy. The title is optional, prefilled from a search result or "Dropped pin" (a title
+the user typed is never overwritten). Send stays disabled until a valid place is chosen; the place is
+previewed before anything is sent. A one-line note says that tiles and searches go through this
+server to OpenStreetMap and that the location itself is end-to-end encrypted. If the tiles cannot be
+loaded the map is replaced by a panel with the coordinates and the Google Maps link, and a failed or
+rate-limited search says so inline. The payload is unchanged (`label` is the title). See `docs/maps.md`.
 
 ### Export
 
@@ -228,3 +237,13 @@ Pinned-message bar, reply quotes and search results can point at a message older
 - Returns the usual `SuccessResponse[list[MessageResponse]]`, **newest first**, same as `GET /chats/{id}/messages`. The target is always in the list. Up to `limit // 2` newer messages are included; the rest of the budget is older messages, so near the newest end the window is older-heavy and near the oldest end it is shorter.
 - Merge by `_id` with the loaded history (the client already dedups and orders by ObjectId); continue paging older with `before_id` = the oldest `_id` returned. To page newer there is no `after_id`; reload the window or rely on the websocket.
 - Same history floor and control-message exclusion as the plain listing. Errors: 403 if not a participant, 400 `INVALID_ID` for a malformed id, 404 `MESSAGE_NOT_FOUND` for a message that does not exist, is in another chat, is a control message or lies below the caller's history floor (one answer for all, so it cannot be used to probe other chats).
+
+## Help tips and the help centre
+
+Long explanations do not sit in the interface any more: a surface keeps ONE short line and a **help tip** (a "?") that opens the longer text. The text lives in an in-app **help centre**, in English, on the same origin (no gateway or CSP change).
+
+- **Source of truth.** `src/front/src/app/core/help/`: `help-articles.ts` (the articles, as structured data: title, slug, summary, category and blocks of heading / paragraph / list / callout / link, rendered by Angular templates, never as HTML, so nothing is sanitised and an article cannot carry a script or an arbitrary link), `help-article.model.ts` (`HELP_SLUGS`, the only slugs that exist; a typo is a compile error) and `help-topics.ts` (`HELP_TOPICS`, the registry that maps each tip's key to its short text and target article). `docs/help/` points here.
+- **Help tip** (`shared/ui/help-tip`): `<app-help-tip key="devices" />`, or `topic`, `text` and `slug` given directly. A button labelled "Help: <topic>" that opens a `role="tooltip"` popover (`aria-describedby`, `aria-expanded`) on mouse hover, keyboard focus and click or tap. A click or tap pins it; a second one closes it. Escape (consumed, so the dialog behind it stays open), a press outside, scrolling and Tab moving focus away close it. The popover is in the browser's top layer, so a dialog's overflow cannot clip it, and is placed by script inside the viewport (flips above the button when there is no room, never wider than the viewport at 320 px). It holds at most two sentences and a "Learn more" button that opens the help centre on the article.
+- **Help centre** (`features/help`, mounted once in the app root): `/help` and `/help/:slug` open it over the chat shell like the other deep-link dialogs (cancelled from inside the shell, redirected to `/chats` on a cold load, under `authGuard`); the tips open it directly through `HelpService`, so it also works over the unlock screen. Search box (title, summary and body, every word required), articles grouped by category, an article view with a Back button and a close button. An unknown slug shows the index and a toast. Full screen on a phone with the header kept in place (`phone-sheet(full)`). Reachable from the account menu ("Help"), the Settings header and every tip.
+- **What was shortened to one line plus a tip:** Security (the change-password note, devices and prekey, the pointer to safety numbers), Privacy & data, the profile avatar hint, the safety-number notice, the poll anonymity line, the channel notice, the encryption panel's channel and status lines, the join-invite channel tag, the "add member rotates keys" note in chat info, and the unlock hint about reset.
+- **What was deliberately NOT hidden:** every blocking or dangerous warning stays visible and keeps its full text: the key-changed banner and send block, the member-set and roster alarms (chat view, chat info, encryption panel), the safety-number alarms, the account deletion consequences list, the owner-cannot-leave note and the reset consequence on the unlock screen. Some of these gained a tip as an addition, never as a replacement.

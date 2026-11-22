@@ -464,7 +464,7 @@ fallback (and an empty `attachmentKeys`) so an older client shows a readable lin
 | `poll` | `poll: {question, options[], multiple, anonymous, closes_at?}` | question 1-300 chars; 2-10 options of 1-100 chars; `multiple`/`anonymous` booleans; `closes_at` ISO-8601 or null |
 | `poll_vote` | `poll_vote: {poll_id, options[]}` | `poll_id` 24-hex ObjectId of the poll message; 1-10 distinct integer indices in 0-9 (exactly one unless the poll is `multiple`) |
 | `poll_close` | `poll_close: {poll_id}` | as above |
-| `location` | `location: {lat, lon, accuracy?, label?}` | finite numbers rounded to 6 decimals (about 0.1 m), lat in [-90, 90], lon in [-180, 180]; accuracy >= 0; label clamped to 100 chars |
+| `location` | `location: {lat, lon, accuracy?, label?}` | finite numbers rounded to 6 decimals (about 0.1 m), lat in [-90, 90], lon in [-180, 180]; accuracy >= 0; label clamped to 100 chars (the place title the location dialog fills in, or absent) |
 
 **Control messages.** `poll_vote` and `poll_close` are sent with the server-visible `is_control: true`
 and `poll_message_id` (the poll they refer to). The server uses these only to keep them out of

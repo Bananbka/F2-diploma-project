@@ -113,7 +113,10 @@
                     <!-- About people, not keys. One code covers several causes (a different counterpart, a
                          private chat re-labelled, a non-member's device, a roster without your own
                          devices), so the wording says what they share instead of naming one. -->
-                    <p class="alarm-title">This chat doesn't match who it is with — the server may be lying to you</p>
+                    <p class="alarm-title">
+                        This chat doesn't match who it is with — the server may be lying to you
+                        <app-help-tip key="memberSet" />
+                    </p>
                     <p class="alarm-note">
                         What the server now says about this chat's members does not match what this device knows about
                         it: a different person in a private chat, a private chat turned into a group or channel, a
@@ -360,8 +363,8 @@
     @if (showChannelNotice()) {
         <p class="channel-notice">
             <lucide-icon [img]="shieldOffIcon" />
-            Posts here are signed so you can verify who wrote them, but they are
-            <strong>not encrypted</strong> — the server and every subscriber can read them.
+            Posts here are signed, <strong>not encrypted</strong>: the server and every subscriber can read them.
+            <app-help-tip key="channelSigned" />
         </p>
     }
 

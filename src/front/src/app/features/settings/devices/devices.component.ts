@@ -6,6 +6,7 @@ import { firstValueFrom } from 'rxjs';
 import { ChatStoreService } from '../../../core/services/chat-store.service';
 import { CryptoApiService } from '../../../core/services/crypto-api.service';
 import { KeyStoreService } from '../../../core/services/key-store.service';
+import { HelpTipComponent } from '../../../shared/ui/help-tip/help-tip.component';
 import { SkeletonComponent } from '../../../shared/ui/skeleton/skeleton.component';
 import { SkeletonRegionComponent } from '../../../shared/ui/skeleton/skeleton-region.component';
 
@@ -23,7 +24,7 @@ interface DeviceRow {
 /** The device list on the Security tab: revoke a lost device, rotate this device's signed prekey. */
 @Component({
     selector: 'app-devices',
-    imports: [SkeletonComponent, SkeletonRegionComponent, LucideAngularModule, DatePipe],
+    imports: [HelpTipComponent, SkeletonComponent, SkeletonRegionComponent, LucideAngularModule, DatePipe],
     templateUrl: './devices.component.html',
     styleUrl: './devices.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,

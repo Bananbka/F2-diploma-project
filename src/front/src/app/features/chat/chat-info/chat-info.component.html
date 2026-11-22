@@ -310,7 +310,10 @@
                 >
                     <lucide-icon [img]="shieldAlertIcon" />
                     <div>
-                        <p class="alarm-title">The server may be lying to you</p>
+                        <p class="alarm-title">
+                            The server may be lying to you
+                            <app-help-tip key="memberSet" />
+                        </p>
                         <p class="alarm-note">
                             The member list below hashes to a different value than the one committed to this chat's
                             current key epoch. A device may have been added without the members' knowledge, and it would
@@ -466,8 +469,8 @@
                                         <!-- Adding a member rotates the key epoch, so this is not a cosmetic change:
                                              everyone re-mints a chain and the joiner is covered only by the new one. -->
                                         <p class="add-note">
-                                            Adding someone rotates this chat's keys. They will be able to read messages
-                                            sent from now on, but not what came before.
+                                            Adding someone starts new keys; they cannot read earlier messages.
+                                            <app-help-tip key="keyRotation" />
                                         </p>
 
                                         @for (person of addResults(); track person.id) {

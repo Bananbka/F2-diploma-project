@@ -1,8 +1,9 @@
 import { DOCUMENT } from '@angular/common';
 import { ChangeDetectionStrategy, Component, effect, ElementRef, inject, signal, viewChild } from '@angular/core';
 import { Router } from '@angular/router';
-import { KeyRound, LogOut, LucideAngularModule, Settings, User } from 'lucide-angular';
+import { CircleHelp, KeyRound, LogOut, LucideAngularModule, Settings, User } from 'lucide-angular';
 
+import { HelpService } from '../../../core/help/help.service';
 import { SessionService } from '../../../core/services/session.service';
 import { AvatarComponent } from '../../../shared/ui/avatar/avatar.component';
 import { DismissOnEscapeDirective } from '../../../shared/ui/dismiss/dismiss-on-escape.directive';
@@ -24,6 +25,7 @@ export class AccountMenuComponent {
     private readonly session = inject(SessionService);
     private readonly router = inject(Router);
     private readonly settings = inject(SettingsService);
+    private readonly helpCentre = inject(HelpService);
     private readonly document = inject(DOCUMENT);
 
     private readonly root = viewChild.required<ElementRef<HTMLElement>>('root');
@@ -36,6 +38,7 @@ export class AccountMenuComponent {
     readonly keyIcon = KeyRound;
     readonly settingsIcon = Settings;
     readonly logOutIcon = LogOut;
+    readonly helpIcon = CircleHelp;
 
     constructor() {
         // The outside-click listener exists only while the menu is open.
@@ -69,6 +72,12 @@ export class AccountMenuComponent {
         } else {
             this.settings.open(tab, opener);
         }
+    }
+
+    openHelp(): void {
+        const opener = this.trigger().nativeElement;
+        this.menuOpen.set(false);
+        this.helpCentre.open(null, opener);
     }
 
     async signOut(): Promise<void> {

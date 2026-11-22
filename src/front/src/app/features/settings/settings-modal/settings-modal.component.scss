@@ -40,13 +40,16 @@
     border-bottom: 1px solid var(--border);
 
     h2 {
+        flex: 1;
+        min-width: 0;
         margin: 0;
         font-size: 1.0625rem;
         font-weight: 600;
     }
 }
 
-.close {
+.close,
+.help {
     @include ui.icon-button(2rem);
 
     lucide-icon {
@@ -171,7 +174,8 @@
         margin-left: -0.5rem;
     }
 
-    .close {
+    .close,
+    .help {
         @include ui.icon-button(2.9375rem);
     }
 

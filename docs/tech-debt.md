@@ -371,8 +371,10 @@ Origin поза списком `ALLOWED_ORIGINS`; події `typing` і `messag
   member could seal a message naming another member as the sender.
 - **No live location.** A location is a one-off snapshot sent after an explicit action. Sharing it
   reveals it to every current member (and any member added later who can read it), and it cannot be
-  recalled except by deleting the message. The "Open in map" link discloses the coordinates to
-  OpenStreetMap when followed; nothing is requested otherwise.
+  recalled except by deleting the message. The "Open in Google Maps" link discloses the coordinates to
+  Google when followed. The map itself is drawn from tiles fetched through the gateway, so OpenStreetMap
+  sees this server and the tile numbers of the area on screen (a place of about 1 km at zoom 15), never
+  the user's address; see `docs/maps.md` for what that does and does not hide.
 - **Export memory use.** The export decrypts the whole accessible history into memory and builds one
   JSON string before handing it to the browser; a chat with hundreds of thousands of messages can
   exhaust memory. It is JSON only, not streamed, and the file is plaintext: protecting it is the

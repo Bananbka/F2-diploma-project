@@ -120,3 +120,10 @@
     color: var(--ok);
     font-size: 0.8125rem;
 }
+
+.hint-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.5rem;
+}

@@ -59,6 +59,15 @@
             <button
                 type="button"
                 role="menuitem"
+                class="menu-item"
+                (click)="openHelp()"
+            >
+                <lucide-icon [img]="helpIcon" />
+                Help
+            </button>
+            <button
+                type="button"
+                role="menuitem"
                 class="menu-item is-danger"
                 (click)="signOut()"
             >

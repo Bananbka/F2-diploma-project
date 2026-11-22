@@ -1,6 +1,7 @@
 import { Routes } from '@angular/router';
 
 import { authGuard, guestGuard, unlockGuard } from './core/guards/session.guards';
+import { helpDeepLinkGuard } from './core/help/help.service';
 import { chatIdGuard } from './features/chat/chat-id.guard';
 import { createDialogDeepLinkGuard } from './features/chat/create-dialog.service';
 import { chatInfoDeepLinkGuard, safetyDeepLinkGuard } from './features/chat/info-dialog/info-dialog.service';
@@ -61,6 +62,8 @@ export const routes: Routes = [
             { path: 'settings/:tab', canActivate: [settingsDeepLinkGuard], children: [] },
             { path: 'stickers/manage', canActivate: [settingsDeepLinkGuard], data: { tab: 'stickers' }, children: [] },
             { path: 'stickers/discover', canActivate: [stickerDiscoveryDeepLinkGuard], children: [] },
+            { path: 'help', canActivate: [helpDeepLinkGuard], children: [] },
+            { path: 'help/:slug', canActivate: [helpDeepLinkGuard], children: [] },
         ],
     },
     // The full-screen views come before the shell route. The shell matches on an empty path, so

@@ -4,6 +4,7 @@ import { provideRouter, Router, Routes } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 
 import { routes } from './app.routes';
+import { HelpService } from './core/help/help.service';
 import { SessionService } from './core/services/session.service';
 import { NotFoundComponent } from './features/not-found/not-found.component';
 
@@ -89,5 +90,34 @@ describe('app routes', () => {
         setup(true, true);
         const id = '123e4567-e89b-12d3-a456-426614174000';
         expect((await go(`/chats/${id}`)).url).toBe(`/chats/${id}`);
+    });
+
+    it('opens the help centre over the shell for /help and /help/:slug', async () => {
+        setup(true, true);
+        const help = TestBed.inject(HelpService);
+        expect((await go('/help')).url).toBe('/chats');
+        expect(help.isOpen()).toBeTrue();
+        expect(help.slug()).toBeNull();
+        help.close();
+        const router = TestBed.inject(Router);
+        await router.navigateByUrl('/help/safety-numbers');
+        expect(router.url).toBe('/chats');
+        expect(help.slug()).toBe('safety-numbers');
+    });
+
+    it('shows the help index for an unknown help slug instead of the 404 page', async () => {
+        setup(true, true);
+        const help = TestBed.inject(HelpService);
+        expect((await go('/help/nope')).url).toBe('/chats');
+        expect(help.isOpen()).toBeTrue();
+        expect(help.slug()).toBeNull();
+    });
+
+    it('keeps the 404 page for paths that merely start like help', async () => {
+        setup(true, true);
+        const { harness } = await go('/helpful');
+        expect((harness.routeNativeElement as HTMLElement).querySelector('h1')?.textContent).toContain(
+            'Page not found'
+        );
     });
 });

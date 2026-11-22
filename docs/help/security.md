@@ -1,5 +1,7 @@
 # Security help
 
+> The help articles now live in the app: `src/front/src/app/core/help/help-articles.ts` (shown in the in-app help centre, reached from any "?" tip, the account menu or `/help`). That file is the source; this page is kept only as a plain-text overview and may lag behind it. See `docs/ui-states.md`, "Help tips and the help centre".
+
 Longer explanations that used to sit inside Settings. The interface keeps one short line per section;
 the detail lives here.
 

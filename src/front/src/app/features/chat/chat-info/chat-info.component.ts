@@ -57,6 +57,7 @@ import { AvatarComponent } from '../../../shared/ui/avatar/avatar.component';
 import { ConfirmRequest, ConfirmService } from '../../../shared/ui/confirm-dialog/confirm.service';
 import { ContextMenuDirective, ContextMenuProvider } from '../../../shared/ui/context-menu/context-menu.directive';
 import { ContextMenuEntry } from '../../../shared/ui/context-menu/context-menu.model';
+import { HelpTipComponent } from '../../../shared/ui/help-tip/help-tip.component';
 import { SelectComponent, SelectOption } from '../../../shared/ui/select/select.component';
 import { SkeletonComponent } from '../../../shared/ui/skeleton/skeleton.component';
 import { SkeletonRegionComponent } from '../../../shared/ui/skeleton/skeleton-region.component';
@@ -100,7 +101,7 @@ export interface MemberRow {
 
 @Component({
     selector: 'app-chat-info',
-    imports: [SkeletonComponent, SkeletonRegionComponent, 
+    imports: [HelpTipComponent, SkeletonComponent, SkeletonRegionComponent, 
         SafetyNumberComponent,
         LucideAngularModule,
         AvatarComponent,

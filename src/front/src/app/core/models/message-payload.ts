@@ -435,14 +435,13 @@ export function formatCoordinates(lat: number, lon: number): string {
 }
 
 /**
- * OpenStreetMap link for a validated location, or null for out-of-range input. A plain link the
- * user follows: nothing is fetched from the map provider by this app (no tiles, no scripts).
+ * Google Maps link for a validated location, or null for out-of-range input. The one place this
+ * link is built. A plain link the user follows: nothing is sent to Google by this app, and the
+ * coordinates only reach it when the user clicks. Six decimals, never an exponent.
  */
-export function openStreetMapUrl(lat: number, lon: number): string | null {
+export function googleMapsUrl(lat: number, lon: number): string | null {
     if (!isValidLatitude(lat) || !isValidLongitude(lon)) {
         return null;
     }
-    const latText = lat.toFixed(COORDINATE_DECIMALS);
-    const lonText = lon.toFixed(COORDINATE_DECIMALS);
-    return `https://www.openstreetmap.org/?mlat=${latText}&mlon=${lonText}#map=16/${latText}/${lonText}`;
+    return `https://www.google.com/maps/search/?api=1&query=${lat.toFixed(COORDINATE_DECIMALS)},${lon.toFixed(COORDINATE_DECIMALS)}`;
 }

@@ -33,6 +33,7 @@ import { FolderDialogService } from '../folder-dialog.service';
 import { FolderEditDialogComponent } from '../folder-edit-dialog/folder-edit-dialog.component';
 import { InfoDialogComponent } from '../info-dialog/info-dialog.component';
 import { InfoDialogService } from '../info-dialog/info-dialog.service';
+import { LocationViewDialogComponent } from '../location-view-dialog/location-view-dialog.component';
 import { MediaViewerComponent } from '../media-viewer/media-viewer.component';
 import { NavigationRailComponent } from '../navigation-rail/navigation-rail.component';
 
@@ -53,6 +54,7 @@ const NARROW_QUERY = '(width < 48rem)';
         CreateChannelComponent,
         InfoDialogComponent,
         MediaViewerComponent,
+        LocationViewDialogComponent,
         FolderEditDialogComponent,
     ],
     templateUrl: './chat-shell.component.html',

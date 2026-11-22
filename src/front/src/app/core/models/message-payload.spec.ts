@@ -2,8 +2,8 @@ import {
     classifyPlaintext,
     encodeTypedPayload,
     formatCoordinates,
+    googleMapsUrl,
     LOCATION_LABEL_MAX,
-    openStreetMapUrl,
     PollPayload,
     summarizeContent,
     validateLocation,
@@ -210,14 +210,14 @@ describe('message payloads', () => {
             expect(formatCoordinates(50.4501234567, 30.5234567891)).toBe('50.45012, 30.52346');
         });
 
-        it('builds an OpenStreetMap link with six decimals, never an exponent, and none for bad input', () => {
-            expect(openStreetMapUrl(50.45, 30.52)).toBe(
-                'https://www.openstreetmap.org/?mlat=50.450000&mlon=30.520000#map=16/50.450000/30.520000'
+        it('builds a Google Maps link with six decimals, never an exponent, and none for bad input', () => {
+            expect(googleMapsUrl(50.45, 30.52)).toBe(
+                'https://www.google.com/maps/search/?api=1&query=50.450000,30.520000'
             );
-            expect(openStreetMapUrl(0.0000001, -0.00000049)).not.toMatch(/e[-+]?\d/i);
-            expect(openStreetMapUrl(0.0000001, 1e-9)).toContain('mlat=0.000000&mlon=0.000000');
-            expect(openStreetMapUrl(100, 0)).toBeNull();
-            expect(openStreetMapUrl(0, Number.NaN)).toBeNull();
+            expect(googleMapsUrl(0.0000001, -0.00000049)).not.toMatch(/e[-+]?\d/i);
+            expect(googleMapsUrl(0.0000001, 1e-9)).toContain('query=0.000000,0.000000');
+            expect(googleMapsUrl(100, 0)).toBeNull();
+            expect(googleMapsUrl(0, Number.NaN)).toBeNull();
         });
 
         it('summarises typed content for previews', () => {

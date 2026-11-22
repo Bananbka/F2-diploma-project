@@ -1,0 +1,33 @@
+<button
+    #trigger
+    type="button"
+    class="trigger"
+    [attr.aria-label]="'Help: ' + resolved().topic"
+    [attr.aria-expanded]="open()"
+    [attr.aria-describedby]="open() ? id : null"
+    (click)="onClick()"
+    (focus)="onFocus($event)"
+>
+    <lucide-icon [img]="icon" />
+</button>
+
+@if (open()) {
+    <div
+        #pop
+        popover="manual"
+        class="pop"
+        role="tooltip"
+        [id]="id"
+    >
+        <p class="pop-text">{{ resolved().text }}</p>
+        @if (resolved().slug) {
+            <button
+                type="button"
+                class="learn"
+                (click)="learnMore()"
+            >
+                Learn more
+            </button>
+        }
+    </div>
+}

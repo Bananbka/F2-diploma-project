@@ -27,6 +27,15 @@
             <h2 id="settings-title">{{ narrow() && settings.sectionOpen() ? activeLabel() : 'Settings' }}</h2>
             <button
                 type="button"
+                class="help"
+                aria-label="Open the help centre"
+                title="Help"
+                (click)="openHelp()"
+            >
+                <lucide-icon [img]="helpIcon" />
+            </button>
+            <button
+                type="button"
                 class="close"
                 aria-label="Close settings"
                 (click)="close()"
