@@ -7,6 +7,13 @@ import { DestroyRef, inject, Injectable, signal } from '@angular/core';
  */
 export type MicPermissionState = 'idle' | 'granted' | 'denied' | 'unavailable';
 
+/**
+ * Why the last attempt to start failed, so the UI can say something specific. `null` after a
+ * success. `'denied'` is a refused or dismissed permission prompt; `'not-found'` means no
+ * microphone is attached; `'busy'` means the device exists but another app holds it.
+ */
+export type MicFailure = 'denied' | 'not-found' | 'busy' | 'unsupported' | 'other';
+
 export type RecordingState = 'idle' | 'recording' | 'stopped';
 
 /**
@@ -39,6 +46,7 @@ export class VoiceRecorderService {
 
     readonly permission = signal<MicPermissionState>('idle');
     readonly recordingState = signal<RecordingState>('idle');
+    readonly lastFailure = signal<MicFailure | null>(null);
     /** Roughly 0..1, read from the live stream's RMS amplitude while recording; 0 once stopped. */
     readonly currentAmplitude = signal(0);
 
@@ -72,10 +80,12 @@ export class VoiceRecorderService {
             return;
         }
         this.starting = true;
+        this.lastFailure.set(null);
 
         try {
             if (typeof MediaRecorder === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
                 this.permission.set('unavailable');
+                this.lastFailure.set('unsupported');
                 throw new Error('Voice recording is not available in this browser.');
             }
 
@@ -86,15 +96,24 @@ export class VoiceRecorderService {
                 const name = (error as { name?: string } | undefined)?.name;
                 if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
                     this.permission.set('denied');
+                    this.lastFailure.set('denied');
                 } else {
                     // NotFoundError/DevicesNotFoundError (no mic present) and anything else land
                     // here — there is nothing more specific the UI can say about them.
                     this.permission.set('unavailable');
+                    this.lastFailure.set(
+                        name === 'NotFoundError' || name === 'DevicesNotFoundError'
+                            ? 'not-found'
+                            : name === 'NotReadableError' || name === 'TrackStartError' || name === 'AbortError'
+                              ? 'busy'
+                              : 'other'
+                    );
                 }
                 throw error;
             }
 
             this.permission.set('granted');
+            this.lastFailure.set(null);
             this.mimeType = this.pickMimeType();
             this.chunks = [];
 

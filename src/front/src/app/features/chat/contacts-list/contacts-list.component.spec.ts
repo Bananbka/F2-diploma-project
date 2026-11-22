@@ -72,6 +72,20 @@ describe('ContactsListComponent', () => {
 
     const names = () => Array.from(host.querySelectorAll('.name')).map((el) => el.textContent?.trim());
 
+    it('shows a skeleton while contacts load and removes it once they arrive', () => {
+        store.contacts.set([]);
+        store.loading.set(true);
+        fixture.detectChanges();
+        expect(host.querySelector('app-skeleton-region[aria-busy="true"]')).not.toBeNull();
+        expect(host.querySelector('.empty')).toBeNull();
+
+        store.contacts.set([contact('u2', 'Bob Brown', 'bob')]);
+        store.loading.set(false);
+        fixture.detectChanges();
+        expect(host.querySelector('app-skeleton-region')).toBeNull();
+        expect(host.querySelectorAll('.row').length).toBe(1);
+    });
+
     it('has a 60px header row aligned with the conversation header and no title', () => {
         expect(host.querySelector('h2')).toBeNull();
         expect(host.querySelector<HTMLElement>('.head')!.getBoundingClientRect().height).toBe(60);

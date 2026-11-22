@@ -127,8 +127,9 @@ describe('PollCardComponent', () => {
         expect(host.querySelector('.voters')).toBeNull();
         expect(host.textContent).not.toContain('name-third');
         expect(host.textContent!.replace(/\s+/g, ' ')).toContain(
-            "Anonymous only in the interface: the server knows who voted, and other members' browsers can see it too. This app merely hides it."
+            'Anonymous in the interface only. The server can see votes.'
         );
+        expect(host.querySelector('.anonymous-note')!.getAttribute('title')).toContain('the server knows who voted');
         expect(host.querySelectorAll('.figures')[1].textContent).toContain('100%');
     });
 
@@ -211,6 +212,20 @@ describe('PollCardComponent', () => {
         expect(store.votePoll).toHaveBeenCalledOnceWith(POLL_ID, [0, 2]);
     });
 
+    it('always renders Vote in a multiple-choice poll, disabled until something is selected', () => {
+        const host = create(pollMessage({ multiple: true, options: ['a', 'b'] }));
+        const vote = host.querySelector('.action.is-primary') as HTMLButtonElement;
+        expect(vote).not.toBeNull();
+        expect(vote.disabled).toBeTrue();
+
+        const rows = () => host.querySelector('.poll')!.children.length;
+        const before = rows();
+        (host.querySelectorAll('.option')[0] as HTMLButtonElement).click();
+        fixture.detectChanges();
+        expect((host.querySelector('.action.is-primary') as HTMLButtonElement).disabled).toBeFalse();
+        expect(rows()).toBe(before);
+    });
+
     it('shows a failed vote instead of pretending it counted', async () => {
         store.votePoll.and.rejectWith(new Error('nope'));
         const host = create(pollMessage());
@@ -221,29 +236,9 @@ describe('PollCardComponent', () => {
     });
 
     describe('closing', () => {
-        it('offers Close only to the author', () => {
-            const asOther = create(pollMessage());
-            expect(
-                Array.from(asOther.querySelectorAll('.action')).some((b) => b.textContent!.includes('Close poll'))
-            ).toBeFalse();
-        });
-
-        it('the author confirms before the close is sent', async () => {
+        it('has no Close poll button on the card, for the author either', () => {
             const host = create(pollMessage({}, { senderId: ME }));
-            const press = (label: string) =>
-                (
-                    Array.from(host.querySelectorAll('button.action')).find((b) =>
-                        b.textContent!.includes(label)
-                    ) as HTMLButtonElement
-                ).click();
-
-            press('Close poll');
-            fixture.detectChanges();
-            expect(store.closePoll).not.toHaveBeenCalled();
-
-            press('Close poll');
-            await fixture.whenStable();
-            expect(store.closePoll).toHaveBeenCalledOnceWith(POLL_ID);
+            expect(host.textContent).not.toContain('Close poll');
         });
 
         it('disables voting once closed', () => {
@@ -273,5 +268,53 @@ describe('PollCardComponent', () => {
         store.canSend = () => false;
         const host = create(pollMessage());
         expect((host.querySelector('.option') as HTMLButtonElement).disabled).toBeTrue();
+    });
+
+    describe('theme tokens', () => {
+        function themed(): HTMLElement {
+            const host = create(pollMessage());
+            const parent = host.parentElement as HTMLElement;
+            parent.style.setProperty('--bubble-fg', 'rgb(1, 2, 3)');
+            parent.style.setProperty('--bubble-muted', 'rgb(4, 5, 6)');
+            parent.style.setProperty('--bubble-surface', 'rgb(7, 8, 9)');
+            parent.style.setProperty('--bubble-border', 'rgb(10, 11, 12)');
+            parent.style.setProperty('--bubble-accent', 'rgb(13, 14, 15)');
+            parent.style.setProperty('--bubble-accent-fg', 'rgb(16, 17, 18)');
+            parent.style.setProperty('--bubble-warn', 'rgb(19, 20, 21)');
+            parent.style.setProperty('--bubble-danger', 'rgb(22, 23, 24)');
+            return host;
+        }
+
+        it('wires every --poll-* variable to the bubble tokens', () => {
+            const host = themed();
+            const value = (name: string): string => getComputedStyle(host).getPropertyValue(name).trim();
+            expect(value('--poll-fg')).toBe('rgb(1, 2, 3)');
+            expect(value('--poll-muted')).toBe('rgb(4, 5, 6)');
+            expect(value('--poll-surface')).toBe('rgb(7, 8, 9)');
+            expect(value('--poll-border')).toBe('rgb(10, 11, 12)');
+            expect(value('--poll-accent')).toBe('rgb(13, 14, 15)');
+            expect(value('--poll-accent-fg')).toBe('rgb(16, 17, 18)');
+            expect(value('--poll-warn')).toBe('rgb(19, 20, 21)');
+            expect(value('--poll-danger')).toBe('rgb(22, 23, 24)');
+        });
+
+        it('draws the options and secondary lines from them', () => {
+            const host = themed();
+            const option = getComputedStyle(host.querySelector('.option') as HTMLElement);
+            expect(option.backgroundColor).toBe('rgb(7, 8, 9)');
+            expect(option.borderTopColor).toBe('rgb(10, 11, 12)');
+            expect(option.color).toBe('rgb(1, 2, 3)');
+            expect(getComputedStyle(host.querySelector('.summary') as HTMLElement).color).toBe('rgb(4, 5, 6)');
+        });
+
+        it('fills the primary button with the accent and writes on it in the accent text colour', () => {
+            controls.set([]);
+            const host = themed();
+            fixture.componentRef.setInput('message', pollMessage({ multiple: true }));
+            fixture.detectChanges();
+            const vote = getComputedStyle(host.querySelector('.action.is-primary') as HTMLElement);
+            expect(vote.backgroundColor).toBe('rgb(13, 14, 15)');
+            expect(vote.color).toBe('rgb(16, 17, 18)');
+        });
     });
 });

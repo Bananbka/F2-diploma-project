@@ -28,7 +28,7 @@ import { ContactsListComponent } from '../contacts-list/contacts-list.component'
 import { CreateChannelComponent } from '../create-channel/create-channel.component';
 import { CreateDialogService } from '../create-dialog.service';
 import { CreateGroupComponent } from '../create-group/create-group.component';
-import { firstVisibleChatView, isHiddenSelection } from '../default-views';
+import { firstVisibleChatView, hasSwitchableViews, isHiddenSelection } from '../default-views';
 import { InfoDialogComponent } from '../info-dialog/info-dialog.component';
 import { InfoDialogService } from '../info-dialog/info-dialog.service';
 import { MediaViewerComponent } from '../media-viewer/media-viewer.component';
@@ -87,6 +87,15 @@ export class ChatShellComponent {
     readonly contactsOpen = signal(false);
     readonly createDialog = inject(CreateDialogService).open;
 
+    /**
+     * The rail earns its width only when there is something to switch between: a built-in view
+     * besides "All chats" is on, or the user has a folder. Selection state is untouched either way.
+     */
+    readonly railVisible = computed(() => {
+        const hidden = this.appearance.value().hidden_views;
+        return hasSwitchableViews(hidden) || this.folderStore.folders().length > 0;
+    });
+
     selectView(key: ChatViewKey): void {
         this.contactsOpen.set(false);
         this.view.set(key);
@@ -117,7 +126,7 @@ export class ChatShellComponent {
         effect(() => {
             const hidden = this.appearance.value().hidden_views;
             if (isHiddenSelection(hidden, this.view())) {
-                this.view.set(firstVisibleChatView(hidden));
+                this.view.set(firstVisibleChatView());
             }
             if (hidden.includes('contacts') && this.contactsOpen()) {
                 this.contactsOpen.set(false);

@@ -2,6 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { of, throwError } from 'rxjs';
 
 import { OwnIdentity } from '../../../core/models/crypto.model';
+import { ChatStoreService } from '../../../core/services/chat-store.service';
 import { CryptoApiService } from '../../../core/services/crypto-api.service';
 import { KeyStoreService } from '../../../core/services/key-store.service';
 import { DevicesComponent } from './devices.component';
@@ -22,6 +23,7 @@ describe('DevicesComponent (Security tab)', () => {
     let root: HTMLElement;
     let cryptoApi: jasmine.SpyObj<CryptoApiService>;
     let keyStore: jasmine.SpyObj<KeyStoreService>;
+    let chatStore: jasmine.SpyObj<ChatStoreService>;
 
     async function render(devices: OwnIdentity[]): Promise<void> {
         cryptoApi.getOwnIdentities.and.returnValue(of(devices));
@@ -41,12 +43,15 @@ describe('DevicesComponent (Security tab)', () => {
         keyStore = jasmine.createSpyObj<KeyStoreService>('KeyStoreService', ['rotatePrekey', 'noteOwnDeviceRevoked']);
         Object.defineProperty(keyStore, 'deviceId', { get: () => 'd1' });
         keyStore.rotatePrekey.and.resolveTo();
+        chatStore = jasmine.createSpyObj<ChatStoreService>('ChatStoreService', ['refreshKeys']);
+        chatStore.refreshKeys.and.resolveTo();
 
         TestBed.configureTestingModule({
             imports: [DevicesComponent],
             providers: [
                 { provide: CryptoApiService, useValue: cryptoApi },
                 { provide: KeyStoreService, useValue: keyStore },
+                { provide: ChatStoreService, useValue: chatStore },
             ],
         });
     });
@@ -108,6 +113,8 @@ describe('DevicesComponent (Security tab)', () => {
         fixture.detectChanges();
 
         expect(keyStore.rotatePrekey).toHaveBeenCalled();
+        // The server opened new epochs; the open chat must not keep a stale epoch state.
+        expect(chatStore.refreshKeys).toHaveBeenCalledTimes(1);
         expect(root.querySelector('.saved-line')?.textContent).toContain('Signed prekey rotated');
     });
 
@@ -117,6 +124,7 @@ describe('DevicesComponent (Security tab)', () => {
         await component.rotatePrekey();
         fixture.detectChanges();
         expect(root.textContent).toContain('Could not rotate the signed prekey');
+        expect(chatStore.refreshKeys).not.toHaveBeenCalled();
 
         cryptoApi.getOwnIdentities.and.returnValue(throwError(() => new Error('down')));
         fixture = TestBed.createComponent(DevicesComponent);

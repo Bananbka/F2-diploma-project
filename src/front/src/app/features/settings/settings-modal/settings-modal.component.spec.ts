@@ -4,6 +4,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { UserProfile } from '../../../core/models/chat.model';
 import { SessionService } from '../../../core/services/session.service';
 import { ConfirmService } from '../../../shared/ui/confirm-dialog/confirm.service';
+import { isShown, mountInFrame, NarrowFrame } from '../../../testing/narrow-frame';
 import { StickerPackManagerComponent } from '../../chat/stickers/sticker-pack-manager/sticker-pack-manager.component';
 import { AppearanceComponent } from '../appearance/appearance.component';
 import { FoldersSettingsComponent } from '../folders/folders-settings.component';
@@ -295,5 +296,154 @@ describe('SettingsModalComponent', () => {
         settings.open('profile', opener);
         document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
         expect(settings.isOpen()).toBeTrue();
+    });
+});
+
+describe('SettingsModalComponent on a phone', () => {
+    let fixture: ComponentFixture<SettingsModalComponent>;
+    let root: HTMLElement;
+    let settings: SettingsService;
+    let frame: NarrowFrame | null;
+
+    const q = (selector: string) => root.querySelector<HTMLElement>(selector);
+    const tabButtons = () => [...root.querySelectorAll<HTMLButtonElement>('.tab')];
+
+    async function create(listFirst: boolean, width = 390): Promise<void> {
+        const real = window.matchMedia.bind(window);
+        spyOn(window, 'matchMedia').and.callFake((query: string) =>
+            query === '(width < 48rem)'
+                ? ({ matches: true, addEventListener: () => undefined, removeEventListener: () => undefined } as unknown as MediaQueryList)
+                : real(query)
+        );
+        const confirm = jasmine.createSpyObj<ConfirmService>('ConfirmService', ['ask']);
+        confirm.ask.and.resolveTo(true);
+        TestBed.configureTestingModule({
+            imports: [SettingsModalComponent],
+            providers: [
+                { provide: SessionService, useValue: { user: signal<UserProfile | null>(ME), isRestored: signal(true) } },
+                { provide: ConfirmService, useValue: confirm },
+            ],
+        });
+        TestBed.overrideComponent(SettingsModalComponent, {
+            remove: {
+                imports: [
+                    ProfileComponent,
+                    SecurityComponent,
+                    StickerPackManagerComponent,
+                    AppearanceComponent,
+                    FoldersSettingsComponent,
+                    PrivacyComponent,
+                ],
+            },
+            add: {
+                imports: [
+                    StubProfileComponent,
+                    StubSecurityComponent,
+                    StubStickersComponent,
+                    StubAppearanceComponent,
+                    StubFoldersComponent,
+                    StubPrivacyComponent,
+                ],
+            },
+        });
+        await TestBed.compileComponents();
+
+        settings = TestBed.inject(SettingsService);
+        settings.open('profile', null, listFirst);
+        fixture = TestBed.createComponent(SettingsModalComponent);
+        root = fixture.nativeElement as HTMLElement;
+        fixture.detectChanges();
+        await fixture.whenStable();
+        fixture.detectChanges();
+        frame = mountInFrame(root, width, 700);
+    }
+
+    afterEach(() => {
+        frame?.dispose();
+        frame = null;
+        settings?.close();
+    });
+
+    it('opens on a list of sections when asked to, with no section on screen', async () => {
+        await create(true);
+
+        expect(isShown(q('.tabs'))).toBeTrue();
+        expect(isShown(q('.panel'))).toBeFalse();
+        expect(q('#settings-title')!.textContent).toBe('Settings');
+        expect(q('.back')).toBeNull();
+        expect(tabButtons().length).toBe(6);
+    });
+
+    it('lists sections as full-width rows a finger can hit, each with a chevron', async () => {
+        await create(true);
+
+        for (const row of tabButtons()) {
+            const box = row.getBoundingClientRect();
+            expect(box.height).toBeGreaterThanOrEqual(44);
+            expect(Math.round(box.width)).toBeGreaterThan(300);
+            expect(row.querySelector('.tab-chevron')).not.toBeNull();
+        }
+    });
+
+    it('is not a tablist on a phone: nothing is selected until a section is opened', async () => {
+        await create(true);
+
+        expect(q('.tabs')!.getAttribute('role')).toBe('navigation');
+        expect(tabButtons().every((tab) => !tab.hasAttribute('aria-selected') && !tab.hasAttribute('role'))).toBeTrue();
+    });
+
+    it('opens a section as a screen of its own, titled with its name, with a way back', async () => {
+        await create(true);
+
+        tabButtons()[1].click();
+        await fixture.whenStable();
+        fixture.detectChanges();
+
+        expect(isShown(q('.panel'))).toBeTrue();
+        expect(isShown(q('.tabs'))).toBeFalse();
+        expect(q('#settings-title')!.textContent).toBe('Security');
+        expect(q('.panel #stub-security')).not.toBeNull();
+        expect(q('.back')).not.toBeNull();
+    });
+
+    it('goes back from a section to the list', async () => {
+        await create(true);
+        tabButtons()[1].click();
+        await fixture.whenStable();
+        fixture.detectChanges();
+
+        q('.back')!.click();
+        await fixture.whenStable();
+        fixture.detectChanges();
+
+        expect(isShown(q('.tabs'))).toBeTrue();
+        expect(isShown(q('.panel'))).toBeFalse();
+        expect(q('.back')).toBeNull();
+        expect(settings.isOpen()).toBeTrue();
+    });
+
+    it('opens straight on the section when a deep link names one', async () => {
+        await create(false);
+
+        expect(isShown(q('.panel'))).toBeTrue();
+        expect(isShown(q('.tabs'))).toBeFalse();
+        expect(q('.back')).not.toBeNull();
+    });
+
+    it('covers the whole screen, notch to home indicator, without a second scroll bar for the page', async () => {
+        await create(true, 360);
+        const card = q('.card')!.getBoundingClientRect();
+
+        expect(Math.round(card.width)).toBe(360);
+        expect(Math.round(card.height)).toBe(700);
+        expect(frame!.document.documentElement.scrollWidth).toBeLessThanOrEqual(360);
+    });
+
+    it('keeps the close button finger-sized in the header', async () => {
+        await create(true);
+        const close = q('.close')!.getBoundingClientRect();
+
+        expect(close.width).toBeGreaterThanOrEqual(43);
+        expect(close.height).toBeGreaterThanOrEqual(43);
     });
 });

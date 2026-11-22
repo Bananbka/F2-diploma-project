@@ -1,5 +1,22 @@
 @if (loading()) {
-    <p class="muted">Loading&hellip;</p>
+    <app-skeleton-region label="Loading encryption details…">
+        <div class="skeleton-status">
+            <app-skeleton
+                shape="circle"
+                width="1.5rem"
+                height="1.5rem"
+            />
+            <app-skeleton
+                width="100%"
+                [lines]="3"
+            />
+        </div>
+        <app-skeleton
+            class="skeleton-facts"
+            width="70%"
+            [lines]="3"
+        />
+    </app-skeleton-region>
 } @else if (error()) {
     <p
         class="error"

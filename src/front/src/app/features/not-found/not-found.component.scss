@@ -1,0 +1,40 @@
+@use 'ui';
+
+:host {
+    @include ui.auth-page;
+}
+
+.card {
+    @include ui.auth-card;
+    text-align: center;
+}
+
+.badge {
+    @include ui.auth-badge;
+}
+
+h1 {
+    margin: 0 0 0.5rem;
+    color: var(--foreground);
+    font-size: 1.5rem;
+    font-weight: 600;
+}
+
+.subtitle {
+    margin: 0 0 2rem;
+    color: var(--muted-foreground);
+    font-size: 0.875rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+code {
+    color: var(--foreground);
+    font-family: inherit;
+    font-weight: 500;
+}
+
+.primary {
+    @include ui.button-primary;
+    text-decoration: none;
+}

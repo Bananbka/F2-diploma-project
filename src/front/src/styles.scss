@@ -42,6 +42,23 @@
     --radius-lg: var(--radius);
     --radius-xl: calc(var(--radius) + 4px);
     --radius-2xl: calc(var(--radius) + 8px);
+
+    /* Skeleton placeholders (shared/ui/skeleton). Neutral on purpose: a placeholder must never read
+       as content, least of all as decrypted text. */
+    --skeleton-base: rgb(255 255 255 / 6%);
+    --skeleton-highlight: rgb(255 255 255 / 9%);
+    --skeleton-duration: 1.5s;
+
+    /* The smallest comfortable touch target (WCAG 2.5.5 / platform guidelines). */
+    --tap-target: 44px;
+    /* Device cut-outs and home indicator; zero where the browser reports none. */
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-right: env(safe-area-inset-right, 0px);
+    --safe-left: env(safe-area-inset-left, 0px);
+    /* The home-indicator inset is dropped while the keyboard covers it (see ViewportService). */
+    --safe-bottom: calc(env(safe-area-inset-bottom, 0px) * (1 - var(--keyboard-open, 0)));
+
+    color-scheme: dark;
 }
 
 * {
@@ -54,10 +71,22 @@ html,
 body {
     height: 100%;
     margin: 0;
+    /* A phone must not inflate text on rotation: the layout is sized for the real font size. */
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
 }
 
 html {
     font-size: 15px;
+    background: var(--background);
+}
+
+body {
+    /* The app root is its own scroller; nothing should rubber-band the page behind it. */
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+    /* Long words, e-mail addresses and URLs wrap instead of pushing a layout wider than the screen. */
+    overflow-wrap: anywhere;
 }
 
 body {
@@ -86,6 +115,80 @@ button {
 input,
 textarea {
     font: inherit;
+}
+
+/* Interactive controls do not trigger the double-tap-to-zoom delay. */
+button,
+a,
+input,
+textarea,
+select,
+[role='button'],
+[role='tab'],
+[role='switch'],
+[role='menuitem'] {
+    touch-action: manipulation;
+}
+
+img,
+video,
+canvas,
+svg {
+    max-width: 100%;
+}
+
+/*
+ * Touch screens (coarse primary pointer).
+ *
+ *  - A text field below 16px makes iOS Safari zoom the page on focus and not zoom back.
+ *  - Every control gets a hit area of at least --tap-target. It is an invisible ::after that grows
+ *    past the control's own box only when the box is smaller, so the visual design is unchanged and
+ *    nothing is pushed around. Components with their own ::after on a control simply keep it.
+ */
+@media (pointer: coarse) {
+    /* The doubled :not(#_) raises specificity above any component rule (`.field input[_ngcontent]`), so
+       this wins without !important; a field that scales with the chat font size says so itself. */
+    :is(
+            input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color']),
+            textarea,
+            select
+        ):not(#_):not(#_) {
+        font-size: 16px;
+    }
+
+    /* Real buttons only (and the tab / switch / menu item roles, which are always on a button here). Not
+       `[role=button]` on a container: its ::after would be painted over a button nested inside it. */
+    button,
+    [role='tab'],
+    [role='switch'],
+    [role='menuitem'] {
+        position: relative;
+    }
+
+    button:not(:disabled)::after,
+    [role='tab']::after,
+    [role='switch']::after,
+    [role='menuitem']::after {
+        position: absolute;
+        top: min(0px, calc((100% - var(--tap-target)) / 2));
+        right: min(0px, calc((100% - var(--tap-target)) / 2));
+        bottom: min(0px, calc((100% - var(--tap-target)) / 2));
+        left: min(0px, calc((100% - var(--tap-target)) / 2));
+        content: '';
+    }
+}
+
+/* The press-and-hold gesture belongs to the app's own context menu, not to the browser's callout. The
+   selection is switched off only for touch: with a mouse, selecting message text is ordinary. */
+[data-long-press] {
+    -webkit-touch-callout: none;
+}
+
+@media (pointer: coarse) {
+    [data-long-press] {
+        user-select: none;
+        -webkit-user-select: none;
+    }
 }
 
 a {
@@ -233,4 +336,18 @@ textarea {
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
+}
+
+/* Reduced motion: no smooth scrolling and no eased state changes. Keyframe animations are handled where
+   they are defined, each with its own calmer variant (a spinner that stopped dead would hide progress). */
+@media (prefers-reduced-motion: reduce) {
+    html {
+        scroll-behavior: auto;
+    }
+
+    *,
+    *::before,
+    *::after {
+        transition-duration: 0.01ms !important;
+    }
 }

@@ -54,4 +54,30 @@ describe('LocationCardComponent', () => {
         const host = create({ lat: 1, lon: 2, accuracy: 2500, label: null });
         expect(host.querySelector('.accuracy')!.textContent).toContain('±2.5 km');
     });
+
+    describe('theme tokens', () => {
+        function themed(): HTMLElement {
+            const host = create({ lat: 50.45, lon: 30.52, accuracy: 192, label: 'Home' });
+            const parent = host.parentElement as HTMLElement;
+            parent.style.setProperty('--bubble-fg', 'rgb(1, 2, 3)');
+            parent.style.setProperty('--bubble-muted', 'rgb(4, 5, 6)');
+            parent.style.setProperty('--bubble-accent', 'rgb(13, 14, 15)');
+            return host;
+        }
+
+        it('writes the title and coordinates in the bubble text colour', () => {
+            const host = themed();
+            expect(getComputedStyle(host.querySelector('.label') as HTMLElement).color).toBe('rgb(1, 2, 3)');
+            expect(getComputedStyle(host.querySelector('.coords') as HTMLElement).color).toBe('rgb(1, 2, 3)');
+        });
+
+        it('writes the accuracy in the muted colour, and the link and pin in the accent', () => {
+            const host = themed();
+            expect(getComputedStyle(host.querySelector('.accuracy') as HTMLElement).color).toBe('rgb(4, 5, 6)');
+            const link = getComputedStyle(host.querySelector('a.open') as HTMLElement);
+            expect(link.color).toBe('rgb(13, 14, 15)');
+            expect(link.textDecorationLine).toContain('underline');
+            expect(getComputedStyle(host.querySelector('.pin') as HTMLElement).color).toBe('rgb(13, 14, 15)');
+        });
+    });
 });

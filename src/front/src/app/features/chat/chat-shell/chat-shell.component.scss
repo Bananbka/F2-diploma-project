@@ -1,6 +1,12 @@
 :host {
     display: block;
+    /* The visible height, not the layout height: on iOS the keyboard covers the bottom of the latter.
+       ViewportService sets --app-height; dvh is the fallback, vh the fallback of that. */
     height: 100vh;
+    height: 100dvh;
+    height: var(--app-height, 100dvh);
+    /* Notches and the home indicator: the whole layout sits inside the safe area. */
+    padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
     overflow: hidden;
 }
 
@@ -40,13 +46,32 @@
     }
 }
 
+/* Narrow screens stack the columns. The rail becomes a bottom bar under the chat list, so Settings, the
+   account menu, Contacts, folders and the view filters stay reachable; it steps aside while a
+   conversation fills the screen. */
 @media (width < 48rem) {
+    .layout {
+        flex-direction: column;
+    }
+
     .rail {
-        display: none;
+        order: 2;
+    }
+
+    .offline {
+        top: calc(0.75rem + var(--safe-top));
+        max-width: calc(100% - 1.5rem);
     }
 
     .sidebar {
+        flex: 1 1 0;
         width: 100%;
+        height: auto;
+        min-height: 0;
+    }
+
+    .conversation {
+        min-height: 0;
     }
 
     .is-hidden-narrow {

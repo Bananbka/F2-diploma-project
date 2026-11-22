@@ -44,6 +44,23 @@
                 </p>
             }
 
+            @if (showForgotHint()) {
+                <p
+                    class="forgot"
+                    data-testid="forgot-hint"
+                >
+                    Cannot remember it?
+                    <button
+                        type="button"
+                        class="forgot-link"
+                        (click)="forgotPassword()"
+                    >
+                        Forgot your password?
+                    </button>
+                    Resetting it makes your past messages unreadable.
+                </p>
+            }
+
             <button
                 type="submit"
                 class="submit"
@@ -87,4 +104,6 @@
             </p>
         }
     }
+
+    <app-sign-out-action />
 </div>

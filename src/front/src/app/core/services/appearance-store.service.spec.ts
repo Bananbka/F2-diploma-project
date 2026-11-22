@@ -124,6 +124,17 @@ describe('AppearanceStore', () => {
             expect(create().value().hidden_views).toEqual(['unread', 'contacts']);
         });
 
+        it('sanitises a stored state with All chats hidden', () => {
+            localStorage.setItem(
+                APPEARANCE_CACHE_KEY,
+                JSON.stringify({
+                    ...DEFAULT_APPEARANCE,
+                    hidden_views: ['all', 'direct', 'groups', 'channels', 'unread'],
+                })
+            );
+            expect(create().value().hidden_views).toEqual(['direct', 'groups', 'channels', 'unread']);
+        });
+
         it('persists a hidden view through the debounced save', fakeAsync(() => {
             const store = create();
             store.update({ hidden_views: ['unread'] });
@@ -206,6 +217,61 @@ describe('AppearanceStore', () => {
             api.deleteBackgroundImage.and.returnValue(throwError(() => new Error('x')));
             expect(await store.removeBackgroundImage()).toBeFalse();
             expect(toast.error).toHaveBeenCalled();
+        });
+    });
+
+    describe('bubble colour alpha', () => {
+        it('never sends alpha to the server, which only accepts six digits', fakeAsync(() => {
+            const store = create();
+            store.update({ own_bubble_color: '#3b82f680', other_bubble_color: '#10b98140' });
+            tick(APPEARANCE_PERSIST_DELAY_MS);
+
+            const sent = api.put.calls.mostRecent().args[0];
+            expect(sent.own_bubble_color).toBe('#3b82f6');
+            expect(sent.other_bubble_color).toBe('#10b981');
+            // The local value keeps its alpha.
+            expect(store.value().own_bubble_color).toBe('#3b82f680');
+            expect(JSON.parse(localStorage.getItem(APPEARANCE_CACHE_KEY)!).own_bubble_color).toBe('#3b82f680');
+        }));
+
+        it('keeps the alpha after the server answers with the opaque colour', fakeAsync(() => {
+            const store = create();
+            api.put.and.callFake((a) => of(a));
+            store.update({ own_bubble_color: '#3b82f680' });
+            tick(APPEARANCE_PERSIST_DELAY_MS);
+            expect(store.value().own_bubble_color).toBe('#3b82f680');
+        }));
+
+        it('restores the cached alpha onto the server copy on load, while the colour matches', async () => {
+            localStorage.setItem(
+                APPEARANCE_CACHE_KEY,
+                JSON.stringify({ ...DEFAULT_APPEARANCE, own_bubble_color: '#3b82f680' })
+            );
+            const store = create();
+            api.get.and.returnValue(of({ ...DEFAULT_APPEARANCE, own_bubble_color: '#3b82f6' }));
+            await store.load();
+            expect(store.value().own_bubble_color).toBe('#3b82f680');
+        });
+
+        it('takes the server colour when it differs from the cached one', async () => {
+            localStorage.setItem(
+                APPEARANCE_CACHE_KEY,
+                JSON.stringify({ ...DEFAULT_APPEARANCE, own_bubble_color: '#3b82f680' })
+            );
+            const store = create();
+            api.get.and.returnValue(of({ ...DEFAULT_APPEARANCE, own_bubble_color: '#ef4444' }));
+            await store.load();
+            expect(store.value().own_bubble_color).toBe('#ef4444');
+        });
+
+        it('reads an old cached six-digit colour as opaque and drops a corrupt one', () => {
+            localStorage.setItem(
+                APPEARANCE_CACHE_KEY,
+                JSON.stringify({ ...DEFAULT_APPEARANCE, own_bubble_color: '#3B82F6', other_bubble_color: 'blue' })
+            );
+            const store = create();
+            expect(store.value().own_bubble_color).toBe('#3b82f6');
+            expect(store.value().other_bubble_color).toBeNull();
         });
     });
 });

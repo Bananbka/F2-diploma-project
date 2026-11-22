@@ -8,10 +8,15 @@
     @include ui.modal-card(35rem);
 
     max-height: min(46rem, calc(100vh - 2rem));
+    --sheet-pad: 0px;
+    --sheet-pad-top: 0px;
+
     padding: 0;
     gap: 0;
     overflow: hidden;
     outline: none;
+
+    @include ui.phone-sheet(full);
 }
 
 .head {

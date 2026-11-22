@@ -1,3 +1,5 @@
+import { alphaOf, normalizeBubbleColor, stripAlpha } from './rgba-color';
+
 export const FONT_FAMILIES = ['inter', 'system', 'serif', 'mono', 'rounded'] as const;
 export type AppearanceFontFamily = (typeof FONT_FAMILIES)[number];
 
@@ -10,6 +12,20 @@ export type BackgroundImageFit = 'cover' | 'contain' | 'tile';
 /** The built-in views of the rail that can be hidden. The wire names, not the client's internal ids. */
 export const HIDDEN_VIEW_IDS = ['all', 'unread', 'direct', 'groups', 'channels', 'contacts'] as const;
 export type HiddenViewId = (typeof HIDDEN_VIEW_IDS)[number];
+
+/** All chats is the home view and can never be hidden, whatever a stored document says. */
+export function sanitizeHiddenViews(raw: unknown): HiddenViewId[] {
+    if (!Array.isArray(raw)) {
+        return [];
+    }
+    return [
+        ...new Set(
+            raw.filter(
+                (v): v is HiddenViewId => v !== 'all' && (HIDDEN_VIEW_IDS as readonly string[]).includes(v as string)
+            )
+        ),
+    ];
+}
 
 export const BUBBLE_RADIUS_MIN = 0;
 export const BUBBLE_RADIUS_MAX = 28;
@@ -58,7 +74,7 @@ export interface Appearance {
     font_size: number;
     font_family: AppearanceFontFamily;
     bubble_radius: number;
-    /** Built-in rail views the user has hidden. At least one chat view (not Contacts) always stays visible. */
+    /** Built-in rail views the user has hidden. 'all' is never present. */
     hidden_views: HiddenViewId[];
     own_bubble_color: string | null;
     other_bubble_color: string | null;
@@ -94,16 +110,41 @@ export function normalizeAppearance(raw: Partial<Appearance> | null | undefined)
             image: image ? { ...DEFAULT_BACKGROUND_IMAGE, ...image } : null,
         },
         background_image_version: source.background_image_version ?? null,
-        hidden_views: Array.isArray(source.hidden_views)
-            ? [
-                  ...new Set(
-                      source.hidden_views.filter((v): v is HiddenViewId =>
-                          (HIDDEN_VIEW_IDS as readonly string[]).includes(v)
-                      )
-                  ),
-              ]
-            : [],
+        hidden_views: sanitizeHiddenViews(source.hidden_views),
+        own_bubble_color: normalizeBubbleColor(source.own_bubble_color),
+        other_bubble_color: normalizeBubbleColor(source.other_bubble_color),
         version: 1,
+    };
+}
+
+/**
+ * The document as the server accepts it. Its colour fields are `#rrggbb` only, so the alpha of a
+ * bubble colour is not sent; it lives in the local copy (see `restoreBubbleAlpha`).
+ */
+export function toWireAppearance(a: Appearance): Appearance {
+    return {
+        ...a,
+        own_bubble_color: stripAlpha(a.own_bubble_color),
+        other_bubble_color: stripAlpha(a.other_bubble_color),
+    };
+}
+
+/**
+ * Puts local alpha back onto a document that came from the server. A local colour is only trusted
+ * if its RGB still matches what the server holds: if it does not (changed from another device), the
+ * server's opaque colour wins rather than an alpha that belonged to a different colour.
+ */
+export function restoreBubbleAlpha(remote: Appearance, local: Appearance): Appearance {
+    const merge = (server: string | null, mine: string | null): string | null => {
+        if (server && mine && alphaOf(mine) < 255 && stripAlpha(mine) === stripAlpha(server)) {
+            return mine;
+        }
+        return server;
+    };
+    return {
+        ...remote,
+        own_bubble_color: merge(remote.own_bubble_color, local.own_bubble_color),
+        other_bubble_color: merge(remote.other_bubble_color, local.other_bubble_color),
     };
 }
 

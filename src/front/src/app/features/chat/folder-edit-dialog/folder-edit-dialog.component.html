@@ -103,6 +103,7 @@
                             (change)="toggle(chat.id)"
                         />
                         <app-avatar
+                            [decorative]="true"
                             size="sm"
                             [name]="chatTitle(chat)"
                             [kind]="avatarKindFor(chat.chat_type)"

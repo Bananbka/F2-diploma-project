@@ -4,19 +4,35 @@
 />
 
 @if (!chat()) {
-    <div class="placeholder">
-        <div class="placeholder-card">
-            @if (chatId()) {
-                <!-- Deep link: the id is known but the chat list is still in flight, so this is loading
-                 rather than "nothing selected". -->
-                <p class="placeholder-note">Opening conversation…</p>
-            } @else {
+    @if (chatId()) {
+        <!-- Deep link: the id is known but the chat list is still in flight, so this is loading
+             rather than "nothing selected". The skeleton is the header and a few bubbles. -->
+        <app-skeleton-region
+            class="opening"
+            label="Opening conversation…"
+        >
+            <div class="head is-skeleton">
+                <app-skeleton
+                    shape="circle"
+                    width="2.5rem"
+                    height="2.5rem"
+                />
+                <div class="head-skeleton-text">
+                    <app-skeleton width="9rem" />
+                    <app-skeleton width="5rem" />
+                </div>
+            </div>
+            <ng-container *ngTemplateOutlet="historySkeleton" />
+        </app-skeleton-region>
+    } @else {
+        <div class="placeholder">
+            <div class="placeholder-card">
                 <lucide-icon [img]="messageSquareIcon" />
                 <p class="placeholder-title">No conversation selected</p>
                 <p class="placeholder-note">Pick a chat from the list, or start a new one.</p>
-            }
+            </div>
         </div>
-    </div>
+    }
 } @else {
     <header class="head">
         <button
@@ -35,6 +51,7 @@
             (click)="openProfile()"
         >
             <app-avatar
+                [decorative]="true"
                 [name]="title()"
                 [kind]="avatarKindFor(chat()!.chat_type)"
                 [seed]="chat()!.id"
@@ -47,7 +64,7 @@
                     @if (isChannel()) {
                         <span class="badge is-warn">
                             <lucide-icon [img]="shieldOffIcon" />
-                            Signed · not encrypted
+                            Signed<span class="badge-more"> · not encrypted</span>
                         </span>
                     }
                     @if (keyChangedPeers().length; as changedCount) {
@@ -152,6 +169,24 @@
          composer stays disabled until then, and the button here is the way to resolve it. -->
     <!-- Not an alarm and never blocking: a device our account gained since unlock, which our own
          device list confirms. Usually the user signing in elsewhere; the link lets them make sure. -->
+    <!-- Reached by link or still open after archiving: say so, and offer the way back. Not an alarm. -->
+    @if (chat()?.is_archived) {
+        <div
+            class="device-notice"
+            role="status"
+        >
+            <lucide-icon [img]="archiveIcon" />
+            <p>Archived. This chat is not in your chat list.</p>
+            <button
+                type="button"
+                class="device-notice-button"
+                (click)="unarchive()"
+            >
+                Unarchive
+            </button>
+        </div>
+    }
+
     @if (ownDevicesAdded()) {
         <div
             class="device-notice"
@@ -171,6 +206,27 @@
                 class="device-notice-dismiss"
                 aria-label="Dismiss"
                 (click)="dismissOwnDevicesAdded()"
+            >
+                <lucide-icon [img]="closeIcon" />
+            </button>
+        </div>
+    }
+
+    <!-- The store's transient failures (reaction limit, forward/edit/delete refused, attachment in a
+         channel...). Previously set and never shown, so the action just did nothing. role=alert so a
+         screen reader hears it; it clears itself, on dismissal, and when another chat opens. -->
+    @if (realtimeError(); as notice) {
+        <div
+            class="device-notice is-error"
+            role="alert"
+        >
+            <lucide-icon [img]="alertIcon" />
+            <p>{{ notice }}</p>
+            <button
+                type="button"
+                class="device-notice-dismiss"
+                aria-label="Dismiss"
+                (click)="dismissNotice()"
             >
                 <lucide-icon [img]="closeIcon" />
             </button>
@@ -239,8 +295,8 @@
         </div>
     }
 
-    <!-- Pinned messages are chat-scoped, plaintext metadata — visible regardless of decrypt status.
-         The banner shows only the latest pin; "See all" opens the full list. -->
+    <!-- The pin is only a reference: what it shows is read from the locally decrypted message, never
+         from the server's pin metadata. The banner shows only the latest pin; "See all" opens the list. -->
     @if (latestPinned(); as pinned) {
         @if (!pinnedBannerDismissed()) {
             <div
@@ -248,13 +304,22 @@
                 role="status"
             >
                 <lucide-icon [img]="pinIcon" />
+                <app-pinned-thumb
+                    [preview]="previewOf(pinned.id)"
+                    [chatId]="pinned.chatId"
+                />
                 <button
                     type="button"
                     class="pinned-bar-text"
+                    [attr.aria-label]="'Pinned message: ' + previewOf(pinned.id).label + '. Go to message'"
                     (click)="jumpToPinned(pinned.id)"
                 >
                     <span class="pinned-bar-label"> Pinned message{{ pinnedMessages().length > 1 ? 's' : '' }} </span>
-                    <span class="pinned-bar-body">{{ pinned.text ?? 'Unreadable message' }}</span>
+                    <span
+                        class="pinned-bar-body"
+                        [class.is-unreadable]="previewOf(pinned.id).kind === 'unreadable'"
+                        >{{ previewOf(pinned.id).label }}</span
+                    >
                 </button>
                 @if (pinnedMessages().length > 1) {
                     <button
@@ -304,116 +369,122 @@
         (mousedown)="onListPointerDown($event)"
     >
         @if (loading() && conversation().length === 0) {
-            <p class="status">Decrypting conversation…</p>
+            <!-- Neutral shapes only: a skeleton must never look like decrypted text. -->
+            <app-skeleton-region label="Decrypting conversation…">
+                <ng-container *ngTemplateOutlet="historySkeleton" />
+            </app-skeleton-region>
         }
 
         @if (hasMoreHistory() && conversation().length > 0) {
-            <p class="status">
-                @if (loading()) {
-                    Loading earlier messages…
-                } @else {
-                    Scroll up for earlier messages
-                }
-            </p>
+            @if (loading()) {
+                <app-skeleton-region label="Loading earlier messages…">
+                    <ng-container *ngTemplateOutlet="historySkeleton; context: { count: 2 }" />
+                </app-skeleton-region>
+            } @else {
+                <p class="status">Scroll up for earlier messages</p>
+            }
         }
 
         @for (item of conversation(); track itemKey(item, $index)) {
-            @switch (item.kind) {
-                @case ('history-floor') {
-                    <!-- Permanent, not loading. The server withholds pre-join ciphertext entirely so
-                         that sender, timing, size and reply structure cannot leak. -->
-                    <div class="divider">
-                        <span class="divider-rule"></span>
-                        <span class="divider-pill">
-                            <lucide-icon [img]="skipForwardIcon" />
-                            Messages before you joined are unavailable
-                        </span>
-                        <span class="divider-rule"></span>
-                    </div>
-                }
+            @if (item.kind === 'message' || item.kind === 'pending') {
+                <!-- One component and one @if branch for a message from the moment it is being sent
+                     until long after the server accepts it. The store gives the delivered row the key
+                     of the pending one, so acceptance changes the bubble's inputs and nothing else:
+                     no new DOM node, no replayed enter animation, no flicker. A second bubble could
+                     not be kept pixel-identical either. -->
+                <app-message-bubble
+                    [class.msg-live]="item.live"
+                    [class.msg-live-own]="item.live && isOwnRow(item)"
+                    [class.msg-live-sticker]="item.live && isStickerRow(item)"
+                    [message]="bubbleMessage(item)"
+                    [showSender]="item.kind === 'message' && isGroupLike()"
+                    [broadcast]="isChannel()"
+                    [delivery]="item.kind === 'pending' ? item.pending.status : 'sent'"
+                    [canDelete]="item.kind === 'message' && canDelete(item.message.senderId)"
+                    [replyTo]="item.kind === 'message' ? quotedFor(item.message) : null"
+                    [selecting]="item.kind === 'message' && isSelecting()"
+                    [selected]="item.kind === 'message' && selectedIds().has(item.message.id)"
+                    [readReceipt]="item.kind === 'message' ? readReceipt(item.message) : null"
+                    (selectionToggled)="toggleSelected($event)"
+                    (deleteRequested)="deleteMessage($event)"
+                    (replyRequested)="item.kind === 'message' && startReply($event)"
+                    (editRequested)="startEdit($event)"
+                    (menuRequested)="item.kind === 'message' && openMessageMenu($event)"
+                    (jumpRequested)="jumpToMessage($event)"
+                    (reactionToggled)="item.kind === 'message' && react(item.message.id, $event)"
+                    (stickerPackRequested)="stickerViewer.open($event)"
+                />
 
-                @case ('encryption-boundary') {
-                    <div class="divider is-warn">
-                        <span class="divider-rule"></span>
-                        <span class="divider-pill">
-                            <lucide-icon [img]="shieldOffIcon" />
-                            Messages before this point were not encrypted
-                        </span>
-                        <span class="divider-rule"></span>
-                    </div>
-                }
-
-                @case ('message') {
-                    <app-message-bubble
-                        [message]="item.message"
-                        [showSender]="isGroupLike()"
-                        [broadcast]="isChannel()"
-                        [canDelete]="canDelete(item.message.senderId)"
-                        [replyTo]="quotedFor(item.message)"
-                        [selecting]="isSelecting()"
-                        [selected]="selectedIds().has(item.message.id)"
-                        [readReceipt]="readReceipt(item.message)"
-                        (selectionToggled)="toggleSelected($event)"
-                        (deleteRequested)="deleteMessage($event)"
-                        (replyRequested)="startReply($event)"
-                        (editRequested)="startEdit($event)"
-                        (menuRequested)="openMessageMenu($event)"
-                        (jumpRequested)="jumpToMessage($event)"
-                        (reactionToggled)="react(item.message.id, $event)"
-                        (stickerPackRequested)="stickerViewer.open($event)"
-                    />
-                }
-
-                @case ('pending') {
-                    <!-- The same component that renders a delivered message, so acceptance changes
-                         one glyph and nothing else. A second bubble implementation could not be kept
-                         pixel-identical, and any drift reads as the message re-rendering itself. -->
-                    <app-message-bubble
-                        [message]="pendingAsMessage(item.pending)"
-                        [showSender]="false"
-                        [broadcast]="isChannel()"
-                        [delivery]="item.pending.status"
-                    />
-
-                    @if (item.pending.status === 'failed') {
-                        <div class="pending">
-                            <div
-                                class="pending-error"
-                                role="alert"
-                            >
-                                <lucide-icon [img]="alertIcon" />
-                                <span>
-                                    @if (item.pending.rekeyFailure) {
-                                        Send failed — the chat re-keyed again mid-send.
-                                    } @else if (item.pending.keyPublishFailure) {
-                                        Not sent — your key could not be shared with this chat after several tries.
-                                    } @else if (item.pending.membershipFailure) {
-                                        Not sent — chat membership could not be confirmed.
-                                    } @else if (item.pending.keyChangedFailure) {
-                                        Not sent — a security key changed. Review the safety number, then retry.
+                @if (item.kind === 'pending' && item.pending.status === 'failed') {
+                    <div class="pending">
+                        <div
+                            class="pending-error"
+                            role="alert"
+                        >
+                            <lucide-icon [img]="alertIcon" />
+                            <span>
+                                @if (item.pending.rekeyFailure) {
+                                    Send failed — the chat re-keyed again mid-send.
+                                } @else if (item.pending.keyPublishFailure) {
+                                    Not sent — your key could not be shared with this chat after several tries.
+                                } @else if (item.pending.membershipFailure) {
+                                    Not sent — chat membership could not be confirmed.
+                                } @else if (item.pending.rateLimitedUntil) {
+                                    @if (secondsUntilRetry(item.pending); as left) {
+                                        Not sent — sending too fast, retry in {{ left }} s.
                                     } @else {
-                                        Send failed.
+                                        Not sent — you were sending too fast. You can retry now.
                                     }
-                                </span>
-                                <!-- Retry cannot succeed while sending is blocked; the store refuses it
-                                     too, so the draft is never dropped by a premature retry. -->
-                                <button
-                                    type="button"
-                                    class="pending-action"
-                                    [disabled]="!canSend()"
-                                    (click)="retry(item.pending.localId)"
-                                >
-                                    <lucide-icon [img]="refreshIcon" />
-                                    Retry
-                                </button>
-                                <button
-                                    type="button"
-                                    class="pending-action"
-                                    (click)="discard(item.pending.localId)"
-                                >
-                                    Discard
-                                </button>
-                            </div>
+                                } @else if (item.pending.keyChangedFailure) {
+                                    Not sent — a security key changed. Review the safety number, then retry.
+                                } @else {
+                                    Send failed.
+                                }
+                            </span>
+                            <!-- Retry cannot succeed while sending is blocked; the store refuses it
+                                 too, so the draft is never dropped by a premature retry. -->
+                            <button
+                                type="button"
+                                class="pending-action"
+                                [disabled]="!canSend()"
+                                (click)="retry(item.pending.localId)"
+                            >
+                                <lucide-icon [img]="refreshIcon" />
+                                Retry
+                            </button>
+                            <button
+                                type="button"
+                                class="pending-action"
+                                (click)="discard(item.pending.localId)"
+                            >
+                                Discard
+                            </button>
+                        </div>
+                    </div>
+                }
+            } @else {
+                @switch (item.kind) {
+                    @case ('history-floor') {
+                        <!-- Permanent, not loading. The server withholds pre-join ciphertext entirely so
+                     that sender, timing, size and reply structure cannot leak. -->
+                        <div class="divider">
+                            <span class="divider-rule"></span>
+                            <span class="divider-pill">
+                                <lucide-icon [img]="skipForwardIcon" />
+                                Messages before you joined are unavailable
+                            </span>
+                            <span class="divider-rule"></span>
+                        </div>
+                    }
+
+                    @case ('encryption-boundary') {
+                        <div class="divider is-warn">
+                            <span class="divider-rule"></span>
+                            <span class="divider-pill">
+                                <lucide-icon [img]="shieldOffIcon" />
+                                Messages before this point were not encrypted
+                            </span>
+                            <span class="divider-rule"></span>
                         </div>
                     }
                 }
@@ -436,14 +507,17 @@
         @if (!loading() && conversation().length === 0) {
             <div class="status-block">
                 <p class="status">No messages in this conversation yet.</p>
-                <button
-                    type="button"
-                    class="ghost"
-                    (click)="refreshKeys()"
-                >
-                    <lucide-icon [img]="refreshIcon" />
-                    Refresh keys
-                </button>
+                @if (keysMissing()) {
+                    <!-- Only when there is something to refresh: a new empty chat has its keys. -->
+                    <button
+                        type="button"
+                        class="ghost"
+                        (click)="refreshKeys()"
+                    >
+                        <lucide-icon [img]="refreshIcon" />
+                        Refresh keys
+                    </button>
+                }
             </div>
         }
     </div>
@@ -562,6 +636,7 @@
                         (click)="forwardTo(target.id)"
                     >
                         <app-avatar
+                            [decorative]="true"
                             size="sm"
                             [name]="titleOfChat(target)"
                             [kind]="avatarKindFor(target.chat_type)"
@@ -614,12 +689,17 @@
         <div class="picker-list">
             @for (pinned of pinnedMessages(); track pinned.id) {
                 <div class="pinned-panel-item">
+                    <app-pinned-thumb
+                        [preview]="previewOf(pinned.id)"
+                        [chatId]="pinned.chatId"
+                    />
                     <button
                         type="button"
                         class="pinned-panel-text"
+                        [class.is-unreadable]="previewOf(pinned.id).kind === 'unreadable'"
                         (click)="jumpToPinned(pinned.id)"
                     >
-                        {{ pinned.text ?? 'Unreadable message' }}
+                        {{ previewOf(pinned.id).label }}
                     </button>
                     @if (canPinMessages()) {
                         <button
@@ -638,3 +718,20 @@
         </div>
     </div>
 }
+
+<!-- Alternating bubbles of varied widths. Fixed, not random, so a re-render never reshuffles them. -->
+<ng-template
+    #historySkeleton
+    let-count="count"
+>
+    <div class="history-skeleton">
+        @for (bubble of historyBubbles.slice(0, count ?? historyBubbles.length); track $index) {
+            <app-skeleton
+                shape="bubble"
+                [align]="bubble.end ? 'end' : 'start'"
+                [width]="bubble.width"
+                [height]="bubble.height"
+            />
+        }
+    </div>
+</ng-template>

@@ -1,6 +1,19 @@
 :host {
     display: block;
-    min-width: min(16rem, 70vw);
+    min-width: min(16rem, 60vw);
+
+    /* The card's palette is the bubble's, and nothing else: every colour below comes from the
+       `--bubble-*` tokens the bubble derives from the user's theme (with alpha), so the card follows
+       any chosen colour. Muted text and the warn and danger accents are pulled to >= 4.5:1 on that
+       bubble. The fallbacks only matter if the card is ever rendered outside a bubble. */
+    --poll-fg: var(--bubble-fg, currentcolor);
+    --poll-muted: var(--bubble-muted, var(--muted-foreground));
+    --poll-surface: var(--bubble-surface, color-mix(in srgb, currentcolor 8%, transparent));
+    --poll-border: var(--bubble-border, color-mix(in srgb, currentcolor 25%, transparent));
+    --poll-accent: var(--bubble-accent, var(--primary));
+    --poll-accent-fg: var(--bubble-accent-fg, var(--primary-foreground));
+    --poll-warn: var(--bubble-warn, var(--warn));
+    --poll-danger: var(--bubble-danger, var(--danger));
 }
 
 .poll {
@@ -16,17 +29,24 @@
     overflow-wrap: anywhere;
 }
 
+/* Text that sits directly on the bubble follows the bubble's own tones: the global muted/warn/danger
+   colours were picked for a dark surface and nearly vanish on an own (purple) bubble. */
+.kind {
+    /* Room for the "Closed" marker so it appears without moving the card. */
+    min-height: 1.05rem;
+}
+
 .kind,
 .summary,
 .note {
     margin: 0;
-    color: var(--muted-foreground);
+    color: var(--poll-muted);
     font-size: 0.75rem;
     line-height: 1.4;
 }
 
 .closed {
-    color: var(--warn);
+    color: var(--poll-warn);
 }
 
 .options {
@@ -46,10 +66,10 @@
     width: 100%;
     padding: 0.4375rem 0.625rem;
     overflow: hidden;
-    background: var(--surface);
-    border: 1px solid var(--border);
+    background: var(--poll-surface);
+    border: 1px solid var(--poll-border);
     border-radius: var(--radius-lg);
-    color: var(--foreground);
+    color: var(--poll-fg);
     font-size: 0.8125rem;
     text-align: left;
 
@@ -58,14 +78,14 @@
     }
 
     &.is-mine {
-        border-color: rgb(163 88 249 / 45%);
+        border-color: var(--poll-accent);
     }
 }
 
 .bar {
     position: absolute;
     inset: 0 auto 0 0;
-    background: rgb(163 88 249 / 18%);
+    background: color-mix(in srgb, var(--poll-accent) 28%, transparent);
     transition: width 0.2s ease;
 }
 
@@ -74,7 +94,7 @@
     flex-shrink: 0;
     width: 0.875rem;
     height: 0.875rem;
-    color: var(--primary);
+    color: var(--poll-accent);
 }
 
 .label {
@@ -86,50 +106,43 @@
 .figures {
     position: relative;
     flex-shrink: 0;
-    color: var(--muted-foreground);
+    color: var(--poll-muted);
     font-size: 0.6875rem;
 }
 
 .voters {
     margin: 0.125rem 0 0 0.5rem;
-    color: var(--muted-foreground);
+    color: var(--poll-muted);
     font-size: 0.6875rem;
 }
 
 .note.is-warn {
-    color: var(--warn);
+    color: var(--poll-warn);
 }
 
 .note.is-danger {
-    color: var(--danger);
-}
-
-.confirm {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.375rem;
-    align-items: center;
-    font-size: 0.75rem;
+    color: var(--poll-danger);
 }
 
 .action {
     align-self: flex-start;
     padding: 0.3125rem 0.625rem;
-    background: var(--surface-raised);
-    border: none;
+    background: var(--poll-surface);
+    border: 1px solid var(--poll-border);
     border-radius: var(--radius-lg);
-    color: var(--foreground);
+    color: var(--poll-fg);
     font-size: 0.75rem;
     font-weight: 600;
 
     &.is-primary {
-        background: var(--primary);
-        color: var(--primary-foreground);
+        background: var(--poll-accent);
+        border-color: transparent;
+        color: var(--poll-accent-fg);
     }
 
     &.is-danger {
-        background: var(--danger-surface);
-        color: var(--danger);
+        border-color: var(--poll-danger);
+        color: var(--poll-danger);
     }
 
     &:disabled {
@@ -144,10 +157,10 @@
     align-items: center;
     justify-content: space-between;
     padding: 0.5rem 0.625rem;
-    background: var(--warn-surface);
-    border: 1px solid var(--warn-border);
+    background: var(--poll-surface);
+    border: 1px solid var(--poll-warn);
     border-radius: var(--radius-lg);
-    color: var(--warn);
+    color: var(--poll-warn);
     font-size: 0.75rem;
     line-height: 1.4;
 }

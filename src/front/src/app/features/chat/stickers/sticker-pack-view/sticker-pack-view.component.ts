@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, input, output } from '@angular/core
 import { Check, LucideAngularModule, Plus } from 'lucide-angular';
 
 import { StickerPack } from '../../../../core/models/sticker.model';
+import { PublicObjectUrlPipe } from '../../../../shared/utils/public-object-url';
 
 /**
  * Presentational view of one sticker pack: its name, a grid of its stickers and, when the viewer
@@ -10,7 +11,7 @@ import { StickerPack } from '../../../../core/models/sticker.model';
  */
 @Component({
     selector: 'app-sticker-pack-view',
-    imports: [LucideAngularModule],
+    imports: [LucideAngularModule, PublicObjectUrlPipe],
     templateUrl: './sticker-pack-view.component.html',
     styleUrl: './sticker-pack-view.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,

@@ -9,6 +9,8 @@ import { KeyStoreService } from '../../../core/services/key-store.service';
 import { SessionService } from '../../../core/services/session.service';
 import { safetyDigits } from '../../../core/services/trust-keys';
 import { TrustState, TrustStoreService } from '../../../core/services/trust-store.service';
+import { SkeletonComponent } from '../../../shared/ui/skeleton/skeleton.component';
+import { SkeletonRegionComponent } from '../../../shared/ui/skeleton/skeleton-region.component';
 import { safetyNumberGroups } from '../../../shared/utils/display';
 import { SettingsService } from '../../settings/settings.service';
 
@@ -28,13 +30,15 @@ export function classifySafetyError(error: unknown): SafetyFailure {
 
 @Component({
     selector: 'app-safety-number',
-    imports: [LucideAngularModule],
+    imports: [SkeletonComponent, SkeletonRegionComponent, LucideAngularModule],
     templateUrl: './safety-number.component.html',
     styleUrl: './safety-number.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,
     host: { '[class.is-embedded]': 'embedded()' },
 })
 export class SafetyNumberComponent {
+    /** One per group of five digits; the placeholder grid mirrors the real one. */
+    protected readonly skeletonGroups = Array.from({ length: 12 }, (_, i) => i);
     private readonly keyStore = inject(KeyStoreService);
     private readonly directory = inject(DirectoryService);
     private readonly trust = inject(TrustStoreService);

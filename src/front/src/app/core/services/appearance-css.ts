@@ -1,4 +1,6 @@
 import { Appearance, BUBBLE_RADIUS_DEFAULT, FONT_STACKS, GRADIENT_CSS } from '../models/appearance.model';
+import { compositeOver, parseColor, rgbToHex } from '../models/rgba-color';
+import { bubbleVars, DEFAULT_BACKDROP } from './bubble-theme';
 
 const NEAR_BLACK = '#111111';
 const WHITE = '#ffffff';
@@ -74,20 +76,6 @@ export function averageStops(css: string): string | null {
     return toHex([sum[0] / stops.length, sum[1] / stops.length, sum[2] / stops.length]);
 }
 
-/** Derived accents for text drawn on `background`: the accent itself, the colour on top of it, and a muted tone. */
-function accentVars(prefix: string, background: string): Record<string, string> {
-    const accent = readableTextColor(background);
-    return {
-        [`${prefix}-accent`]: accent,
-        [`${prefix}-accent-fg`]: background,
-        [`${prefix}-fg-muted`]: mutedOn(background),
-    };
-}
-
-/**
- * CSS custom properties for an appearance. Colours and background are emitted only when set, so an
- * untouched profile leaves every `var(--x, fallback)` on its fallback and the look is unchanged.
- */
 /** A representative colour of whatever is behind the messages, or null for the default background. */
 export function baseColorOf(a: Appearance, imageColor: string | null): string | null {
     const bg = a.background;
@@ -105,6 +93,26 @@ export function baseColorOf(a: Appearance, imageColor: string | null): string | 
     return null;
 }
 
+/**
+ * The colours the chat background shows behind a bubble: every stop of a gradient, otherwise the
+ * single representative colour. Lets a readability check see the light end and the dark end of a
+ * gradient rather than only its average.
+ */
+export function backdropSamples(a: Appearance, imageColor: string | null): string[] {
+    const bg = a.background;
+    if (bg.kind === 'gradient' && bg.gradient) {
+        const stops = GRADIENT_CSS[bg.gradient].match(/#[0-9a-f]{6}/gi);
+        if (stops?.length) {
+            return stops;
+        }
+    }
+    return [baseColorOf(a, imageColor) ?? DEFAULT_BACKDROP];
+}
+
+/**
+ * CSS custom properties for an appearance. Colours and background are emitted only when set, so an
+ * untouched profile leaves every `var(--x, fallback)` on its fallback and the look is unchanged.
+ */
 export function appearanceVars(a: Appearance, imageColor: string | null = null): Record<string, string> {
     const vars: Record<string, string> = {
         '--chat-font-size': `${a.font_size}px`,
@@ -117,15 +125,14 @@ export function appearanceVars(a: Appearance, imageColor: string | null = null):
         // Media inside a bubble sits one padding in from its edge, so its corners follow the bubble's.
         vars['--media-radius'] = `max(0px, calc(${a.bubble_radius}px - 0.625rem))`;
     }
+    // Bubble colours may carry alpha, so everything inside a bubble is derived from the colour laid
+    // over what is actually behind it, not from the colour alone.
+    const backdrop = baseColorOf(a, imageColor) ?? DEFAULT_BACKDROP;
     if (a.own_bubble_color) {
-        vars['--bubble-own-bg'] = a.own_bubble_color;
-        vars['--bubble-own-fg'] = readableTextColor(a.own_bubble_color);
-        Object.assign(vars, accentVars('--bubble-own', a.own_bubble_color));
+        Object.assign(vars, bubbleVars('--bubble-own', a.own_bubble_color, backdrop));
     }
     if (a.other_bubble_color) {
-        vars['--bubble-other-bg'] = a.other_bubble_color;
-        vars['--bubble-other-fg'] = readableTextColor(a.other_bubble_color);
-        Object.assign(vars, accentVars('--bubble-other', a.other_bubble_color));
+        Object.assign(vars, bubbleVars('--bubble-other', a.other_bubble_color, backdrop));
     }
     const bg = a.background;
     if (bg.kind === 'color' && bg.color) {
@@ -150,12 +157,15 @@ export function appearanceVars(a: Appearance, imageColor: string | null = null):
     // Reactions I made are tinted with my bubble colour when it stands out from the chat background,
     // otherwise with the readable accent, so the "mine" state stays distinct and at least 3:1.
     if (a.own_bubble_color) {
-        const backdrop = base && /^#[0-9a-f]{6}$/i.test(base) ? base : '#0a0a0c';
-        const tint =
-            contrastRatio(a.own_bubble_color, backdrop) >= 3 ? a.own_bubble_color : readableTextColor(backdrop);
-        const [r, g, b] = parseHex(tint);
-        vars['--chat-chip-mine-border'] = tint;
-        vars['--chat-chip-mine-bg'] = `rgb(${r} ${g} ${b} / 25%)`;
+        const own = parseColor(a.own_bubble_color);
+        const under = parseColor(backdrop);
+        if (own && under) {
+            const shown = compositeOver(own, under);
+            const tint = contrastRatio(rgbToHex(shown), backdrop) >= 3 ? rgbToHex(shown) : readableTextColor(backdrop);
+            const [r, g, b] = parseHex(tint);
+            vars['--chat-chip-mine-border'] = tint;
+            vars['--chat-chip-mine-bg'] = `rgb(${r} ${g} ${b} / 25%)`;
+        }
     }
     return vars;
 }

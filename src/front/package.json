@@ -43,6 +43,7 @@
     "@twemoji/svg": "^15.0.0",
     "@types/jasmine": "~5.1.0",
     "@types/qrcode": "^1.5.6",
+    "emojibase-data": "16.0.3",
     "eslint": "^9.39.5",
     "eslint-plugin-simple-import-sort": "^12.1.1",
     "jasmine-core": "~5.6.0",

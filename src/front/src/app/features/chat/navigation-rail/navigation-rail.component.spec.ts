@@ -77,7 +77,8 @@ describe('NavigationRailComponent avatar', () => {
         await session.restore();
         fixture.detectChanges();
 
-        expect(avatarSrc()).toBe(AVATAR);
+        // Rendered on the origin the app is opened from, not the stored absolute one.
+        expect(avatarSrc()).toBe(`${location.origin}/objects/avatars/me.webp`);
     });
 
     it('still shows it after a simulated full reload (state dropped, profile fetched again)', async () => {
@@ -90,7 +91,8 @@ describe('NavigationRailComponent avatar', () => {
         fixture.detectChanges();
 
         expect(authApi.me).toHaveBeenCalledTimes(2);
-        expect(avatarSrc()).toBe(AVATAR);
+        // Rendered on the origin the app is opened from, not the stored absolute one.
+        expect(avatarSrc()).toBe(`${location.origin}/objects/avatars/me.webp`);
     });
 
     describe('views', () => {
@@ -176,7 +178,7 @@ describe('NavigationRailComponent avatar', () => {
                 expect(settings.open).toHaveBeenCalledWith('folders');
             });
 
-            it('disables Hide for the last visible chat view, with a reason, and does not hide it', () => {
+            it('disables Hide for All chats, with a reason, and does not hide it', () => {
                 hide('direct', 'groups', 'channels', 'unread');
                 const entries = fixture.componentInstance.defaultViewMenu({ id: 'all' })() as {
                     label: string;
@@ -186,7 +188,7 @@ describe('NavigationRailComponent avatar', () => {
                 }[];
                 const hideEntry = entries.find((e) => e.label === 'Hide from sidebar')!;
                 expect(hideEntry.disabled).toBeTrue();
-                expect(hideEntry.disabledReason).toContain('At least one chat view');
+                expect(hideEntry.disabledReason).toContain('always shown');
                 hideEntry.action!();
                 expect(appearance.value().hidden_views).not.toContain('all');
             });

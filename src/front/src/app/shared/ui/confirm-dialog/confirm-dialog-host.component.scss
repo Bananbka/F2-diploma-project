@@ -11,6 +11,8 @@
     @include ui.modal-card(24rem);
 
     z-index: 96;
+
+    @include ui.phone-sheet(sheet);
 }
 
 .title {
@@ -32,6 +34,14 @@
     justify-content: flex-end;
     gap: 0.5rem;
     margin-top: 0.25rem;
+
+    /* A sheet on a phone: two wide buttons, thumb-sized, the confirming one last. */
+    @media (width < 40rem) {
+        .btn {
+            flex: 1;
+            min-height: var(--tap-target);
+        }
+    }
 }
 
 .btn {

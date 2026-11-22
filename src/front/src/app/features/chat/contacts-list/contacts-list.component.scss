@@ -131,3 +131,15 @@
         color: var(--danger);
     }
 }
+
+.row.is-skeleton {
+    cursor: default;
+    pointer-events: none;
+
+    .body {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        gap: 0.5rem;
+    }
+}

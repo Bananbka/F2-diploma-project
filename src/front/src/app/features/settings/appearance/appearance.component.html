@@ -79,7 +79,7 @@
     </div>
 
     <div class="field">
-        <span class="font-label">Font</span>
+        <span class="label">Font</span>
         <app-select
             label="Font"
             [options]="fontOptions"
@@ -112,10 +112,10 @@
         <div class="swatches">
             <app-color-picker
                 [label]="'Your bubble colour'"
-                [color]="value().own_bubble_color"
+                [color]="ownOpaque()"
                 [fallback]="ownPicker()"
                 [swatches]="bubbleSwatches"
-                (colorChange)="setBubble('own', $event)"
+                (colorChange)="pickBubble('own', $event)"
                 (cleared)="setBubble('own', null)"
             />
             @for (c of bubbleSwatches; track c) {
@@ -124,8 +124,8 @@
                     class="swatch"
                     [style.background]="c"
                     [attr.aria-label]="'Your bubble colour ' + c"
-                    [attr.aria-pressed]="value().own_bubble_color === c"
-                    (click)="setBubble('own', c)"
+                    [attr.aria-pressed]="isSwatchOn('own', c)"
+                    (click)="pickBubble('own', c)"
                 ></button>
             }
             <button
@@ -137,6 +137,14 @@
                 Default
             </button>
         </div>
+        <app-rgba-editor
+            [label]="'Your bubble'"
+            [color]="value().own_bubble_color"
+            [fallback]="ownDefault"
+            [warning]="ownWarning()"
+            (colorChange)="setBubble('own', $event)"
+            (reset)="setBubble('own', null)"
+        />
     </div>
 
     <div
@@ -152,10 +160,10 @@
         <div class="swatches">
             <app-color-picker
                 [label]="'Their bubble colour'"
-                [color]="value().other_bubble_color"
+                [color]="otherOpaque()"
                 [fallback]="otherPicker()"
                 [swatches]="bubbleSwatches"
-                (colorChange)="setBubble('other', $event)"
+                (colorChange)="pickBubble('other', $event)"
                 (cleared)="setBubble('other', null)"
             />
             @for (c of bubbleSwatches; track c) {
@@ -164,8 +172,8 @@
                     class="swatch"
                     [style.background]="c"
                     [attr.aria-label]="'Their bubble colour ' + c"
-                    [attr.aria-pressed]="value().other_bubble_color === c"
-                    (click)="setBubble('other', c)"
+                    [attr.aria-pressed]="isSwatchOn('other', c)"
+                    (click)="pickBubble('other', c)"
                 ></button>
             }
             <button
@@ -177,6 +185,14 @@
                 Default
             </button>
         </div>
+        <app-rgba-editor
+            [label]="'Their bubble'"
+            [color]="value().other_bubble_color"
+            [fallback]="otherDefault"
+            [warning]="otherWarning()"
+            (colorChange)="setBubble('other', $event)"
+            (reset)="setBubble('other', null)"
+        />
     </div>
 </section>
 

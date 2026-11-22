@@ -14,13 +14,14 @@ import { Router, RouterLink } from '@angular/router';
 import { ArrowLeft, LucideAngularModule, Shield } from 'lucide-angular';
 
 import { SessionService } from '../../../core/services/session.service';
+import { SignOutActionComponent } from '../sign-out-action/sign-out-action.component';
 
 const CODE_LENGTH = 6;
 const RESEND_SECONDS = 59;
 
 @Component({
     selector: 'app-verify-email',
-    imports: [RouterLink, LucideAngularModule],
+    imports: [RouterLink, LucideAngularModule, SignOutActionComponent],
     templateUrl: './verify-email.component.html',
     styleUrl: './verify-email.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,

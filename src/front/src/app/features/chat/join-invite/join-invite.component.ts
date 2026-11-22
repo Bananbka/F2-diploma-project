@@ -8,6 +8,8 @@ import { InviteLinkPreview } from '../../../core/models/chat.model';
 import { ChatApiService } from '../../../core/services/chat-api.service';
 import { ChatStoreService } from '../../../core/services/chat-store.service';
 import { AvatarComponent } from '../../../shared/ui/avatar/avatar.component';
+import { SkeletonComponent } from '../../../shared/ui/skeleton/skeleton.component';
+import { SkeletonRegionComponent } from '../../../shared/ui/skeleton/skeleton-region.component';
 import { avatarKindFor } from '../../../shared/utils/display';
 
 /**
@@ -18,7 +20,7 @@ import { avatarKindFor } from '../../../shared/utils/display';
  */
 @Component({
     selector: 'app-join-invite',
-    imports: [LucideAngularModule, AvatarComponent],
+    imports: [SkeletonComponent, SkeletonRegionComponent, LucideAngularModule, AvatarComponent],
     templateUrl: './join-invite.component.html',
     styleUrl: './join-invite.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,

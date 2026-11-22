@@ -11,13 +11,18 @@
 }
 
 <div class="layout">
-    <app-navigation-rail
-        class="rail"
-        [view]="view()"
-        [contactsActive]="contactsOpen()"
-        (viewChange)="selectView($event)"
-        (contactsRequested)="contactsOpen.set(true)"
-    />
+    <!-- Only "All chats" and no folders leaves nothing to switch between, so the rail (and the narrow
+         bottom bar) is dropped; the sidebar header takes over the brand and the account menu. -->
+    @if (railVisible()) {
+        <app-navigation-rail
+            class="rail"
+            [class.is-hidden-narrow]="showConversationOnly()"
+            [view]="view()"
+            [contactsActive]="contactsOpen()"
+            (viewChange)="selectView($event)"
+            (contactsRequested)="contactsOpen.set(true)"
+        />
+    }
 
     <app-resizable-panel
         class="sidebar"
@@ -32,6 +37,7 @@
         <app-chat-sidebar
             [hidden]="contactsOpen()"
             [view]="view()"
+            [withBrand]="!railVisible()"
         />
         @if (contactsOpen()) {
             <app-contacts-list />

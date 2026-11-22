@@ -44,11 +44,6 @@
         </button>
     }
 
-    <hr
-        class="divider"
-        aria-hidden="true"
-    />
-
     @for (item of folderItems(); track item.key) {
         <button
             type="button"
@@ -88,7 +83,7 @@
         class="rail-button"
         title="Settings"
         data-settings-trigger
-        (click)="openSettings('profile', $event)"
+        (click)="openSettings('profile', $event, true)"
     >
         <lucide-icon [img]="settingsIcon" />
         <span class="sr-only">Settings</span>
@@ -156,7 +151,7 @@
     <app-folder-edit-dialog
         [folder]="dialog.folder"
         [focus]="dialog.focus"
-        [chats]="chats()"
+        [chats]="allChats()"
         (closed)="folderDialog.set(null)"
     />
 }

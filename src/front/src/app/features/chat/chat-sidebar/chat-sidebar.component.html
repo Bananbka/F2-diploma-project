@@ -1,4 +1,12 @@
 <div class="head">
+    @if (withBrand()) {
+        <!-- The rail is hidden, so the brand and the account controls it carried live here. -->
+        <app-brand-mark
+            class="brand"
+            [showName]="false"
+        />
+        <app-account-menu />
+    }
     <div class="search">
         <lucide-icon [img]="searchIcon" />
         <input
@@ -12,9 +20,11 @@
 
     <div class="new">
         <button
+            #trigger
             type="button"
             class="new-trigger"
             aria-label="New conversation"
+            aria-haspopup="menu"
             [attr.aria-expanded]="menuOpen()"
             (click)="menuOpen.set(!menuOpen())"
         >
@@ -23,8 +33,10 @@
 
         @if (menuOpen()) {
             <div
+                #newMenu
                 class="menu"
                 role="menu"
+                (appDismissOnEscape)="closeMenu(true)"
             >
                 <button
                     type="button"
@@ -49,27 +61,179 @@
     </div>
 </div>
 
+@if (showArchive()) {
+    <!-- The archive is a list inside the sidebar, not a view of the rail: the rail keeps its selection. -->
+    <div class="archive-bar">
+        <button
+            type="button"
+            class="archive-back"
+            aria-label="Back to chats"
+            (click)="closeArchive()"
+        >
+            <lucide-icon [img]="backIcon" />
+        </button>
+        <h2 class="archive-title">Archived chats</h2>
+        <span class="archive-count">{{ archivedChats().length }}</span>
+    </div>
+}
+
+<ng-template
+    #chatRow
+    let-chat
+    let-slot="slot"
+    let-last="last"
+>
+    <button
+        type="button"
+        class="row"
+        [class.is-active]="activeChatId() === chat.id"
+        [class.is-pinned]="chat.is_pinned"
+        [class.is-dragging]="dragId() === chat.id"
+        [class.drop-before]="slot !== null && dragId() !== null && dropIndex() === slot"
+        [class.drop-after]="last && dragId() !== null && dropIndex() === slot + 1"
+        [attr.data-chat-id]="chat.id"
+        [attr.data-pinned-row]="slot !== null && reorderable() ? '' : null"
+        [attr.aria-keyshortcuts]="slot !== null && reorderable() ? 'Alt+ArrowUp Alt+ArrowDown' : null"
+        [appContextMenu]="chatMenu(chat)"
+        (click)="onRowClick(chat)"
+        (pointerdown)="onRowPointerDown($event, chat)"
+        (keydown)="onRowKeydown($event, chat)"
+    >
+        <app-avatar
+            [decorative]="true"
+            [name]="titleOf(chat)"
+            [kind]="avatarKindFor(chat.chat_type)"
+            [seed]="chat.id"
+            [imageUrl]="chat.peer_is_deleted ? null : chat.avatar_url"
+            [deleted]="chat.peer_is_deleted === true"
+        />
+
+        <span class="body">
+            <span class="line">
+                <span class="title-wrap">
+                    <span class="title">{{ titleOf(chat) }}</span>
+                    <!-- Channels are signed but deliberately not encrypted. Showing the same lock
+                         as a private chat would claim a guarantee that does not exist. -->
+                    @if (chat.chat_type === 'channel') {
+                        <span class="badge is-warn">
+                            <lucide-icon [img]="shieldOffIcon" />
+                            Signed
+                        </span>
+                    }
+                    @if (chat.is_muted) {
+                        <lucide-icon
+                            [img]="bellOffIcon"
+                            class="mute-icon"
+                            aria-label="Muted"
+                        />
+                    }
+                    @if (chat.is_pinned) {
+                        <lucide-icon
+                            [img]="pinIcon"
+                            class="pin-icon"
+                            aria-label="Pinned"
+                        />
+                    }
+                </span>
+                <span class="time">{{ timeOf(chat) }}</span>
+            </span>
+
+            <span class="line">
+                <span
+                    class="preview"
+                    [class.is-sealed]="!preview(chat).readable"
+                >
+                    @if (!preview(chat).readable) {
+                        <lucide-icon
+                            [img]="lockIcon"
+                            class="preview-icon"
+                        />
+                    }
+                    {{ preview(chat).text }}
+                </span>
+                @if (chat.unread_count > 0) {
+                    <span class="unread">{{ chat.unread_count }}</span>
+                } @else if (chat.marked_unread) {
+                    <!-- Flagged by hand: there may be nothing new to count, but the user asked to
+                         come back to this chat, so it keeps a badge until it is read. -->
+                    <span
+                        class="unread is-dot"
+                        role="img"
+                        aria-label="Marked as unread"
+                    ></span>
+                }
+            </span>
+        </span>
+    </button>
+</ng-template>
+
 <div
     class="list"
     role="region"
     [attr.aria-label]="viewTitle()"
 >
+    @if (archiveRowVisible()) {
+        <button
+            type="button"
+            class="row archive-row"
+            [attr.aria-label]="
+                'Archived chats, ' +
+                archivedChats().length +
+                (archivedChats().length === 1 ? ' chat' : ' chats') +
+                (archivedUnread() > 0 ? ', ' + archivedUnread() + ' unread' : '')
+            "
+            (click)="openArchive()"
+        >
+            <span
+                class="archive-avatar"
+                aria-hidden="true"
+            >
+                <lucide-icon [img]="archiveIcon" />
+            </span>
+            <span class="body">
+                <span class="line">
+                    <span class="title">Archived chats</span>
+                </span>
+                <span class="line">
+                    <span class="preview">
+                        {{ archivedChats().length }} {{ archivedChats().length === 1 ? 'chat' : 'chats' }}
+                    </span>
+                    @if (archivedUnread() > 0) {
+                        <!-- A new message in an archived chat does not bring it back, so the count lives here. -->
+                        <span class="unread is-quiet">{{ archivedUnread() }}</span>
+                    }
+                </span>
+            </span>
+        </button>
+    }
+
     @if (loading() && chats().length === 0) {
-        @for (skeleton of [0, 1, 2, 3, 4]; track skeleton) {
-            <div class="row is-skeleton">
-                <span class="skeleton-avatar"></span>
-                <div class="skeleton-lines">
-                    <span class="skeleton-line"></span>
-                    <span class="skeleton-line is-short"></span>
+        <app-skeleton-region label="Loading chats…">
+            @for (n of [0, 1, 2, 3, 4]; track n) {
+                <div class="row is-skeleton">
+                    <app-skeleton
+                        shape="circle"
+                        width="2.5rem"
+                        height="2.5rem"
+                    />
+                    <div class="skeleton-lines">
+                        <app-skeleton width="55%" />
+                        <app-skeleton width="80%" />
+                    </div>
+                    <app-skeleton width="2rem" />
                 </div>
-            </div>
-        }
+            }
+        </app-skeleton-region>
     } @else if (error()) {
         <p class="empty is-error">{{ error() }}</p>
     } @else if (visibleChats().length === 0 && newContacts().length === 0) {
         <p class="empty">
             @if (query()) {
                 Nothing matches “{{ query() }}”.
+            } @else if (showArchive()) {
+                No archived chats. Archive a chat from its menu to keep it out of the way here.
+            } @else if (archiveRowVisible()) {
+                Every chat here is archived.
             } @else if (view() !== 'all') {
                 Nothing here yet. Pick “All chats” on the left to see everything.
             } @else {
@@ -78,79 +242,38 @@
         </p>
     }
 
-    @for (chat of visibleChats(); track chat.id) {
+    @if (pinnedRows().length > 0) {
+        <p class="section pinned-label">Pinned</p>
+        @for (chat of pinnedRows(); track chat.id; let i = $index; let isLast = $last) {
+            <ng-container
+                [ngTemplateOutlet]="chatRow"
+                [ngTemplateOutletContext]="{ $implicit: chat, slot: i, last: isLast }"
+            />
+        }
+        @if (otherRows().length > 0) {
+            <div
+                class="pinned-end"
+                role="separator"
+            ></div>
+        }
+    }
+
+    @for (chat of otherRows(); track chat.id) {
+        <ng-container
+            [ngTemplateOutlet]="chatRow"
+            [ngTemplateOutletContext]="{ $implicit: chat, slot: null, last: false }"
+        />
+    }
+
+    @if (archivedMatches() > 0) {
         <button
             type="button"
-            class="row"
-            [class.is-active]="activeChatId() === chat.id"
-            [class.is-pinned]="chat.is_pinned"
-            [appContextMenu]="chatMenu(chat)"
-            (click)="openChat(chat.id)"
+            class="archived-matches"
+            (click)="openArchive()"
         >
-            <app-avatar
-                [name]="titleOf(chat)"
-                [kind]="avatarKindFor(chat.chat_type)"
-                [seed]="chat.id"
-                [imageUrl]="chat.peer_is_deleted ? null : chat.avatar_url"
-                [deleted]="chat.peer_is_deleted === true"
-            />
-
-            <span class="body">
-                <span class="line">
-                    <span class="title-wrap">
-                        <span class="title">{{ titleOf(chat) }}</span>
-                        <!-- Channels are signed but deliberately not encrypted. Showing the same lock
-                             as a private chat would claim a guarantee that does not exist. -->
-                        @if (chat.chat_type === 'channel') {
-                            <span class="badge is-warn">
-                                <lucide-icon [img]="shieldOffIcon" />
-                                Signed
-                            </span>
-                        }
-                        @if (chat.is_muted) {
-                            <lucide-icon
-                                [img]="bellOffIcon"
-                                class="mute-icon"
-                                aria-label="Muted"
-                            />
-                        }
-                        @if (chat.is_pinned) {
-                            <lucide-icon
-                                [img]="pinIcon"
-                                class="pin-icon"
-                                aria-label="Pinned"
-                            />
-                        }
-                    </span>
-                    <span class="time">{{ timeOf(chat) }}</span>
-                </span>
-
-                <span class="line">
-                    <span
-                        class="preview"
-                        [class.is-sealed]="!preview(chat).readable"
-                    >
-                        @if (!preview(chat).readable) {
-                            <lucide-icon
-                                [img]="lockIcon"
-                                class="preview-icon"
-                            />
-                        }
-                        {{ preview(chat).text }}
-                    </span>
-                    @if (chat.unread_count > 0) {
-                        <span class="unread">{{ chat.unread_count }}</span>
-                    } @else if (chat.marked_unread) {
-                        <!-- Flagged by hand: there may be nothing new to count, but the user asked to
-                             come back to this chat, so it keeps a badge until it is read. -->
-                        <span
-                            class="unread is-dot"
-                            role="img"
-                            aria-label="Marked as unread"
-                        ></span>
-                    }
-                </span>
-            </span>
+            <lucide-icon [img]="archiveIcon" />
+            {{ archivedMatches() }} archived {{ archivedMatches() === 1 ? 'chat matches' : 'chats match' }}
+            — open Archived chats
         </button>
     }
 
@@ -163,6 +286,7 @@
                 (click)="startPrivateChat(person)"
             >
                 <app-avatar
+                    [decorative]="true"
                     [name]="person.full_name"
                     [seed]="person.id"
                     [imageUrl]="person.avatar_url"
@@ -178,4 +302,13 @@
             </button>
         }
     }
+</div>
+
+<!-- Moves made from the keyboard or the menu have no visible pointer, so they are announced. -->
+<div
+    class="sr-only"
+    role="status"
+    aria-live="polite"
+>
+    {{ announcement() }}
 </div>

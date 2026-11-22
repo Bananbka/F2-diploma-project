@@ -14,8 +14,10 @@
 }
 
 .avatar-picker {
-    position: relative;
     display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.5rem;
     cursor: pointer;
 
     &:hover .avatar-overlay,
@@ -23,10 +25,45 @@
         opacity: 1;
     }
 
-    &:focus-within {
+    &:hover .avatar-action {
+        text-decoration: underline;
+    }
+
+    &:focus-within .avatar-frame {
         outline: 2px solid var(--primary);
         outline-offset: 3px;
         border-radius: 50%;
+    }
+}
+
+.avatar-frame {
+    position: relative;
+    display: inline-flex;
+}
+
+.avatar-action {
+    color: var(--primary);
+    font-size: 0.8125rem;
+    font-weight: 500;
+}
+
+.avatar-badge {
+    position: absolute;
+    right: -0.125rem;
+    bottom: -0.125rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    background: var(--primary);
+    border: 2px solid var(--card);
+    border-radius: 50%;
+    color: var(--primary-foreground);
+
+    lucide-icon {
+        width: 0.875rem;
+        height: 0.875rem;
     }
 }
 

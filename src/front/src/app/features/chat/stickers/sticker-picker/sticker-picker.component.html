@@ -4,7 +4,17 @@
     aria-label="Stickers"
 >
     @if (loading()) {
-        <p class="muted">Loading your stickers…</p>
+        <app-skeleton-region label="Loading your stickers…">
+            <div class="grid">
+                @for (n of skeletonTiles; track n) {
+                    <app-skeleton
+                        shape="rect"
+                        height="auto"
+                        class="tile-skeleton"
+                    />
+                }
+            </div>
+        </app-skeleton-region>
     } @else if (tray().length === 0) {
         <div class="empty">
             <lucide-icon [img]="emptyIcon" />
@@ -42,7 +52,7 @@
                             >
                                 <img
                                     loading="lazy"
-                                    [src]="sticker.image_url"
+                                    [src]="sticker.image_url | publicObjectUrl"
                                     [alt]="sticker.emoji"
                                 />
                             </button>
@@ -64,7 +74,7 @@
                                 >
                                     <img
                                         loading="lazy"
-                                        [src]="sticker.image_url"
+                                        [src]="sticker.image_url | publicObjectUrl"
                                         [alt]="sticker.emoji"
                                     />
                                 </button>
@@ -86,7 +96,7 @@
                                 >
                                     <img
                                         loading="lazy"
-                                        [src]="sticker.image_url"
+                                        [src]="sticker.image_url | publicObjectUrl"
                                         [alt]="sticker.emoji"
                                     />
                                 </button>
@@ -125,7 +135,7 @@
                 >
                     @if (pack.cover_image_url) {
                         <img
-                            [src]="pack.cover_image_url"
+                            [src]="pack.cover_image_url | publicObjectUrl"
                             alt=""
                         />
                     } @else {

@@ -1,7 +1,7 @@
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
-import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { ComponentFixture, fakeAsync, TestBed, tick } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 
 import { Chat } from '../../../core/models/chat.model';
@@ -14,7 +14,7 @@ import { SessionService } from '../../../core/services/session.service';
 import { RecordingState, VoiceRecorderService } from '../../../core/services/voice-recorder.service';
 import { SettingsService } from '../../settings/settings.service';
 import { InfoDialogService } from '../info-dialog/info-dialog.service';
-import { ChatViewComponent } from './chat-view.component';
+import { ChatViewComponent, NOTICE_MS } from './chat-view.component';
 
 const CHAT_ID = 'a0000000-0000-4000-8000-000000000001';
 const ME = 'bbbbbbbb-0000-4000-8000-000000000002';
@@ -96,6 +96,7 @@ function fakeStore() {
         typingUserIds: signal<string[]>([]),
         onlineUserIds: signal<string[]>([]),
         realtimeError: signal<string | null>(null),
+        chatKeys: signal<unknown>({}),
         toggleSelected: jasmine.createSpy('toggleSelected'),
         clearSelection: jasmine.createSpy('clearSelection'),
         deleteSelected: jasmine.createSpy('deleteSelected').and.resolveTo(undefined),
@@ -112,6 +113,7 @@ function fakeStore() {
         react: jasmine.createSpy('react').and.resolveTo(undefined),
         pinMessage: jasmine.createSpy('pinMessage').and.resolveTo(undefined),
         unpinMessage: jasmine.createSpy('unpinMessage').and.resolveTo(undefined),
+        closePoll: jasmine.createSpy('closePoll').and.resolveTo(undefined),
     };
 }
 
@@ -181,12 +183,250 @@ describe('ChatViewComponent', () => {
         }).compileComponents();
     });
 
+    describe('history skeleton', () => {
+        it('shows neutral bubbles, not text, while the history decrypts, and drops them with the data', () => {
+            store.messagesLoading.set(true);
+            const host = create();
+
+            const region = host.querySelector('app-skeleton-region[aria-busy="true"]');
+            expect(region).not.toBeNull();
+            expect(region!.querySelectorAll('app-skeleton.shape-bubble').length).toBeGreaterThan(1);
+            expect(host.querySelector('app-message-bubble')).toBeNull();
+            expect(host.querySelector('.status-block')).toBeNull();
+
+            store.messagesLoading.set(false);
+            fixture.detectChanges();
+            expect(host.querySelector('.scroll app-skeleton-region')).toBeNull();
+        });
+
+        it('shows skeleton bubbles above the history while older messages load', () => {
+            store.hasMoreHistory.set(true);
+            store.conversation.set([
+                { kind: 'history-floor', key: 'floor' } as unknown as ConversationItem,
+            ]);
+            store.messagesLoading.set(true);
+            const host = create();
+            expect(host.querySelector('.scroll app-skeleton-region')).not.toBeNull();
+
+            store.messagesLoading.set(false);
+            fixture.detectChanges();
+            expect(host.querySelector('.scroll app-skeleton-region')).toBeNull();
+            expect(host.textContent).toContain('Scroll up for earlier messages');
+        });
+    });
+
+    describe('Close poll menu entry', () => {
+        const poll = (closesAt: string | null) =>
+            ({
+                kind: 'poll',
+                poll: { question: 'Lunch?', options: ['a', 'b'], multiple: false, anonymous: false, closesAt },
+            }) as unknown as DecryptedMessage['content'];
+        const labels = (message: DecryptedMessage) =>
+            create() && fixture.componentInstance.buildMessageMenu(message).map((item) => item.label);
+
+        it('offers it to the author of an open poll', () => {
+            expect(
+                labels(buildMessage({ id: '65a000000000000000000001', senderId: ME, content: poll(null) }))
+            ).toContain('Close poll');
+        });
+
+        it('does not offer it to anyone else', () => {
+            expect(
+                labels(buildMessage({ id: '65a000000000000000000002', senderId: OTHER, content: poll(null) }))
+            ).not.toContain('Close poll');
+        });
+
+        it('does not offer it on a closed poll', () => {
+            const past = '2024-06-01T00:00:00Z';
+            expect(
+                labels(buildMessage({ id: '65a000000000000000000003', senderId: ME, content: poll(past) }))
+            ).not.toContain('Close poll');
+        });
+
+        it('does not offer it on a message still being sent', () => {
+            expect(labels(buildMessage({ id: 'local-1', senderId: ME, content: poll(null) }))).not.toContain(
+                'Close poll'
+            );
+        });
+    });
+
+    describe('message arrival animation', () => {
+        const row = (id: string, live: boolean, over: Partial<DecryptedMessage> = {}): ConversationItem => ({
+            kind: 'message',
+            message: buildMessage({ id, ...over }),
+            key: id,
+            live,
+        });
+        const pendingRow = (status: 'sending' | 'failed' = 'sending'): ConversationItem => ({
+            kind: 'pending',
+            pending: {
+                localId: 'local-9',
+                text: 'draft',
+                createdAt: '2024-01-01T00:00:00Z',
+                status,
+                rekeyFailure: false,
+                clientMessageId: 'cmid-9',
+            },
+            key: 'local-9',
+            live: true,
+        });
+
+        it('animates only rows the store marked live', () => {
+            store.conversation.set([row('m1', false), row('m2', false)]);
+            const host = create();
+            expect(host.querySelectorAll('app-message-bubble.msg-live').length).toBe(0);
+
+            store.conversation.set([row('m1', false), row('m2', false), row('m3', true)]);
+            fixture.detectChanges();
+
+            const live = host.querySelectorAll('app-message-bubble.msg-live');
+            expect(live.length).toBe(1);
+            expect(live[0].id).toBe('msg-m3');
+            expect(live[0].classList.contains('msg-live-own')).toBeFalse();
+        });
+
+        it('enters own rows from the right and stickers with their own pop', () => {
+            store.conversation.set([
+                row('m1', true, { senderId: ME }),
+                row('m2', true, {
+                    attachments: [{ kind: 'sticker', url: 'x', name: 's', mimeType: 'image/webp', size: 1 }] as never,
+                }),
+            ]);
+            const host = create();
+            const bubbles = host.querySelectorAll('app-message-bubble');
+
+            expect(bubbles[0].classList.contains('msg-live-own')).toBeTrue();
+            expect(bubbles[1].classList.contains('msg-live-sticker')).toBeTrue();
+        });
+
+        it('keeps the same DOM node when a pending row is accepted, without a second entry', () => {
+            store.conversation.set([row('m1', false), pendingRow()]);
+            const host = create();
+            const before = host.querySelectorAll('app-message-bubble')[1];
+            expect(before.getAttribute('data-delivery')).toBe('sending');
+
+            // The store hands the delivered message the pending row's key.
+            store.conversation.set([
+                row('m1', false),
+                { kind: 'message', message: buildMessage({ id: 'srv-1', senderId: ME }), key: 'local-9', live: true },
+            ]);
+            fixture.detectChanges();
+
+            const after = host.querySelectorAll('app-message-bubble')[1];
+            expect(after).toBe(before);
+            expect(after.getAttribute('data-delivery')).toBe('sent');
+            expect(host.querySelectorAll('app-message-bubble').length).toBe(2);
+        });
+
+        it('keys history and live rows in one namespace', () => {
+            const component = TestBed.createComponent(ChatViewComponent).componentInstance;
+            const history = row('x', false);
+            const live: ConversationItem = {
+                kind: 'message',
+                message: buildMessage({ id: 'srv' }),
+                key: 'x',
+                live: true,
+            };
+            expect(component.itemKey(history, 0)).toBe(component.itemKey(live, 5));
+            expect(component.itemKey(pendingRow(), 0)).toBe('m:local-9');
+        });
+
+        it('reduces the entry to a fade under prefers-reduced-motion', () => {
+            store.conversation.set([row('m1', true)]);
+            const host = create();
+            const bubble = host.querySelector('app-message-bubble') as HTMLElement;
+            const name = getComputedStyle(bubble).animationName;
+
+            if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                expect(name).toMatch(/msg-enter-reduced$/);
+            } else {
+                expect(name).toMatch(/msg-enter$/);
+            }
+        });
+    });
+
     describe('appearance custom properties', () => {
         it('paints the conversation with --chat-bg', () => {
             const host = create();
             host.style.setProperty('--chat-bg', '#102030');
 
             expect(getComputedStyle(host).backgroundColor).toBe('rgb(16, 32, 48)');
+        });
+    });
+
+    describe('transient notices (realtimeError)', () => {
+        it('renders the store notice as an alert, so a refused action is never silent', () => {
+            store.realtimeError.set('You can add at most 3 reactions to a message. Remove one of yours first.');
+            const host = create();
+
+            const notice = host.querySelector('.device-notice.is-error');
+            expect(notice?.getAttribute('role')).toBe('alert');
+            expect(notice?.textContent).toContain('at most 3 reactions');
+        });
+
+        it('renders nothing while there is no notice', () => {
+            expect(create().querySelector('.device-notice.is-error')).toBeNull();
+        });
+
+        it('is dismissible', () => {
+            store.realtimeError.set('Could not edit that message.');
+            const host = create();
+
+            (host.querySelector('.device-notice.is-error button') as HTMLButtonElement).click();
+
+            expect(store.realtimeError()).toBeNull();
+        });
+
+        it('clears itself after a few seconds', fakeAsync(() => {
+            store.realtimeError.set('Some messages could not be forwarded.');
+            create();
+            TestBed.flushEffects();
+
+            tick(NOTICE_MS - 1);
+            expect(store.realtimeError()).not.toBeNull();
+            tick(1);
+            expect(store.realtimeError()).toBeNull();
+        }));
+    });
+
+    describe('Refresh keys', () => {
+        it('is not offered in a new empty chat that has its keys', () => {
+            const host = create();
+
+            expect(host.textContent).toContain('No messages in this conversation yet.');
+            expect(host.querySelector('.status-block button.ghost')).toBeNull();
+        });
+
+        it('is offered when the chat has no keys', () => {
+            store.chatKeys.set(null);
+            const host = create();
+
+            expect(host.querySelector('.status-block button.ghost')?.textContent).toContain('Refresh keys');
+        });
+
+        it('is never offered in a channel, which has no keys to refresh', () => {
+            store.activeChat.set({ ...CHAT, chat_type: 'channel' });
+            store.chatKeys.set(null);
+
+            expect(create().querySelector('.status-block button.ghost')).toBeNull();
+        });
+    });
+
+    describe('channel composer', () => {
+        it('offers neither attach nor voice, which a signed post cannot carry', () => {
+            store.activeChat.set({ ...CHAT, chat_type: 'channel' });
+            const host = create();
+
+            expect(host.querySelector('app-composer')).not.toBeNull();
+            expect(host.querySelector('app-composer [title="Attach a file"]')).toBeNull();
+            expect(host.querySelector('app-composer .mic-trigger')).toBeNull();
+        });
+
+        it('keeps both in a group', () => {
+            const host = create();
+
+            expect(host.querySelector('app-composer [title="Attach a file"]')).not.toBeNull();
+            expect(host.querySelector('app-composer .mic-trigger')).not.toBeNull();
         });
     });
 
@@ -321,6 +561,8 @@ describe('ChatViewComponent', () => {
                         membershipFailure: true,
                         clientMessageId: 'cmid-2',
                     },
+                    key: 'local-2',
+                    live: true,
                 },
             ]);
             const host = create();
@@ -360,6 +602,8 @@ describe('ChatViewComponent', () => {
                         keyChangedFailure: true,
                         clientMessageId: 'cmid-1',
                     },
+                    key: 'local-1',
+                    live: true,
                 },
             ]);
             const host = create();
@@ -593,6 +837,88 @@ describe('ChatViewComponent', () => {
             expect(asMessage.senderVerified).toBe(true);
             expect(asMessage.senderId).toBe(ME);
             expect(asMessage.text).toBe('draft');
+        });
+
+        it('carries the attachments and reply target from the start, so a sticker never reads as empty', () => {
+            create();
+            const sticker = {
+                url: 'http://x/objects/s.webp',
+                name: 'sticker',
+                size: 1,
+                content_type: 'image/webp',
+                kind: 'sticker',
+            } as PendingMessage['attachments'] extends (infer A)[] | undefined ? A : never;
+            const asMessage = fixture.componentInstance.pendingAsMessage({
+                localId: 'local-2',
+                text: '',
+                createdAt: '2024-01-01T00:00:00Z',
+                status: 'sending',
+                rekeyFailure: false,
+                clientMessageId: 'cmid-2',
+                replyTo: 'orig',
+                attachments: [sticker],
+            });
+
+            expect(asMessage.attachments).toEqual([sticker]);
+            expect(asMessage.replyToId).toBe('orig');
+        });
+    });
+
+    describe('pinned message bar', () => {
+        const bodyOf = (host: HTMLElement) => host.querySelector('.pinned-bar-body')?.textContent?.trim();
+
+        it('shows the text of a pinned text message', () => {
+            store.pinnedMessages.set([
+                buildMessage({ id: '65a000000000000000000001', text: 'meet at nine', isPinned: true }),
+            ]);
+            const host = create();
+            expect(bodyOf(host)).toBe('meet at nine');
+        });
+
+        it('describes a pinned sticker instead of leaving the bar empty, with the sticker as thumbnail', () => {
+            store.pinnedMessages.set([
+                buildMessage({
+                    id: '65a000000000000000000002',
+                    text: '',
+                    isPinned: true,
+                    attachments: [
+                        {
+                            url: 'http://x/objects/s.webp',
+                            name: 'sticker',
+                            size: 1,
+                            content_type: 'image/webp',
+                            kind: 'sticker',
+                        },
+                    ],
+                }),
+            ]);
+            const host = create();
+            expect(bodyOf(host)).toBe('Sticker');
+            expect(host.querySelector('.pinned-bar app-pinned-thumb img')?.getAttribute('src')).toBe(
+                `${location.origin}/objects/s.webp`
+            );
+        });
+
+        it('keeps "Unreadable message" for a message we could not open, apart from an empty one', () => {
+            store.pinnedMessages.set([
+                buildMessage({ id: '65a000000000000000000003', text: null, status: 'no_key', isPinned: true }),
+            ]);
+            const host = create();
+            expect(bodyOf(host)).toBe('Unreadable message');
+            expect(host.querySelector('.pinned-bar-body.is-unreadable')).not.toBeNull();
+        });
+
+        it('says what a pinned poll is, from the decrypted content', () => {
+            store.pinnedMessages.set([
+                buildMessage({
+                    id: 'p4',
+                    text: null,
+                    isPinned: true,
+                    content: { kind: 'poll', poll: { question: 'Lunch?' } } as unknown as DecryptedMessage['content'],
+                }),
+            ]);
+            const host = create();
+            expect(bodyOf(host)).toBe('Poll: Lunch?');
         });
     });
 

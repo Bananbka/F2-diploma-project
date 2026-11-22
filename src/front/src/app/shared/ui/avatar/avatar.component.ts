@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, input, signal } from '@an
 import { Hash, LucideAngularModule, Users, UserX } from 'lucide-angular';
 
 import { avatarColor, groupInitials, initials } from '../../utils/display';
+import { PublicObjectUrlPipe } from '../../utils/public-object-url';
 
 export type AvatarSize = 'xs' | 'sm' | 'md' | 'lg';
 
@@ -10,7 +11,7 @@ export type AvatarKind = 'person' | 'group' | 'channel';
 
 @Component({
     selector: 'app-avatar',
-    imports: [LucideAngularModule],
+    imports: [LucideAngularModule, PublicObjectUrlPipe],
     templateUrl: './avatar.component.html',
     styleUrl: './avatar.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -28,6 +29,8 @@ export class AvatarComponent {
     readonly online = input<boolean | undefined>(undefined);
     /** A deleted account: a neutral grey face with no initials, never a stale photo or colour. */
     readonly deleted = input(false);
+    /** True when the name is printed right beside the avatar, so it is not announced a second time. */
+    readonly decorative = input(false);
 
     /** People and groups share the same coloured circle; only how the letters are chosen differs. */
     readonly kind = input<AvatarKind>('person');

@@ -13,7 +13,7 @@ below needs its own visual treatment.
 | Status | Meaning | Must NOT look like |
 |---|---|---|
 | `ok` | Decrypted and signature verified | — |
-| `no_key` | We hold no grant for this sender's chain **yet** | An error. This is transient and normal — the sender simply has not wrapped their chain for us. It usually resolves on its own. |
+| `no_key` | We hold no grant for this sender's chain **yet** | An error, and not a promise. Often transient — the sender has not wrapped their chain for us yet — but it can also be permanent (for example after this device's prekey was rotated twice, when the grant can no longer be opened). The wording is "Not readable on this device yet … if this does not resolve, the sender's key may no longer be available to this device"; it must not claim that it resolves on its own. |
 | `unverified` | Decrypted, but the signature did not verify | Ordinary text. The content may be forged. |
 | `failed` | Decryption failed outright | A blank message. Could be tampering, a consumed chain index, or a stale grant. |
 | `plaintext` | Legacy unencrypted message, or a channel post | An encrypted message. The lock affordance must be absent. |
@@ -21,6 +21,14 @@ below needs its own visual treatment.
 
 Messages also carry `senderVerified`. Show the verified indicator only when a signature was
 actually checked and passed — never as a default.
+
+### Bubble theme tokens
+
+Everything inside a bubble draws from one set of CSS variables, never a fixed colour: `--bubble-bg`, `--bubble-fg`, `--bubble-muted`, `--bubble-accent` / `--bubble-accent-fg`, `--bubble-surface`, `--bubble-border`, `--bubble-warn`, `--bubble-danger`. `message-bubble` maps them from `--bubble-own-*` or `--bubble-other-*`, which `appearanceVars` computes (`core/services/bubble-theme.ts`) from the user's bubble colour **composited over the chat background** (alpha included), so text is chosen against what the bubble actually looks like. Text, muted text, accent/links, text on the accent, and the warn and danger tones are all at least 4.5:1 on that surface for any colour (white, black, saturated, 30% alpha are covered by a spec). The poll and location cards read these tokens (`--poll-*` are aliases of them). Quote, forwarded label, sender, time and reactions sit outside the bubble, on the chat background, and follow `--chat-meta-*` instead.
+
+The `DecryptStatus` tones are accents on top of the bubble's own colour, not fills: `unverified` and `failed` use a solid border, icon and explanation text in the (contrast-adjusted) warn or danger colour plus a 12% wash; `no_key` is a dashed outline; `legacy` is a dotted outline with muted text and no opacity. A fixed tinted background would vanish on a similar theme and leave the text on the wrong surface.
+
+Bubble colours carry alpha as `#rrggbbaa` (an old `#rrggbb` is alpha 1, anything unparsable falls back to the default). The server's colour fields accept only `#rrggbb`, so the alpha is stripped from what is sent and is kept in the local cache only: it does not follow the account to another device, and a colour changed elsewhere wins over a remembered alpha. The Appearance tab warns when a translucent bubble over a gradient cannot reach 4.5:1 at every point of the gradient; on a solid background the text colour is always chosen to pass, so no warning is needed.
 
 ### Structured messages (polls, locations)
 
@@ -72,6 +80,15 @@ many messages could not be read.
   the retry also fails. The retry happens exactly once, under the same `client_message_id`, sealed
   for `details.current_epoch`; if it fails too the message stays in the list as "Send failed" with
   Retry/Discard.
+- **Sending too fast** (HTTP 429 `RATE_LIMITED`) - the server asked us to slow down. The message was
+  never accepted, so it stays in the conversation as a failed row with its text and
+  `client_message_id` intact: "Not sent - sending too fast, retry in N s." counting down once a second
+  (`details.retry_after_seconds`, else `Retry-After`, else 5 s), then "You can retry now." Retry is
+  never locked by the countdown and nothing is resent automatically. At most one toast per burst.
+  Edit, delete and reactions change nothing locally and show one toast, "Too many requests - try again
+  in N s." Parsing lives in `core/http/rate-limit.ts`. On the socket, typing is throttled to one frame
+  per chat per second, read receipts are debounced, `RATE_LIMITED` error frames are ignored, and close
+  code 4429 reconnects after 30 s or more.
 - **Key not shared** (`RETRY_LIMIT_EXCEEDED`) — publishing our sender key failed three times
   (network, 5xx, `EPOCH_CLOSED`, `GRANT_SET_MISMATCH`; waits of 250 ms then 500 ms, roster re-read and
   re-verified each time). Nothing is suspicious, so this is a plain retryable "Not sent" row with its
@@ -80,7 +97,8 @@ many messages could not be read.
 - **Read receipts** are per-participant, derived from `GET /chats/{id}/read-state` plus the
   `message_read` broadcast, and shown only on the current user's own sent messages. A private chat
   gets an ordinary single/double tick; a group gets a double tick once every other member has read
-  up to that message, or a compact "N/M" count while some have not. `MessageDocument.is_read` — a
+  up to that message; until then it stays a single tick, with the partial count available only as the
+  tick's tooltip ("Read by N of M") - no "N/M" number is drawn next to the time. `MessageDocument.is_read` — a
   single boolean per message — is not the source for any of this: one member reading a group
   message used to flip it for everyone, which is why this used to be sent-tick-only.
 
@@ -161,7 +179,7 @@ One overlay (`ContextMenuService` + `app-context-menu-host`) serves every custom
 - **Closes on:** outside press, Escape, scroll anywhere, window resize, navigation, or another menu opening.
 - **Semantics:** `menu` / `menuitem` / `menuitemcheckbox` (with `aria-checked`), `aria-haspopup`/`aria-expanded` on submenu parents, `aria-disabled` plus a `title` reason on disabled items. Destructive items are red and always followed by a confirmation dialog.
 - **What keeps the native menu:** text fields, links and selected text inside a host; hosts whose provider returns no entries (emoji outside "Recently used"); anywhere without `appContextMenu`.
-- **Menus that exist:** chat-list rows (pin, mute submenu, mark unread/read, add to folder, clear history, leave/delete as the server allows: never for private chats, Delete instead of Leave for an owner behind two confirmations), folder rows (edit chats, rename, delete), message bubbles (same builder as the overflow button; a sticker adds View Sticker Set), stickers in the picker and Recently used (View Sticker Set, Remove from Recent), emoji in Recently used, chat members (the same entries as the member profile, plus Message), and stickers in the pack manager.
+- **Menus that exist:** chat-list rows (pin, move up/down/to top for pinned chats, archive/unarchive, mute submenu, mark unread/read, add to folder, clear history, leave/delete as the server allows: never for private chats, Delete instead of Leave for an owner behind two confirmations), folder rows (edit chats, rename, delete), message bubbles (same builder as the overflow button; a sticker adds View Sticker Set), stickers in the picker and Recently used (View Sticker Set, Remove from Recent), emoji in Recently used, chat members (the same entries as the member profile, plus Message), and stickers in the pack manager.
 
 ## Chat list navigation and chat info
 
@@ -169,6 +187,19 @@ One overlay (`ContextMenuService` + `app-context-menu-host`) serves every custom
 - **Chat info** (panel Profile view and `/chats/:id/info`): a compact header (avatar, name, member count or @username, one verification badge) over tabs. Group/channel: Members (Subscribers) | Settings | Data. Private: Profile | Settings | Data. Members lists, adds and opens members; Settings holds mute and invite links (admins and owners); Data holds export, clear history, and leave/delete. The selected tab is kept for the session. Leave, delete and clear history explain themselves in a confirmation dialog rather than in standing help text; the one standing note is why an owner cannot leave. The member-set alarm stays above the tabs on every tab.
 - **Member profile:** clicking or pressing Enter on a member row replaces the tabs with that member's profile and a Back button (Escape also goes back). It shows avatar, name, @username, role, the identity-key status (published is a fact about the roster, not a verification), and offers Safety number, Message (opens or creates the private chat), Save as contact, and, only where the server's rank rules allow, change role, Make owner and Remove (both confirmed). There is no bio: the public user projection the client can read does not carry one.
 - **Group avatars:** a group or channel without a picture uses the same coloured monogram circle as a person, coloured from the chat id (so a rename keeps the colour), with the first letter of up to two words of the title. A leading `#`, punctuation and emoji are skipped; a title that is only an emoji shows the emoji; only a title with nothing displayable falls back to the Users (or Hash for a channel) icon. Sizes are the avatar's own, so list row, header, panel, forward picker and invite preview agree.
+
+## Archive and pinned order
+
+Both are one member's private arrangement of their own list (`docs/chat-list-state.md`); no other member sees either.
+
+- **Archived chats** are in no view: not All chats, Direct, Groups, Channels, Unread, a folder, the rail badges, or search. They are reached through an **Archived chats** row at the top of All chats (shown only while at least one chat is archived, not over search results), with the chat count and the SUM of unread of the archived chats as a quiet badge. Clicking it opens the archive inside the sidebar (header with a back arrow and "Archived chats"; the rail's selection is not touched, and picking another rail view leaves the archive). An empty archive says so. A search that matches archived chats lists none of them but shows a "N archived chats match" link that opens the archive.
+- **A new message does not unarchive a chat** (backend decision): its unread count grows and the Archived row's badge follows, so nothing goes unseen. Unarchiving puts the chat back in place; a pinned chat keeps its pin and position.
+- **Archive / Unarchive** are in the chat row's context menu (right-click, long-press, Menu key) and in chat info, Settings. Archiving is optimistic with an **Undo** toast ("Chat archived"); any failure rolls back, reloads the list and shows an error toast.
+- **An archived chat opened by link** (`/chats/<id>`) works and shows an "Archived. This chat is not in your chat list." strip with an **Unarchive** button.
+- **Pinned block:** pinned chats sit at the top under a "Pinned" label, in `pin_position` order, followed by a thin rule; new activity never moves one inside the block. A new pin goes to the end. Positions may have gaps, so the client sorts by them and never indexes with them. Pinned archived chats keep their slot (and count toward the limit of 5) but are not shown while archived.
+- **Reordering:** drag a pinned row with the mouse or a pen (a 5 px threshold separates a drag from a click; an accent line shows the insertion point; Escape cancels; the click that ends a drag does not open the chat; text selection is suppressed meanwhile). Touch and keyboard use **Move to top / Move up / Move down** in the row menu, and **Alt+ArrowUp / Alt+ArrowDown** on a focused pinned row; each move is announced politely as "Chat moved to position N of M". Only on the unfiltered pinned block: not while searching, not in the archive, not with a single pin. Rows slide to their new place unless `prefers-reduced-motion` is set.
+- **Persistence:** the FULL order (hidden and archived pins included, in their slots) is sent with `PUT /chats/pinned-order`; a failure (a 409 stale-view mismatch included) rolls back, reloads and shows a toast. The pin limit (409 `PINNED_CHAT_LIMIT`) shows "You can pin up to 5 chats. Unpin one first."
+- **Other devices:** `chat_archive_changed` and `pinned_order_changed` replace local state; an echo equal to the current state is ignored, and while our own request is outstanding its answer is the authority.
 
 ## Settings dialog and avatar cropper
 
@@ -179,3 +210,13 @@ Settings is a dialog (`SettingsService` + `app-settings-modal`, mounted in the a
 - **Unsaved changes:** closing the dialog or leaving the Profile tab with edited fields or a not-yet-saved new avatar asks "Discard changes?". Everything else saves immediately, so nothing else guards.
 - **Avatar cropper** (`shared/ui/avatar-cropper`, reusable): choosing a photo opens a circular crop frame. Drag or arrow keys (Shift for larger steps) pan; wheel, pinch, the slider or +/- zoom (1x to 8x); rotate a quarter turn either way; reset (also `0`). The picture always covers the frame. EXIF orientation is applied, images over 4096px are downscaled on decode, and the result is a 512x512 WebP (PNG where WebP cannot be encoded) uploaded through the normal avatar upload. As before, the new avatar only becomes the profile's once Save is pressed.
 - **Cropper failures:** a non-image, an empty or over-30 MB file, and an undecodable image each show their own message in the dialog, with Apply disabled. The picture is drawn on a canvas from an `ImageBitmap`, so no object URL exists to leak; the bitmap is closed on cancel, apply, error and destroy.
+
+## Jumping to a message outside the loaded history
+
+Pinned-message bar, reply quotes and search results can point at a message older than the loaded window. `GET /chats/{id}/pinned-messages` returns full `MessageResponse` objects (the `_id` is the message id, newest first, at most 5), so the bar can render without a second call. To scroll to one that is not loaded:
+
+`GET /chats/{chat_id}/messages/around/{message_id}?limit=50` (limit 1..100, default 50)
+
+- Returns the usual `SuccessResponse[list[MessageResponse]]`, **newest first**, same as `GET /chats/{id}/messages`. The target is always in the list. Up to `limit // 2` newer messages are included; the rest of the budget is older messages, so near the newest end the window is older-heavy and near the oldest end it is shorter.
+- Merge by `_id` with the loaded history (the client already dedups and orders by ObjectId); continue paging older with `before_id` = the oldest `_id` returned. To page newer there is no `after_id`; reload the window or rely on the websocket.
+- Same history floor and control-message exclusion as the plain listing. Errors: 403 if not a participant, 400 `INVALID_ID` for a malformed id, 404 `MESSAGE_NOT_FOUND` for a message that does not exist, is in another chat, is a control message or lies below the caller's history floor (one answer for all, so it cannot be used to probe other chats).

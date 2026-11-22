@@ -1,6 +1,9 @@
 /** How close to the bottom (px) still counts as "reading the newest messages". */
 export const STICK_THRESHOLD_PX = 80;
 
+/** Upper bound on a smooth scroll, after which the final position is enforced. */
+const SMOOTH_SCROLL_MS = 450;
+
 /**
  * Keeps a scroll container pinned to its bottom while the reader has not scrolled away.
  *
@@ -15,6 +18,7 @@ export class StickToBottom {
     private mutationObserver: MutationObserver | null = null;
     private readonly observed = new Set<Element>();
     private frame: number | null = null;
+    private smoothTimer: ReturnType<typeof setTimeout> | null = null;
 
     private readonly onMediaLoad = () => this.contentChanged();
 
@@ -56,6 +60,7 @@ export class StickToBottom {
             cancelAnimationFrame(this.frame);
             this.frame = null;
         }
+        this.endSmooth();
     }
 
     /** Re-arm, as when another chat is opened. */
@@ -65,17 +70,23 @@ export class StickToBottom {
 
     /** Stop pinning, e.g. when jumping to an older message. */
     unpin(): void {
+        this.endSmooth();
         this.pinned = false;
     }
 
     /** Call from the scroll handler: pinned exactly while the reader is near the bottom. */
     onScroll(): void {
+        // Our own smooth scroll passes through positions far from the bottom; reading those as the
+        // reader scrolling away would unpin the view halfway to the new message.
+        if (this.smoothTimer !== null) {
+            return;
+        }
         this.pinned = this.distanceFromBottom() < this.threshold;
     }
 
     /** Call when rows were added or heights changed. Scrolls only while pinned. */
     contentChanged(): void {
-        if (!this.pinned || this.frame !== null) {
+        if (!this.pinned || this.frame !== null || this.smoothTimer !== null) {
             return;
         }
         this.frame = requestAnimationFrame(() => {
@@ -84,6 +95,34 @@ export class StickToBottom {
                 this.scrollToBottomNow();
             }
         });
+    }
+
+    /**
+     * Glide to the bottom, for a message that arrived while the reader is at the bottom. Falls back
+     * to an immediate jump under reduced motion. When the glide ends it snaps to whatever the
+     * bottom is by then, so content that grew meanwhile (an image loading) is not left behind.
+     */
+    scrollToBottomSmooth(): void {
+        const reduced = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (reduced || typeof this.element.scrollTo !== 'function') {
+            this.scrollToBottomNow();
+            return;
+        }
+        this.endSmooth();
+        this.element.scrollTo({ top: this.element.scrollHeight, behavior: 'smooth' });
+        this.smoothTimer = setTimeout(() => {
+            this.smoothTimer = null;
+            if (this.pinned) {
+                this.scrollToBottomNow();
+            }
+        }, SMOOTH_SCROLL_MS);
+    }
+
+    private endSmooth(): void {
+        if (this.smoothTimer !== null) {
+            clearTimeout(this.smoothTimer);
+            this.smoothTimer = null;
+        }
     }
 
     /** Synchronous variant of the above, used by tests and for an immediate snap. */

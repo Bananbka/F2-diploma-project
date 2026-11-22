@@ -20,6 +20,7 @@
             @if (renaming() === contact.contact_id) {
                 <div class="row is-editing">
                     <app-avatar
+                        [decorative]="true"
                         [name]="contactName(contact)"
                         [seed]="contact.contact_id"
                         [imageUrl]="contact.user.avatar_url"
@@ -47,6 +48,7 @@
                     (click)="message(contact)"
                 >
                     <app-avatar
+                        [decorative]="true"
                         [name]="contactName(contact)"
                         [seed]="contact.contact_id"
                         [imageUrl]="contact.user.is_deleted ? null : contact.user.avatar_url"
@@ -70,7 +72,21 @@
 </ul>
 
 @if (loading() && total() === 0) {
-    <p class="empty">Loading contacts…</p>
+    <app-skeleton-region label="Loading contacts…">
+        @for (n of [0, 1, 2, 3, 4]; track n) {
+            <div class="row is-skeleton">
+                <app-skeleton
+                    shape="circle"
+                    width="2.5rem"
+                    height="2.5rem"
+                />
+                <span class="body">
+                    <app-skeleton width="50%" />
+                    <app-skeleton width="35%" />
+                </span>
+            </div>
+        }
+    </app-skeleton-region>
 } @else if (error()) {
     <p
         class="empty is-error"

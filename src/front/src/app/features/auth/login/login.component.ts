@@ -1,9 +1,10 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 import { AbstractControl, FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
-import { Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Eye, EyeOff, LucideAngularModule, ShieldCheck } from 'lucide-angular';
 
+import { safeReturnUrl } from '../../../core/guards/session.guards';
 import { SessionService } from '../../../core/services/session.service';
 import { applyServerErrors, setServerError } from '../../../shared/forms/server-errors';
 import { BrandMarkComponent } from '../../../shared/ui/brand-mark/brand-mark.component';
@@ -18,6 +19,7 @@ import { BrandMarkComponent } from '../../../shared/ui/brand-mark/brand-mark.com
 export class LoginComponent {
     private readonly session = inject(SessionService);
     private readonly router = inject(Router);
+    private readonly route = inject(ActivatedRoute);
     private readonly fb = inject(FormBuilder);
 
     readonly showPassword = signal(false);
@@ -55,7 +57,9 @@ export class LoginComponent {
 
         try {
             await this.session.login(username, password);
-            await this.router.navigate(['/unlock']);
+            // Carry the page the visitor was after through to the unlock screen.
+            const returnUrl = safeReturnUrl(this.route.snapshot.queryParamMap.get('returnUrl'));
+            await this.router.navigate(['/unlock'], returnUrl ? { queryParams: { returnUrl } } : {});
         } catch (error) {
             this.handle(error);
         } finally {

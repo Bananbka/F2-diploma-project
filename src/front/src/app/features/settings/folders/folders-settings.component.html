@@ -1,6 +1,6 @@
 <section class="group">
     <p class="section">Default views</p>
-    <p class="hint">Choose which built-in views appear in the sidebar. At least one chat view always stays visible.</p>
+    <p class="hint">Choose which built-in views appear in the sidebar. All chats is always shown.</p>
 
     <ul class="views">
         @for (view of views; track view.id) {
@@ -12,26 +12,27 @@
                 <span class="row-text">
                     <span class="row-title">{{ view.label }}</span>
                     <span class="row-sub">{{ view.description }}</span>
-                    @if (isLocked(view.id)) {
-                        <span
-                            class="row-note"
-                            [id]="'view-note-' + view.id"
-                            >This is the last visible chat view, so it cannot be hidden.</span
-                        >
-                    }
                 </span>
-                <button
-                    type="button"
-                    role="switch"
-                    class="switch"
-                    [attr.aria-checked]="isVisible(view.id)"
-                    [attr.aria-label]="(isVisible(view.id) ? 'Hide ' : 'Show ') + view.label"
-                    [attr.aria-describedby]="isLocked(view.id) ? 'view-note-' + view.id : null"
-                    [disabled]="isLocked(view.id)"
-                    (click)="toggle(view.id)"
-                >
-                    <span class="knob"></span>
-                </button>
+                @if (isLocked(view.id)) {
+                    <span
+                        class="always-shown"
+                        [id]="'view-note-' + view.id"
+                    >
+                        <lucide-icon [img]="lockIcon" />
+                        Always shown
+                    </span>
+                } @else {
+                    <button
+                        type="button"
+                        role="switch"
+                        class="switch"
+                        [attr.aria-checked]="isVisible(view.id)"
+                        [attr.aria-label]="(isVisible(view.id) ? 'Hide ' : 'Show ') + view.label"
+                        (click)="toggle(view.id)"
+                    >
+                        <span class="knob"></span>
+                    </button>
+                }
             </li>
         }
     </ul>
@@ -60,7 +61,25 @@
         </button>
     </div>
 
-    @if (folderItems().length === 0) {
+    @if (isLoading()) {
+        <app-skeleton-region label="Loading folders…">
+            <ul class="views">
+                @for (n of [0, 1]; track n) {
+                    <li class="row">
+                        <app-skeleton
+                            shape="circle"
+                            width="1.125rem"
+                            height="1.125rem"
+                        />
+                        <span class="row-text">
+                            <app-skeleton width="35%" />
+                            <app-skeleton width="20%" />
+                        </span>
+                    </li>
+                }
+            </ul>
+        </app-skeleton-region>
+    } @else if (folderItems().length === 0) {
         <p class="empty">You have no folders yet. A folder gathers chosen chats into one view of the sidebar.</p>
     } @else {
         <ul class="views">

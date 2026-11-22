@@ -80,4 +80,42 @@ describe('AvatarComponent', () => {
         expect(host.querySelector('img.face')).not.toBeNull();
         expect(host.querySelector('.monogram')).toBeNull();
     });
+
+    it('backs a picture with an opaque disc and a monogram, so a transparent image is never a hole', () => {
+        const host = render({ name: 'Ada Lovelace', seed: 'u', imageUrl: 'https://x.test/a.png' });
+        const frame = host.querySelector<HTMLElement>('.frame')!;
+        const bg = getComputedStyle(frame).backgroundColor;
+        expect(bg).not.toBe('rgba(0, 0, 0, 0)');
+        expect(bg).not.toBe('transparent');
+        expect(getComputedStyle(frame).borderRadius).toBe('50%');
+        const underlay = host.querySelector<HTMLElement>('.underlay')!;
+        expect(underlay.textContent?.trim()).toBe('AL');
+        expect(underlay.getAttribute('aria-hidden')).toBe('true');
+        expect(underlay.style.backgroundColor).not.toBe('');
+    });
+
+    it('announces the name once: a decorative avatar adds no text of its own', () => {
+        expect(render({ name: 'Ada Lovelace' }).querySelector('.sr-only')?.textContent).toContain('Ada Lovelace');
+
+        const decorative = render({ name: 'Ada Lovelace', decorative: true });
+        expect(decorative.querySelector('.sr-only')).toBeNull();
+
+        const photo = render({ name: 'Ada Lovelace', decorative: true, imageUrl: 'https://x.test/a.png' });
+        expect(photo.querySelector('img')?.getAttribute('alt')).toBe('');
+    });
+
+    it('renders a stored localhost object URL on the origin the app is opened from', () => {
+        const host = render({
+            name: 'Team',
+            kind: 'group',
+            seed: 'c',
+            imageUrl: 'http://localhost:4200/objects/avatars/a.png',
+        });
+        expect(host.querySelector('img.face')?.getAttribute('src')).toBe(`${location.origin}/objects/avatars/a.png`);
+    });
+
+    it('leaves a URL outside /objects/ as it is', () => {
+        const host = render({ name: 'Team', kind: 'group', seed: 'c', imageUrl: 'https://x.test/a.png' });
+        expect(host.querySelector('img.face')?.getAttribute('src')).toBe('https://x.test/a.png');
+    });
 });

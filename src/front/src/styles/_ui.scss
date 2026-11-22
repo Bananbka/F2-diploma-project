@@ -50,6 +50,7 @@
 /* Full-width primary action. */
 @mixin button-primary {
     display: flex;
+    min-height: 2.75rem;
     align-items: center;
     justify-content: center;
     gap: 0.5rem;
@@ -133,7 +134,9 @@
     align-items: center;
     justify-content: center;
     min-height: 100vh;
-    padding: 1rem;
+    min-height: 100dvh;
+    padding: max(1rem, var(--safe-top)) max(1rem, var(--safe-right)) max(1rem, var(--safe-bottom))
+        max(1rem, var(--safe-left));
     background: var(--background);
 }
 
@@ -375,6 +378,7 @@
         display: flex;
         flex-direction: column;
         min-height: 100vh;
+        min-height: 100dvh;
         background: var(--background);
     }
 
@@ -622,6 +626,71 @@
     background: rgb(0 0 0 / 55%);
 }
 
+/* Phones: the width below which a dialog stops being a floating card. 40rem = 600px at the 15px root. */
+$phone-query: '(width < 40rem)';
+
+/*
+ * A dialog on a phone: a bottom sheet (`$kind: sheet`) or the whole screen (`$kind: full`).
+ *
+ * Include it as the LAST thing in the dialog's rule, after the `modal-card` include and every declaration
+ * the component adds (Sass warns about declarations that follow a nested rule). The selector is doubled (`.dialog.dialog`) so the
+ * `max-height` / `width` a component declares for the desktop card, usually after the include, cannot
+ * win over it. The scroll area keeps the dialog's own `overflow-y`; a sticky header is the component's
+ * job (`.head { position: sticky; top: 0 }`), because only it knows where its header is.
+ *
+ * Insets: the sheet clears the home indicator through `--sheet-pad`, the dialog's own bottom padding
+ * (a dialog with `padding: 0` sets `--sheet-pad: 0px` and pads its scroll body instead); the full-screen
+ * variant also clears the notch through `--sheet-pad-top` and the sides.
+ */
+@mixin phone-sheet($kind: sheet) {
+    @media #{$phone-query} {
+        &#{&} {
+            position: fixed;
+            top: auto;
+            right: 0;
+            bottom: 0;
+            left: 0;
+            width: 100%;
+            max-width: none;
+            max-height: calc(var(--app-height, 100dvh) - var(--safe-top) - 2rem);
+            margin: 0;
+            padding-bottom: calc(var(--sheet-pad, 1rem) + var(--safe-bottom));
+            border-right: none;
+            border-bottom: none;
+            border-left: none;
+            border-radius: var(--radius-2xl) var(--radius-2xl) 0 0;
+            overscroll-behavior: contain;
+            transform: none;
+            animation: sheet-in 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+
+            @if $kind == full {
+                top: 0;
+                height: var(--app-height, 100dvh);
+                max-height: none;
+                padding-top: calc(var(--sheet-pad-top, 1rem) + var(--safe-top));
+                padding-right: var(--safe-right);
+                padding-left: var(--safe-left);
+                border-top: none;
+                border-radius: 0;
+                animation: none;
+            }
+        }
+    }
+
+    @media (width < 40rem) and (prefers-reduced-motion: reduce) {
+        &#{&} {
+            animation: none;
+        }
+    }
+}
+
+@keyframes sheet-in {
+    from {
+        transform: translateY(1.5rem);
+        opacity: 0;
+    }
+}
+
 @mixin modal-card($width: 26rem) {
     position: fixed;
     top: 50%;
@@ -639,4 +708,37 @@
     box-shadow: 0 24px 60px rgb(0 0 0 / 60%);
     transform: translate(-50%, -50%);
     overflow-y: auto;
+}
+
+/*
+ * A header that stays put while the rest of a sheet or full-screen dialog scrolls under it, for a dialog
+ * that scrolls as a whole and pads itself by `$pad`: the header cancels that padding with a negative
+ * margin and puts it back inside its own box, so its background reaches the dialog's edges.
+ */
+@mixin sticky-head($pad: 1rem) {
+    @at-root {
+        @media #{$phone-query} {
+            & {
+                position: sticky;
+                top: 0;
+                z-index: 2;
+                margin: calc(-1 * #{$pad}) calc(-1 * #{$pad}) 0;
+                padding: $pad;
+                background: var(--card);
+                border-bottom: 1px solid var(--border);
+            }
+        }
+    }
+}
+
+/* Visually hidden but still announced, for a mixin context (the global .sr-only is not reachable from scoped styles). */
+@mixin sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
 }

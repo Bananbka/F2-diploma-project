@@ -144,24 +144,26 @@
         (dragleave)="onDragLeave($event)"
         (drop)="onDrop($event)"
     >
-        <button
-            type="button"
-            class="side"
-            title="Attach a file"
-            [disabled]="!canSend() || uploading()"
-            (click)="openFilePicker()"
-        >
-            <lucide-icon [img]="paperclipIcon" />
-            <input
-                #fileInput
-                type="file"
-                multiple
-                class="sr-only"
+        @if (richContent()) {
+            <button
+                type="button"
+                class="side"
+                title="Attach a file"
                 [disabled]="!canSend() || uploading()"
-                (change)="onFilePicked($event)"
-            />
-            <span class="sr-only">Attach a file</span>
-        </button>
+                (click)="openFilePicker()"
+            >
+                <lucide-icon [img]="paperclipIcon" />
+                <input
+                    #fileInput
+                    type="file"
+                    multiple
+                    class="sr-only"
+                    [disabled]="!canSend() || uploading()"
+                    (change)="onFilePicked($event)"
+                />
+                <span class="sr-only">Attach a file</span>
+            </button>
+        }
 
         @if (richContent()) {
             <span class="more-wrap">
@@ -206,6 +208,37 @@
         }
 
         <div class="input">
+            @if (suggestionsOpen()) {
+                <!-- Focus never leaves the box: options are reached through aria-activedescendant,
+                     and the strip swallows mousedown so a click does not blur it. -->
+                <div
+                    id="emoji-suggestions"
+                    class="emoji-strip"
+                    role="listbox"
+                    aria-label="Emoji suggestions"
+                    (mousedown)="$event.preventDefault()"
+                >
+                    @for (item of suggestions(); track item.emoji; let i = $index) {
+                        <div
+                            class="emoji-option"
+                            role="option"
+                            [id]="'emoji-option-' + i"
+                            [class.is-active]="i === activeSuggestion()"
+                            [attr.aria-selected]="i === activeSuggestion()"
+                            [attr.aria-label]="item.name"
+                            [title]="item.name"
+                            (mouseenter)="activeSuggestion.set(i)"
+                            (click)="pickSuggestion(i)"
+                            [innerHTML]="item.emoji | twemoji"
+                        ></div>
+                    }
+                </div>
+                <span
+                    class="sr-only"
+                    aria-live="polite"
+                    >{{ suggestions().length }} emoji suggestions</span
+                >
+            }
             <textarea
                 #area
                 rows="1"
@@ -214,6 +247,11 @@
                 [value]="text()"
                 (input)="onInput($any($event.target).value)"
                 (keydown)="onKeydown($event)"
+                (keyup)="onCaretMoved($event)"
+                (click)="onCaretMoved()"
+                aria-autocomplete="list"
+                [attr.aria-controls]="suggestionsOpen() ? 'emoji-suggestions' : null"
+                [attr.aria-activedescendant]="suggestionsOpen() ? 'emoji-option-' + activeSuggestion() : null"
                 (paste)="onPaste($event)"
             ></textarea>
         </div>
@@ -243,18 +281,29 @@
             >
                 <lucide-icon [img]="sendIcon" />
             </button>
-        } @else {
+        } @else if (richContent()) {
             <button
                 type="button"
                 class="side mic-trigger"
-                title="Record a voice message"
+                [class.is-blocked]="micBlocked()"
+                [title]="micLabel()"
+                [attr.aria-label]="micLabel()"
                 [disabled]="!canSend() || editing() || startingRecording()"
                 (click)="startRecording()"
             >
-                <lucide-icon [img]="micIcon" />
-                <span class="sr-only">Record a voice message</span>
+                <lucide-icon [img]="micBlocked() ? micOffIcon : micIcon" />
             </button>
         }
+    </div>
+}
+
+@if (micHint(); as hint) {
+    <!-- A short note by the mic, not a banner: it dismisses itself, on a click elsewhere, or on Esc. -->
+    <div
+        class="mic-hint"
+        role="status"
+    >
+        {{ hint }}
     </div>
 }
 

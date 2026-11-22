@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import {
     ChangeDetectionStrategy,
     Component,
@@ -13,11 +14,13 @@ import {
 import { Router } from '@angular/router';
 import {
     AlertTriangle,
+    Archive,
     ArrowLeft,
     CheckCheck,
     Copy,
     Forward,
     Info,
+    Lock,
     LucideAngularModule,
     MessageSquare,
     Pencil,
@@ -42,6 +45,8 @@ import {
     ConversationItem,
     MessageReadReceipt,
     PendingMessage,
+    PinnedPreview,
+    pinnedPreview,
 } from '../../../core/services/chat-store.service';
 import { DirectoryService } from '../../../core/services/directory.service';
 import { contentOf, DecryptedMessage } from '../../../core/services/message.service';
@@ -52,13 +57,17 @@ import { ContextMenuItem } from '../../../shared/ui/context-menu/context-menu.mo
 import { ContextMenuService } from '../../../shared/ui/context-menu/context-menu.service';
 import { DismissStackService } from '../../../shared/ui/dismiss/dismiss-layer.service';
 import { DismissOnEscapeDirective } from '../../../shared/ui/dismiss/dismiss-on-escape.directive';
+import { SkeletonComponent } from '../../../shared/ui/skeleton/skeleton.component';
+import { SkeletonRegionComponent } from '../../../shared/ui/skeleton/skeleton-region.component';
 import { avatarKindFor, DELETED_USER_LABEL } from '../../../shared/utils/display';
 import { SettingsService } from '../../settings/settings.service';
 import { ChatBackgroundComponent } from '../chat-background/chat-background.component';
 import { ComposedMessage, ComposerComponent } from '../composer/composer.component';
 import { InfoDialogService } from '../info-dialog/info-dialog.service';
 import { MessageBubbleComponent, MessageMenuRequest } from '../message-bubble/message-bubble.component';
+import { PollActionsService } from '../poll-card/poll-actions.service';
 import { StickerPackViewerService } from '../stickers/sticker-pack-dialog/sticker-pack-viewer';
+import { PinnedThumbComponent } from './pinned-thumb.component';
 import { StickToBottom } from './stick-to-bottom';
 
 /**
@@ -68,21 +77,34 @@ import { StickToBottom } from './stick-to-bottom';
  */
 const DRAG_SELECT_THRESHOLD_PX = 8;
 
+/** How long a transient notice stays up before it clears itself. */
+export const NOTICE_MS = 7000;
+
 @Component({
     selector: 'app-chat-view',
-    imports: [
+    imports: [SkeletonComponent, SkeletonRegionComponent, NgTemplateOutlet, 
         DismissOnEscapeDirective,
         LucideAngularModule,
         AvatarComponent,
         MessageBubbleComponent,
         ComposerComponent,
         ChatBackgroundComponent,
+        PinnedThumbComponent,
     ],
     templateUrl: './chat-view.component.html',
     styleUrl: './chat-view.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ChatViewComponent {
+    /** Placeholder bubbles for the history skeleton: varied widths, alternating sides, no text. */
+    protected readonly historyBubbles: readonly { end: boolean; width: string; height: string }[] = [
+        { end: false, width: '55%', height: '2.75rem' },
+        { end: true, width: '38%', height: '2.25rem' },
+        { end: false, width: '68%', height: '4rem' },
+        { end: true, width: '48%', height: '2.75rem' },
+        { end: false, width: '30%', height: '2.25rem' },
+        { end: true, width: '60%', height: '3.5rem' },
+    ];
     private readonly store = inject(ChatStoreService);
     private readonly directory = inject(DirectoryService);
     private readonly contextMenu = inject(ContextMenuService);
@@ -92,6 +114,7 @@ export class ChatViewComponent {
     private readonly panel = inject(ChatPanelStoreService);
     private readonly infoDialog = inject(InfoDialogService);
     private readonly settings = inject(SettingsService);
+    private readonly pollActions = inject(PollActionsService);
     // Root-scoped, like the composer's own instance — injected here too so edit-start can refuse
     // to fire while a voice note is in flight, rather than threading a new output through the
     // composer just to observe its recording state.
@@ -106,6 +129,13 @@ export class ChatViewComponent {
     readonly hasMoreHistory = this.store.hasMoreHistory;
     readonly isRekeying = this.store.isRekeying;
     readonly canSend = this.store.canSend;
+    /** Transient failures from the store (reaction limit, refused forward/edit/delete...). */
+    readonly realtimeError = this.store.realtimeError;
+
+    /** Seconds left of a rate-limited failed send's wait; re-evaluated each tick of the store clock. */
+    secondsUntilRetry(item: PendingMessage): number {
+        return this.store.secondsUntilRetry(item);
+    }
     readonly memberVerificationError = this.store.memberVerificationError;
     readonly memberVerificationCode = this.store.memberVerificationCode;
     /**
@@ -125,6 +155,13 @@ export class ChatViewComponent {
     readonly encryptionUnavailable = this.store.encryptionUnavailable;
     readonly sendBlockedReason = this.store.sendBlockedReason;
     readonly peerDeleted = this.store.peerDeleted;
+    /**
+     * We hold no keys for this encrypted chat, which is the only time "Refresh keys" can help. An
+     * empty new chat has its keys already; offering the button there suggests something is broken.
+     */
+    readonly keysMissing = computed(
+        () => this.chat()?.chat_type !== 'channel' && this.store.chatKeys() === null && !this.encryptionUnavailable()
+    );
     readonly pinnedMessages = this.store.pinnedMessages;
     readonly canPinMessages = this.store.canPinMessages;
 
@@ -233,6 +270,7 @@ export class ChatViewComponent {
 
     readonly arrowLeftIcon = ArrowLeft;
     readonly infoIcon = Info;
+    readonly archiveIcon = Archive;
     /** True only while the panel is showing chat info, which is what the header button controls. */
     readonly profileOpen = computed(() => this.panel.open() && this.panel.view() === 'profile');
     readonly shieldAlertIcon = ShieldAlert;
@@ -255,6 +293,15 @@ export class ChatViewComponent {
     }
 
     constructor() {
+        // A notice nobody dismisses clears itself; a new one restarts the clock.
+        effect((onCleanup) => {
+            if (!this.realtimeError()) {
+                return;
+            }
+            const timer = setTimeout(() => this.dismissNotice(), NOTICE_MS);
+            onCleanup(() => clearTimeout(timer));
+        });
+
         // Escape leaves selection mode (and, being a later layer, a forward picker above it closes first).
         effect((onCleanup) => {
             if (this.isSelecting()) {
@@ -304,11 +351,16 @@ export class ChatViewComponent {
         // chat, so the checks that run before it exists are useless, and the ones after it appears
         // are not guaranteed to coincide with the history arriving. This fires on the signal itself.
         effect(() => {
-            const rows = this.conversation().length;
+            const items = this.conversation();
+            const rows = items.length;
+            const newest = items.at(-1);
+            // Only a row that arrived live glides; history, a page of older messages and a
+            // reconnect re-fetch land with the instant snap they always had.
+            const arrivedLive = newest !== undefined && 'live' in newest && newest.live;
 
             untracked(() => {
                 if (rows > 0 && (this.stick?.isPinned ?? true)) {
-                    this.scrollToBottomAfterRender();
+                    this.scrollToBottomAfterRender(arrivedLive && this.atNewest);
                 }
             });
         });
@@ -320,7 +372,7 @@ export class ChatViewComponent {
      * Two frames, not one: the first runs before layout has been recalculated for the rows just
      * rendered, so `scrollHeight` is still the old value and scrolling to it lands short.
      */
-    private scrollToBottomAfterRender(): void {
+    private scrollToBottomAfterRender(smooth = false): void {
         requestAnimationFrame(() =>
             requestAnimationFrame(() => {
                 const element = this.scroller()?.nativeElement;
@@ -328,7 +380,11 @@ export class ChatViewComponent {
                     return;
                 }
 
-                this.stick?.scrollToBottomNow();
+                if (smooth) {
+                    this.stick?.scrollToBottomSmooth();
+                } else {
+                    this.stick?.scrollToBottomNow();
+                }
                 this.atNewest = true;
             })
         );
@@ -356,9 +412,11 @@ export class ChatViewComponent {
             text: pending.content ? null : pending.text,
             status: 'ok',
             isEdited: false,
-            replyToId: null,
+            replyToId: pending.replyTo ?? null,
             forwardedFrom: null,
-            attachments: [],
+            // Carried from the start: without them a sticker or file being sent had neither text nor
+            // attachment, and the bubble fell back to its empty-post placeholder until acceptance.
+            attachments: pending.attachments ?? [],
             senderVerified: true,
             reactions: [],
             isPinned: false,
@@ -367,12 +425,32 @@ export class ChatViewComponent {
         };
     }
 
+    /** What the bubble shows for a row: the delivered message, or the unsent one in the same shape. */
+    bubbleMessage(item: ConversationItem): DecryptedMessage {
+        return item.kind === 'pending'
+            ? this.pendingAsMessage(item.pending)
+            : (item as { message: DecryptedMessage }).message;
+    }
+
+    /** Own messages enter from the right, everyone else's from the left. */
+    isOwnRow(item: ConversationItem): boolean {
+        return item.kind === 'pending' || this.directory.isMe(this.bubbleMessage(item).senderId);
+    }
+
+    /** A sticker pops rather than slides; it has no bubble to carry the slide. */
+    isStickerRow(item: ConversationItem): boolean {
+        const attachments = this.bubbleMessage(item).attachments;
+        return attachments.length > 0 && attachments.every((file) => file.kind === 'sticker');
+    }
+
     itemKey(item: ConversationItem, index: number): string {
         switch (item.kind) {
+            // One namespace for both: the store hands a delivered message the key of the pending row
+            // it replaced, so acceptance keeps the same DOM node rather than destroying one bubble
+            // and creating another (which replayed the enter animation and flickered).
             case 'message':
-                return `m:${item.message.id}`;
             case 'pending':
-                return `p:${item.pending.localId}`;
+                return `m:${item.key}`;
             default:
                 return `${item.kind}:${index}`;
         }
@@ -450,6 +528,11 @@ export class ChatViewComponent {
         // Only plain text can be re-sealed by the composer; a poll or location is not editable.
         if (this.directory.isMe(message.senderId) && message.status === 'ok' && contentOf(message).kind === 'text') {
             items.push({ icon: Pencil, label: 'Edit', action: () => this.startEdit(message) });
+        }
+
+        // Absent, not inert, for everyone but the author, for a closed poll and for an unsent one.
+        if (this.pollActions.canClose(message)) {
+            items.push({ icon: Lock, label: 'Close poll', action: () => void this.pollActions.close(message) });
         }
 
         items.push({ icon: CheckCheck, label: 'Select', action: () => this.store.toggleSelected(message.id) });
@@ -558,6 +641,10 @@ export class ChatViewComponent {
         this.store.selectedIds.set(new Set([...before, ...span]));
     }
 
+    dismissNotice(): void {
+        this.store.realtimeError.set(null);
+    }
+
     cancelSelection(): void {
         this.forwardPickerOpen.set(false);
         this.store.clearSelection();
@@ -656,7 +743,16 @@ export class ChatViewComponent {
         if (editing) {
             try {
                 await this.store.editMessage(editing.id, composed.text, composed.attachments);
-            } catch {
+            } catch (error) {
+                if (this.store.notifyRateLimited(error)) {
+                    // Back into edit mode with what the user wrote, so nothing is lost.
+                    this.editing.set({
+                        ...editing,
+                        text: composed.text,
+                        attachments: composed.attachments ?? editing.attachments,
+                    });
+                    return;
+                }
                 this.store.realtimeError.set('Could not edit that message.');
             }
             return;
@@ -708,6 +804,23 @@ export class ChatViewComponent {
     /** The most recently pinned message, for the collapsed banner. */
     readonly latestPinned = computed(() => this.pinnedMessages().at(-1) ?? null);
 
+    /**
+     * What each pin says, from the locally decrypted message. Computed once per list rather than per
+     * change detection: the thumbnail reacts to a new preview object, so a fresh one every pass
+     * would re-decrypt the picture continually.
+     */
+    readonly pinnedPreviews = computed(() => {
+        const previews = new Map<string, PinnedPreview>();
+        for (const message of this.pinnedMessages()) {
+            previews.set(message.id, pinnedPreview(message));
+        }
+        return previews;
+    });
+
+    previewOf(id: string): PinnedPreview {
+        return this.pinnedPreviews().get(id) ?? { kind: 'unreadable', label: 'Unreadable message', attachment: null };
+    }
+
     dismissPinnedBanner(): void {
         this.pinnedBannerDismissed.set(true);
     }
@@ -744,6 +857,14 @@ export class ChatViewComponent {
     /** Devices live on the Security tab of the settings dialog. */
     reviewDevices(): void {
         this.settings.open('security');
+    }
+
+    /** The "Archived" hint's button: the chat goes back into the lists, pin and position intact. */
+    unarchive(): void {
+        const id = this.chat()?.id;
+        if (id) {
+            void this.store.setArchived(id, false);
+        }
     }
 
     /** Hide the added-device notice until a device not yet acknowledged turns up. */

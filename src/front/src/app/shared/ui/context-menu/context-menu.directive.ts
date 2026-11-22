@@ -1,25 +1,24 @@
 import { DestroyRef, Directive, ElementRef, inject, input } from '@angular/core';
 
+import { LONG_PRESS_MS, LONG_PRESS_SLOP_PX, NATIVE_PRESS_TARGETS } from '../long-press/long-press.directive';
 import { ContextMenuEntry, MenuAnchor, MenuSource } from './context-menu.model';
 import { ContextMenuService } from './context-menu.service';
 
 /** Builds the entries when the menu is asked for, so they always reflect the state of that moment. */
 export type ContextMenuProvider = () => readonly ContextMenuEntry[];
 
-export const LONG_PRESS_MS = 500;
-/** A finger that travels further than this is scrolling, not pressing. */
-const LONG_PRESS_SLOP_PX = 10;
+export { LONG_PRESS_MS };
 /** The same gesture can surface as both a long press and a `contextmenu` event; the first wins. */
 const DEDUPE_MS = 700;
 
-const NATIVE_TARGETS = 'input, textarea, select, a[href], [contenteditable=""], [contenteditable="true"]';
+const NATIVE_TARGETS = NATIVE_PRESS_TARGETS;
 
 /**
  * Attach a custom menu to an element.
  *
  * `[appContextMenu]` takes a function returning the entries. If it returns nothing there is no menu
  * and the browser's own is left alone, so a directive can be present on rows that sometimes have no
- * actions. Three triggers: right-click, the Menu key / Shift+F10 on the focused host, and a 500 ms
+ * actions. Three triggers: right-click, the Menu key / Shift+F10 on the focused host, and a 450 ms
  * touch press that is abandoned if the finger moves.
  *
  * The native menu is deliberately kept where it is the useful one: on text fields and links inside
@@ -29,6 +28,7 @@ const NATIVE_TARGETS = 'input, textarea, select, a[href], [contenteditable=""], 
 @Directive({
     selector: '[appContextMenu]',
     host: {
+        'data-long-press': '',
         '(contextmenu)': 'onContextMenu($event)',
         '(keydown)': 'onKeydown($event)',
         '(focusin)': 'onFocusIn($event)',

@@ -9,12 +9,16 @@
 
     max-height: min(44rem, calc(100vh - 2rem));
     overflow-y: auto;
+
+    @include ui.phone-sheet(sheet);
 }
 
 .head {
     display: flex;
     align-items: center;
     justify-content: space-between;
+
+    @include ui.sticky-head(1rem);
 
     h2 {
         margin: 0;
@@ -25,6 +29,7 @@
 .close {
     display: inline-flex;
     padding: 0.25rem;
+
     background: none;
     border: none;
     color: var(--muted-foreground);
@@ -33,6 +38,10 @@
     lucide-icon {
         width: 1rem;
         height: 1rem;
+    }
+
+    @media (pointer: coarse) {
+        padding: 0.625rem;
     }
 }
 

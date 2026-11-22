@@ -1,6 +1,7 @@
 @use 'ui';
 
 :host {
+    position: relative;
     display: block;
     flex-shrink: 0;
     padding: 0.75rem 1rem;
@@ -95,6 +96,28 @@
     width: calc(2.5rem * var(--chat-font-scale, 1));
     height: calc(2.5rem * var(--chat-font-scale, 1));
     margin-bottom: 0;
+
+    /* The state lives in the icon: muted and warning-toned, still clickable to ask again. */
+    &.is-blocked {
+        color: var(--danger);
+        opacity: 0.7;
+    }
+}
+
+.mic-hint {
+    position: absolute;
+    right: 1rem;
+    bottom: calc(100% + 0.25rem);
+    z-index: 20;
+    max-width: min(18rem, calc(100% - 2rem));
+    padding: 0.5rem 0.75rem;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 12px 32px rgb(0 0 0 / 50%);
+    color: var(--foreground);
+    font-size: 0.75rem;
+    line-height: 1.4;
 }
 
 .staged {
@@ -205,8 +228,43 @@
 }
 
 .input {
+    position: relative;
     flex: 1;
     min-width: 0;
+}
+
+/* Telegram-style strip: emoji only, names live in the tooltip and the accessible label. */
+.emoji-strip {
+    position: absolute;
+    bottom: calc(100% + 0.5rem);
+    left: 0;
+    z-index: 20;
+    display: flex;
+    gap: 0.125rem;
+    max-width: 100%;
+    padding: 0.25rem;
+    overflow: hidden;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 12px 32px rgb(0 0 0 / 50%);
+}
+
+.emoji-option {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    border-radius: var(--radius-sm);
+    font-size: 1.375rem;
+    cursor: pointer;
+
+    &.is-active {
+        background: var(--surface-raised);
+        box-shadow: inset 0 0 0 1px rgb(163 88 249 / 50%);
+    }
 }
 
 .recording-row {
@@ -344,5 +402,66 @@ textarea {
 
     &:hover {
         background: var(--surface-raised);
+    }
+}
+
+/* ── Phones and other touch screens ───────────────────────────────────────────────────────── */
+
+/* Touch: every control in the row is finger-sized, and the field is 16px so iOS does not zoom into it
+   (the global rule for that is overridden here because this font scales with the chat font size). */
+@media (pointer: coarse) {
+    .side,
+    .send,
+    .mic-trigger {
+        width: calc(2.9375rem * var(--chat-font-scale, 1));
+        height: calc(2.9375rem * var(--chat-font-scale, 1));
+        margin-bottom: 0;
+    }
+
+    textarea {
+        min-height: calc(2.9375rem * var(--chat-font-scale, 1));
+        font-size: max(16px, calc(0.875rem * var(--chat-font-scale, 1))) !important;
+    }
+
+    .more-item,
+    .emoji-option {
+        min-height: var(--tap-target);
+    }
+
+    .emoji-option {
+        width: var(--tap-target);
+        height: var(--tap-target);
+    }
+}
+
+@media (width < 48rem) {
+    :host {
+        padding: 0.5rem 0.5rem 0.5rem;
+    }
+
+    .row {
+        gap: 0.25rem;
+    }
+
+    /* The suggestion strip belongs to the whole composer, not to the narrow text box, so it can be as wide
+       as the screen; whatever does not fit scrolls sideways instead of being cut off. */
+    .input {
+        position: static;
+    }
+
+    .emoji-strip {
+        right: 0.5rem;
+        left: 0.5rem;
+        width: fit-content;
+        max-width: calc(100% - 1rem);
+        overflow-x: auto;
+        overflow-y: hidden;
+        overscroll-behavior-x: contain;
+        scrollbar-width: none;
+    }
+
+    .mic-hint {
+        right: 0.5rem;
+        max-width: calc(100% - 1rem);
     }
 }

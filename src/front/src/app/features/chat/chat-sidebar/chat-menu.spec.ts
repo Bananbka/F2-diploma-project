@@ -28,6 +28,8 @@ const FOLDERS: Folder[] = [
 function actions(): jasmine.SpyObj<ChatMenuActions> {
     return jasmine.createSpyObj<ChatMenuActions>('actions', [
         'pin',
+        'archive',
+        'movePinned',
         'markUnread',
         'mute',
         'toggleFolder',
@@ -56,6 +58,57 @@ describe('buildChatMenu', () => {
     it('offers Pin, and Unpin once pinned', () => {
         expect(labelsOf(build(chat()).entries)[0]).toBe('Pin');
         expect(labelsOf(build(chat({ is_pinned: true })).entries)[0]).toBe('Unpin');
+    });
+
+    it('offers Archive, and Unarchive for an archived chat', () => {
+        const { spy, entries } = build(chat());
+        const archive = items(entries).find((i) => i.label === 'Archive')!;
+        archive.action!();
+        expect(spy.archive).toHaveBeenCalledWith(jasmine.objectContaining({ id: 'c1' }), true);
+
+        const back = build(chat({ is_archived: true }));
+        expect(labelsOf(back.entries)).toContain('Unarchive');
+        expect(labelsOf(back.entries)).not.toContain('Archive');
+        items(back.entries).find((i) => i.label === 'Unarchive')!.action!();
+        expect(back.spy.archive).toHaveBeenCalledWith(jasmine.objectContaining({ id: 'c1' }), false);
+    });
+
+    describe('moving a pinned chat', () => {
+        const buildAt = (index: number, count: number, pinned = true) => {
+            const spy = actions();
+            const entries = buildChatMenu({
+                chat: chat({ is_pinned: pinned }),
+                folders: [],
+                role: 'member',
+                pinSlot: { index, count },
+                actions: spy,
+            });
+            return { spy, labels: labelsOf(entries), entries };
+        };
+
+        it('offers only the moves that would change something', () => {
+            expect(buildAt(0, 3).labels).toEqual(jasmine.arrayContaining(['Move down']));
+            expect(buildAt(0, 3).labels).not.toContain('Move up');
+            expect(buildAt(0, 3).labels).not.toContain('Move to top');
+            expect(buildAt(1, 3).labels).toEqual(jasmine.arrayContaining(['Move to top', 'Move up', 'Move down']));
+            expect(buildAt(2, 3).labels).not.toContain('Move down');
+        });
+
+        it('offers none for a lone pin, an unpinned chat, or when reordering is unavailable', () => {
+            expect(buildAt(0, 1).labels.some((l) => l.startsWith('Move'))).toBeFalse();
+            expect(buildAt(1, 3, false).labels.some((l) => l.startsWith('Move'))).toBeFalse();
+            expect(labelsOf(build(chat({ is_pinned: true })).entries).some((l) => l.startsWith('Move'))).toBeFalse();
+        });
+
+        it('keeps Unpin first and calls the action with the direction', () => {
+            const { spy, entries, labels } = buildAt(1, 3);
+            expect(labels[0]).toBe('Unpin');
+
+            items(entries).find((i) => i.label === 'Move to top')!.action!();
+            items(entries).find((i) => i.label === 'Move down')!.action!();
+            expect(spy.movePinned).toHaveBeenCalledWith(jasmine.objectContaining({ id: 'c1' }), 'top');
+            expect(spy.movePinned).toHaveBeenCalledWith(jasmine.objectContaining({ id: 'c1' }), 'down');
+        });
     });
 
     it('pins and unpins through the action', () => {

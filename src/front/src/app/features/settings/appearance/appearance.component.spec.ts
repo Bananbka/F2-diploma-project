@@ -168,4 +168,77 @@ describe('AppearanceComponent', () => {
             expect(root.querySelector('app-background-editor')).toBeNull();
         });
     });
+
+    describe('RGBA bubble colours', () => {
+        const editors = (): HTMLElement[] => Array.from(root.querySelectorAll<HTMLElement>('app-rgba-editor'));
+
+        it('offers an RGBA editor for each bubble colour, beside the swatches', () => {
+            expect(editors().length).toBe(2);
+            expect(editors()[0].getAttribute('ng-reflect-label') ?? editors()[0].textContent).toBeDefined();
+            expect(root.querySelectorAll('.swatches button.swatch').length).toBeGreaterThan(0);
+        });
+
+        it('stores what the editor emits, alpha included, and clears with its reset', () => {
+            const own = editors()[0];
+            const hex = own.querySelector<HTMLInputElement>('input.hex')!;
+            hex.value = '#3b82f680';
+            hex.dispatchEvent(new Event('input'));
+            expect(store.update).toHaveBeenCalledWith({ own_bubble_color: '#3b82f680' });
+
+            store.value.set({ ...DEFAULT_APPEARANCE, own_bubble_color: '#3b82f680' });
+            fixture.detectChanges();
+            own.querySelector<HTMLButtonElement>('.reset')!.click();
+            expect(store.update).toHaveBeenCalledWith({ own_bubble_color: null });
+        });
+
+        it('edits their bubble through the second editor', () => {
+            const other = editors()[1];
+            const hex = other.querySelector<HTMLInputElement>('input.hex')!;
+            hex.value = '#10b98140';
+            hex.dispatchEvent(new Event('input'));
+            expect(store.update).toHaveBeenCalledWith({ other_bubble_color: '#10b98140' });
+        });
+
+        it('keeps the chosen opacity when a swatch changes the hue', () => {
+            store.value.set({ ...DEFAULT_APPEARANCE, own_bubble_color: '#a358f980' });
+            fixture.detectChanges();
+            root.querySelector<HTMLButtonElement>('button[aria-label="Your bubble colour #3b82f6"]')!.click();
+            expect(store.update).toHaveBeenCalledWith({ own_bubble_color: '#3b82f680' });
+        });
+
+        it('marks the swatch of a translucent colour as pressed', () => {
+            store.value.set({ ...DEFAULT_APPEARANCE, own_bubble_color: '#3b82f680' });
+            fixture.detectChanges();
+            const swatch = root.querySelector<HTMLButtonElement>('button[aria-label="Your bubble colour #3b82f6"]')!;
+            expect(swatch.getAttribute('aria-pressed')).toBe('true');
+        });
+
+        it('shows no warning on a solid chat background, however translucent the bubble', () => {
+            store.value.set({ ...DEFAULT_APPEARANCE, own_bubble_color: '#ffffff1a' });
+            fixture.detectChanges();
+            expect(editors()[0].querySelector('.warning')!.textContent!.trim()).toBe('');
+        });
+
+        it('warns, with the ratio, when a translucent bubble sits over a gradient it cannot suit at both ends', () => {
+            store.value.set({
+                ...DEFAULT_APPEARANCE,
+                own_bubble_color: '#ffffff40',
+                background: { kind: 'gradient', color: null, gradient: 'sunset' },
+            });
+            fixture.detectChanges();
+            const text = editors()[0].querySelector('.warning')!.textContent!;
+            expect(text).toContain('hard to read');
+            expect(text).toMatch(/\d\.\d:1/);
+            expect(editors()[1].querySelector('.warning')!.textContent!.trim()).toBe('');
+        });
+
+        it('puts the derived bubble tokens on the preview, from the colour over the chat background', () => {
+            store.value.set({ ...DEFAULT_APPEARANCE, own_bubble_color: '#ffffff4d' });
+            fixture.detectChanges();
+            const preview = root.querySelector<HTMLElement>('.preview')!;
+            expect(preview.style.getPropertyValue('--bubble-own-bg')).toBe('#ffffff4d');
+            expect(preview.style.getPropertyValue('--bubble-own-fg')).toBe('#ffffff');
+            expect(preview.style.getPropertyValue('--bubble-own-surface')).toContain('/ 10%');
+        });
+    });
 });

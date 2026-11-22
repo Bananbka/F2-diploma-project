@@ -60,6 +60,8 @@ const TAB_VIEWS: readonly TabView[] = [
     changeDetection: ChangeDetectionStrategy.OnPush,
     host: {
         '[class.is-overlay]': 'overlay()',
+        '[class.is-profile]': "view() === 'profile'",
+        '[class.is-picker]': "view() === 'picker'",
         '(document:keydown.escape)': 'onEscape($event)',
     },
 })

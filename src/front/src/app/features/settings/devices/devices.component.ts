@@ -3,8 +3,11 @@ import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/cor
 import { LucideAngularModule, RefreshCw } from 'lucide-angular';
 import { firstValueFrom } from 'rxjs';
 
+import { ChatStoreService } from '../../../core/services/chat-store.service';
 import { CryptoApiService } from '../../../core/services/crypto-api.service';
 import { KeyStoreService } from '../../../core/services/key-store.service';
+import { SkeletonComponent } from '../../../shared/ui/skeleton/skeleton.component';
+import { SkeletonRegionComponent } from '../../../shared/ui/skeleton/skeleton-region.component';
 
 /** One published device, plus whether it is the one being used right now. */
 interface DeviceRow {
@@ -20,7 +23,7 @@ interface DeviceRow {
 /** The device list on the Security tab: revoke a lost device, rotate this device's signed prekey. */
 @Component({
     selector: 'app-devices',
-    imports: [LucideAngularModule, DatePipe],
+    imports: [SkeletonComponent, SkeletonRegionComponent, LucideAngularModule, DatePipe],
     templateUrl: './devices.component.html',
     styleUrl: './devices.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -28,6 +31,7 @@ interface DeviceRow {
 export class DevicesComponent {
     private readonly cryptoApi = inject(CryptoApiService);
     private readonly keyStore = inject(KeyStoreService);
+    private readonly chatStore = inject(ChatStoreService);
 
     readonly devices = signal<DeviceRow[]>([]);
     readonly devicesLoading = signal(true);
@@ -124,6 +128,11 @@ export class DevicesComponent {
         try {
             await this.keyStore.rotatePrekey();
             this.prekeyRotated.set(true);
+            // The server opened a new epoch in each of our encrypted chats. The `key_epoch_started`
+            // event covers the open chat too, but not if the socket was down; re-reading its keys
+            // here leaves no stale epoch state behind. A failure must not turn a rotation that
+            // succeeded into an error message.
+            void this.chatStore.refreshKeys().catch(() => undefined);
             await this.loadDevices();
         } catch {
             this.prekeyError.set('Could not rotate the signed prekey. Please try again shortly.');

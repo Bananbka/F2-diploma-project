@@ -6,6 +6,11 @@
 
 .group {
     margin-top: 2rem;
+
+    // The panel already supplies the top padding; the gap only separates a group from the one above.
+    &:first-of-type {
+        margin-top: 0;
+    }
 }
 
 .field {
@@ -195,7 +200,7 @@ select {
 }
 
 .meta {
-    color: var(--muted-foreground);
+    color: var(--chat-meta-fg, var(--muted-foreground));
     font-size: calc(0.6875rem * var(--chat-font-scale, 1));
 }
 

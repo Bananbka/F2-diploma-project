@@ -1,0 +1,29 @@
+<main
+    class="card"
+    role="main"
+>
+    <span class="badge">
+        <lucide-icon [img]="compassIcon" />
+    </span>
+    <h1>Page not found</h1>
+    <p class="subtitle">
+        There is nothing at
+        <code>{{ path }}</code>
+        — the link may be wrong or out of date.
+    </p>
+    @if (signedIn()) {
+        <a
+            class="primary"
+            routerLink="/chats"
+        >
+            Go to chats
+        </a>
+    } @else {
+        <a
+            class="primary"
+            routerLink="/login"
+        >
+            Go to sign in
+        </a>
+    }
+</main>

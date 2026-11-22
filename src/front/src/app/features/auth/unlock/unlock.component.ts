@@ -1,12 +1,18 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { Eye, EyeOff, Key, LucideAngularModule } from 'lucide-angular';
 
 import { ARGON2_MEMORY_KIB } from '../../../core/crypto/identity';
+import { safeReturnUrl } from '../../../core/guards/session.guards';
 import { IdentityMismatchError } from '../../../core/services/crypto-errors';
 import { UnlockStage } from '../../../core/services/key-store.service';
 import { SessionService } from '../../../core/services/session.service';
+import { signOutTo } from '../sign-out';
+import { SignOutActionComponent } from '../sign-out-action/sign-out-action.component';
+
+/** Failed unlock attempts after which the "Forgot your password?" hint appears. */
+const FORGOT_HINT_AFTER = 3;
 
 type Phase = 'input' | 'working' | 'done';
 
@@ -24,7 +30,7 @@ const STAGES: Record<UnlockStage, StageView> = {
 
 @Component({
     selector: 'app-unlock',
-    imports: [ReactiveFormsModule, LucideAngularModule],
+    imports: [ReactiveFormsModule, LucideAngularModule, SignOutActionComponent],
     templateUrl: './unlock.component.html',
     styleUrl: './unlock.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -32,12 +38,17 @@ const STAGES: Record<UnlockStage, StageView> = {
 export class UnlockComponent {
     private readonly session = inject(SessionService);
     private readonly router = inject(Router);
+    private readonly route = inject(ActivatedRoute);
     private readonly fb = inject(FormBuilder);
 
     readonly phase = signal<Phase>('input');
     readonly showPassword = signal(false);
     readonly error = signal<string | null>(null);
     readonly provisioned = signal(false);
+
+    /** Wrong-password attempts on this screen; a connection failure is not an attempt. */
+    private readonly failures = signal(0);
+    readonly showForgotHint = computed(() => this.failures() >= FORGOT_HINT_AFTER);
 
     private readonly stage = signal<UnlockStage>('fetching');
 
@@ -80,6 +91,7 @@ export class UnlockComponent {
 
             if (outcome === 'wrong-password') {
                 this.phase.set('input');
+                this.failures.update((n) => n + 1);
                 this.error.set('That password did not open your keys.');
                 this.form.reset();
                 return;
@@ -88,7 +100,7 @@ export class UnlockComponent {
             this.provisioned.set(outcome === 'provisioned');
             this.phase.set('done');
             await this.nextFrame();
-            await this.router.navigate(['/chats']);
+            await this.router.navigateByUrl(safeReturnUrl(this.route.snapshot.queryParamMap.get('returnUrl')) ?? '/chats');
         } catch (error) {
             this.phase.set('input');
             // Not a connection problem and not a wrong password: say what it is.
@@ -98,6 +110,14 @@ export class UnlockComponent {
                     : 'Could not reach your keys. Check your connection and try again.'
             );
         }
+    }
+
+    /**
+     * The reset screen is for signed-out visitors (a signed-in one is bounced back here), so the
+     * session is ended first. The reset destroys the identity, which is why the hint warns about it.
+     */
+    async forgotPassword(): Promise<void> {
+        await signOutTo(this.session, this.router, '/forgot-password');
     }
 
     /** Two frames: one to flush the render, one to let the browser actually paint it. */

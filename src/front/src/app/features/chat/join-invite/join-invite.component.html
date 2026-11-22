@@ -1,7 +1,28 @@
 <div class="wrap">
     <div class="card">
         @if (loading()) {
-            <p class="muted">Loading invite…</p>
+            <app-skeleton-region
+                class="preview"
+                label="Loading invite…"
+            >
+                <app-skeleton
+                    shape="circle"
+                    width="3.5rem"
+                    height="3.5rem"
+                />
+                <app-skeleton
+                    class="skeleton-title"
+                    width="10rem"
+                    height="1.25rem"
+                />
+                <app-skeleton width="6rem" />
+                <app-skeleton
+                    class="skeleton-submit"
+                    shape="rect"
+                    width="100%"
+                    height="3rem"
+                />
+            </app-skeleton-region>
         } @else if (error()) {
             <div class="state is-error">
                 <lucide-icon [img]="alertIcon" />
@@ -10,6 +31,7 @@
         } @else if (preview()) {
             <div class="preview">
                 <app-avatar
+                    [decorative]="true"
                     size="lg"
                     [name]="title()"
                     [kind]="avatarKindFor(preview()!.chat_type)"

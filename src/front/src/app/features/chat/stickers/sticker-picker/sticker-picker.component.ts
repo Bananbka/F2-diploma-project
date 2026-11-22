@@ -18,6 +18,9 @@ import { StickerApiService } from '../../../../core/services/sticker-api.service
 import { ContextMenuDirective, ContextMenuProvider } from '../../../../shared/ui/context-menu/context-menu.directive';
 import { ContextMenuEntry } from '../../../../shared/ui/context-menu/context-menu.model';
 import { activeSectionKey, JUMP_SETTLE_MS, scrollToSection } from '../../../../shared/ui/section-scroll';
+import { SkeletonComponent } from '../../../../shared/ui/skeleton/skeleton.component';
+import { SkeletonRegionComponent } from '../../../../shared/ui/skeleton/skeleton-region.component';
+import { PublicObjectUrlPipe } from '../../../../shared/utils/public-object-url';
 import { StickerPackViewerService } from '../sticker-pack-dialog/sticker-pack-viewer';
 
 /** A labelled run of stickers: one of the user's packs. */
@@ -41,12 +44,13 @@ interface PackSection {
  */
 @Component({
     selector: 'app-sticker-picker',
-    imports: [LucideAngularModule, RouterLink, ContextMenuDirective],
+    imports: [SkeletonComponent, SkeletonRegionComponent, LucideAngularModule, RouterLink, ContextMenuDirective, PublicObjectUrlPipe],
     templateUrl: './sticker-picker.component.html',
     styleUrl: './sticker-picker.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class StickerPickerComponent implements OnInit {
+    protected readonly skeletonTiles = Array.from({ length: 12 }, (_, i) => i);
     private readonly stickerApi = inject(StickerApiService);
     private readonly elementRef = inject<ElementRef<HTMLElement>>(ElementRef);
     private readonly packViewer = inject(StickerPackViewerService);

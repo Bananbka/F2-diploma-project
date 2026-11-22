@@ -114,9 +114,13 @@
 
 /* ── The number itself ────────────────────────────────────────────────────────────────────── */
 
+/* The QR and the digits sit side by side only when both fit; in a narrow container (the chat-info
+   side panel) the digits wrap below the code and take the full width. */
 .compare {
     display: flex;
+    flex-wrap: wrap;
     align-items: flex-start;
+    justify-content: center;
     gap: 1.5rem;
 }
 
@@ -139,9 +143,16 @@
     }
 }
 
+/* The column count follows this block's own width, not the viewport's: all twelve groups must stay
+   whole and readable wherever the component is embedded. Size containment needs an explicit basis. */
+.skeleton-qr {
+    flex-shrink: 0;
+}
+
 .digits {
-    flex: 1;
+    flex: 1 1 15rem;
     min-width: 0;
+    container-type: inline-size;
 }
 
 .digits .section {
@@ -150,11 +161,19 @@
 
 .grid {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.5rem;
     margin: 0;
     padding: 0;
     list-style: none;
+
+    @container (min-width: 15rem) {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    @container (min-width: 20rem) {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
 }
 
 .group {
@@ -167,6 +186,7 @@
     font-weight: 600;
     letter-spacing: 0.08em;
     text-align: center;
+    white-space: nowrap;
 }
 
 .full {
@@ -254,10 +274,7 @@
     }
 
     .digits {
+        flex: none;
         width: 100%;
-    }
-
-    .grid {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
     }
 }

@@ -17,7 +17,36 @@
     #root
 >
     @if (loading()) {
-        <p class="muted">Loading…</p>
+        <app-skeleton-region label="Loading chat info…">
+            <div class="profile is-skeleton">
+                <app-skeleton
+                    shape="circle"
+                    width="3.5rem"
+                    height="3.5rem"
+                />
+                <app-skeleton
+                    class="skeleton-name"
+                    width="9rem"
+                    height="1.25rem"
+                />
+                <app-skeleton
+                    class="skeleton-sub"
+                    width="5rem"
+                />
+            </div>
+            <div class="skeleton-members">
+                @for (n of [0, 1, 2, 3]; track n) {
+                    <div class="skeleton-member">
+                        <app-skeleton
+                            shape="circle"
+                            width="2.5rem"
+                            height="2.5rem"
+                        />
+                        <app-skeleton width="45%" />
+                    </div>
+                }
+            </div>
+        </app-skeleton-region>
     } @else if (error()) {
         <p
             class="error"
@@ -255,10 +284,10 @@
                 } @else if (memberSetVerified() === true && epochBadgeAllowed()) {
                     <p
                         class="badge is-ok"
-                        title="The member list matches the commitment for the current key epoch."
+                        title="Messages here are end-to-end encrypted and the member list matches the commitment for the current key epoch. This does not verify any person: compare safety numbers for that."
                     >
-                        <lucide-icon [img]="shieldCheckIcon" />
-                        Key epoch verified
+                        <lucide-icon [img]="lockIcon" />
+                        Encrypted
                     </p>
                 } @else if (memberSetVerified() === false) {
                     <p
@@ -521,7 +550,7 @@
                                                         }
                                                     </span>
                                                     <span class="member-sub">
-                                                        {{ member.role }}
+                                                        <span class="member-role">{{ member.role }}</span>
                                                         @if (member.deleted) {
                                                             · account deleted
                                                         } @else if (member.username) {
@@ -586,6 +615,35 @@
                             </button>
                         </section>
 
+                        <section class="group">
+                            <p class="section">Chat list</p>
+                            <button
+                                type="button"
+                                class="tile"
+                                [attr.aria-pressed]="isArchived()"
+                                (click)="toggleArchive()"
+                            >
+                                <span class="tile-icon">
+                                    <lucide-icon [img]="isArchived() ? unarchiveIcon : archiveIcon" />
+                                </span>
+                                <span class="tile-text">
+                                    <span class="tile-title">Archive chat</span>
+                                    <span class="tile-sub">
+                                        {{
+                                            isArchived()
+                                                ? 'Archived — out of your chat list, new messages still count in Archived chats'
+                                                : 'Not archived'
+                                        }}
+                                    </span>
+                                </span>
+                                <span
+                                    class="switch"
+                                    [class.is-on]="isArchived()"
+                                    aria-hidden="true"
+                                ></span>
+                            </button>
+                        </section>
+
                         @if (canManageInvites()) {
                             <section class="group">
                                 <p class="section">Invite link</p>
@@ -640,7 +698,12 @@
                                 }
 
                                 @if (inviteLinksLoading()) {
-                                    <p class="muted small">Loading invite links…</p>
+                                    <app-skeleton-region label="Loading invite links…">
+                                        <app-skeleton
+                                            shape="rect"
+                                            height="3rem"
+                                        />
+                                    </app-skeleton-region>
                                 } @else if (activeInviteLinks().length) {
                                     <ul class="invite-list">
                                         @for (link of activeInviteLinks(); track link.id) {

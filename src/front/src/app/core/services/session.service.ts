@@ -19,6 +19,35 @@ import { WebSocketService } from './websocket.service';
  */
 const LEGACY_KEY_PLACEHOLDER = 'legacy-rsa-unused-v1';
 
+/**
+ * "A session probably exists in this browser." Not a credential and not trusted for anything: the
+ * httpOnly cookies remain the only authority, and a wrong hint costs one failed probe. Its only job
+ * is to let a signed-out visitor skip `GET /profile/me` and `POST /auth/refresh`, which could only
+ * ever answer 401 and showed in the console as failures.
+ */
+export const SESSION_HINT_KEY = 'mg.session-hint.v1';
+
+function readHint(): boolean {
+    try {
+        return localStorage.getItem(SESSION_HINT_KEY) === '1';
+    } catch {
+        // Storage blocked: probe as before rather than assume there is no session.
+        return true;
+    }
+}
+
+function writeHint(present: boolean): void {
+    try {
+        if (present) {
+            localStorage.setItem(SESSION_HINT_KEY, '1');
+        } else {
+            localStorage.removeItem(SESSION_HINT_KEY);
+        }
+    } catch {
+        // Nothing to do; the hint is an optimisation.
+    }
+}
+
 export interface RegisterInput {
     fullName: string;
     username: string;
@@ -72,11 +101,26 @@ export class SessionService {
     async restore(): Promise<void> {
         try {
             this.user.set(await firstValueFrom(this.authApi.me()));
+            writeHint(true);
         } catch {
             this.user.set(null);
+            writeHint(false);
         } finally {
             this.isRestored.set(true);
         }
+    }
+
+    /**
+     * The app-start probe: `restore`, unless nothing suggests a session exists. A visitor who never
+     * signed in here (or signed out) is a guest without asking the server, so no 401 is provoked.
+     */
+    async bootstrap(): Promise<void> {
+        if (readHint()) {
+            await this.restore();
+            return;
+        }
+        this.user.set(null);
+        this.isRestored.set(true);
     }
 
     async register(input: RegisterInput): Promise<void> {
@@ -91,6 +135,8 @@ export class SessionService {
         };
 
         await firstValueFrom(this.authApi.register(payload));
+        // Registration set the cookies; the verify screen reloads against them.
+        writeHint(true);
     }
 
     /**
@@ -99,6 +145,7 @@ export class SessionService {
      */
     async verifyEmail(email: string, otp: string): Promise<void> {
         this.user.set(await firstValueFrom(this.authApi.verifyEmail(email, otp)));
+        writeHint(true);
     }
 
     async resendVerificationEmail(): Promise<void> {
@@ -107,6 +154,7 @@ export class SessionService {
 
     async login(username: string, password: string): Promise<void> {
         this.user.set(await firstValueFrom(this.authApi.login({ username, password })));
+        writeHint(true);
     }
 
     /**
@@ -175,6 +223,7 @@ export class SessionService {
         this.messages.forgetOpened();
         this.appearance.clear();
         this.user.set(null);
+        writeHint(false);
         void this.router.navigate(['/login']);
     }
 
@@ -210,6 +259,7 @@ export class SessionService {
         this.messages.forgetOpened();
         this.appearance.clear();
         this.user.set(null);
+        writeHint(false);
     }
 
     /**
@@ -280,6 +330,7 @@ export class SessionService {
         this.messages.forgetOpened();
         this.appearance.clear();
         this.user.set(null);
+        writeHint(false);
     }
 
     async logout(): Promise<void> {
@@ -294,6 +345,7 @@ export class SessionService {
             this.messages.forgetOpened();
             this.appearance.clear();
             this.user.set(null);
+            writeHint(false);
         }
     }
 }

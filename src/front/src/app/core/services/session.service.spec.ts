@@ -11,7 +11,7 @@ import { IdentityMismatchError } from './crypto-errors';
 import { KeyStoreService } from './key-store.service';
 import { MessageService } from './message.service';
 import { ProfileApiService } from './profile-api.service';
-import { SessionService } from './session.service';
+import { SESSION_HINT_KEY, SessionService } from './session.service';
 import { WebSocketService } from './websocket.service';
 
 describe('SessionService.deleteAccount', () => {
@@ -188,5 +188,73 @@ describe('SessionService.changePassword', () => {
         changePassword.and.returnValue(of({}));
         await session.changePassword('old', 'new');
         expect(keyStore.completePasswordChange).toHaveBeenCalledWith(wrapped as never);
+    });
+});
+
+
+describe('SessionService.bootstrap (session hint)', () => {
+    let session: SessionService;
+    let authApi: jasmine.SpyObj<AuthApiService>;
+
+    beforeEach(() => {
+        localStorage.removeItem(SESSION_HINT_KEY);
+        authApi = jasmine.createSpyObj<AuthApiService>('AuthApiService', ['me', 'login', 'logout']);
+        const keyStore = jasmine.createSpyObj<KeyStoreService>('KeyStoreService', ['lock']);
+        (keyStore as unknown as { isUnlocked: unknown }).isUnlocked = signal(false);
+
+        TestBed.configureTestingModule({
+            providers: [
+                SessionService,
+                { provide: AuthApiService, useValue: authApi },
+                { provide: KeyStoreService, useValue: keyStore },
+                { provide: MessageService, useValue: jasmine.createSpyObj('MessageService', ['forgetOpened']) },
+                { provide: WebSocketService, useValue: jasmine.createSpyObj('WebSocketService', ['disconnect']) },
+                { provide: CryptoApiService, useValue: {} },
+                { provide: ProfileApiService, useValue: {} },
+            ],
+        });
+        session = TestBed.inject(SessionService);
+    });
+
+    afterEach(() => localStorage.removeItem(SESSION_HINT_KEY));
+
+    it('treats a visitor with no hint as a guest without calling the server (no 401 noise)', async () => {
+        await session.bootstrap();
+
+        expect(authApi.me).not.toHaveBeenCalled();
+        expect(session.user()).toBeNull();
+        expect(session.isRestored()).toBeTrue();
+    });
+
+    it('probes the cookie session when a hint says one may exist, and keeps the hint on success', async () => {
+        localStorage.setItem(SESSION_HINT_KEY, '1');
+        authApi.me.and.returnValue(of({ id: 'u1' } as UserProfile));
+
+        await session.bootstrap();
+
+        expect(authApi.me).toHaveBeenCalledTimes(1);
+        expect(session.user()?.id).toBe('u1');
+        expect(localStorage.getItem(SESSION_HINT_KEY)).toBe('1');
+    });
+
+    it('drops a stale hint when the probe fails, so the next visit makes no call', async () => {
+        localStorage.setItem(SESSION_HINT_KEY, '1');
+        authApi.me.and.returnValue(throwError(() => new HttpErrorResponse({ status: 401 })));
+
+        await session.bootstrap();
+
+        expect(session.user()).toBeNull();
+        expect(localStorage.getItem(SESSION_HINT_KEY)).toBeNull();
+    });
+
+    it('sets the hint on login and clears it on logout', async () => {
+        authApi.login.and.returnValue(of({ id: 'u1' } as UserProfile));
+        authApi.logout.and.returnValue(of(undefined as never));
+
+        await session.login('a', 'b');
+        expect(localStorage.getItem(SESSION_HINT_KEY)).toBe('1');
+
+        await session.logout();
+        expect(localStorage.getItem(SESSION_HINT_KEY)).toBeNull();
     });
 });

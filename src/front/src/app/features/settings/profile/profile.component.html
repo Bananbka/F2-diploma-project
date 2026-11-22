@@ -4,14 +4,24 @@
 >
     <div class="identity">
         <label class="avatar-picker">
-            <app-avatar
-                size="lg"
-                [name]="form.controls.fullName.value || 'You'"
-                [seed]="user()?.id ?? ''"
-                [imageUrl]="avatarUrl()"
-            />
-            <span class="avatar-overlay">
-                <lucide-icon [img]="cameraIcon" />
+            <span class="avatar-frame">
+                <app-avatar
+                    size="lg"
+                    [decorative]="true"
+                    [name]="form.controls.fullName.value || 'You'"
+                    [seed]="user()?.id ?? ''"
+                    [imageUrl]="avatarUrl()"
+                />
+                <span class="avatar-overlay">
+                    <lucide-icon [img]="cameraIcon" />
+                </span>
+                <!-- Always visible, so the circle reads as a control without needing a hover. -->
+                <span
+                    class="avatar-badge"
+                    aria-hidden="true"
+                >
+                    <lucide-icon [img]="cameraIcon" />
+                </span>
             </span>
             <input
                 type="file"
@@ -19,7 +29,7 @@
                 class="sr-only"
                 (change)="onAvatarPicked($event)"
             />
-            <span class="sr-only">Change avatar</span>
+            <span class="avatar-action">{{ avatarUrl() ? 'Change photo' : 'Add photo' }}</span>
         </label>
 
         @if (avatarUrl() && !uploading()) {
@@ -37,8 +47,7 @@
             @if (uploading()) {
                 Uploading…
             } @else {
-                Choose a photo, then position it inside the circle. Your avatar is stored unencrypted and is visible to
-                anyone who can see your profile.
+                Your avatar is public and stored unencrypted.
             }
         </p>
     </div>

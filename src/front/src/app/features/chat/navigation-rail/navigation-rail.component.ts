@@ -85,7 +85,9 @@ export class NavigationRailComponent {
     readonly menuOpen = signal(false);
 
     readonly user = this.session.user;
-    readonly chats = this.chatStore.chats;
+    /** Archived chats are out of every view, so out of every view's badge too (the Archived row counts them). */
+    readonly allChats = this.chatStore.chats;
+    readonly chats = computed(() => this.chatStore.chats().filter((c) => c.is_archived !== true));
 
     /** The folder dialog: closed, creating, or editing one (and which part to land on). */
     readonly folderDialog = signal<{ folder: Folder | null; focus: 'name' | 'chats' } | null>(null);
@@ -150,7 +152,7 @@ export class NavigationRailComponent {
                     icon: EyeOff,
                     label: 'Hide from sidebar',
                     disabled: !allowed,
-                    disabledReason: allowed ? undefined : 'At least one chat view must stay visible.',
+                    disabledReason: allowed ? undefined : 'All chats is always shown.',
                     action: () => this.hideView(view.id),
                 },
                 { separator: true },
@@ -202,10 +204,14 @@ export class NavigationRailComponent {
      * Open the settings dialog. The opener is passed in because a click inside the account menu
      * closes the menu, which removes the very button focus would otherwise return to.
      */
-    openSettings(tab: SettingsTab, opener: Event | HTMLElement): void {
+    openSettings(tab: SettingsTab, opener: Event | HTMLElement, listFirst = false): void {
         this.menuOpen.set(false);
         const element = opener instanceof Event ? (opener.currentTarget as HTMLElement) : opener;
-        this.settings.open(tab, element);
+        if (listFirst) {
+            this.settings.open(tab, element, true);
+        } else {
+            this.settings.open(tab, element);
+        }
     }
 
     async signOut(): Promise<void> {

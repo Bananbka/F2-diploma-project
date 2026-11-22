@@ -14,14 +14,24 @@ describe('FoldersSettingsComponent', () => {
     let fixture: ComponentFixture<FoldersSettingsComponent>;
     let root: HTMLElement;
     let appearance: { value: ReturnType<typeof signal<Appearance>>; update: jasmine.Spy };
-    let folderStore: { folders: ReturnType<typeof signal<Folder[]>>; remove: jasmine.Spy };
+    let folderStore: {
+        folders: ReturnType<typeof signal<Folder[]>>;
+        loaded: ReturnType<typeof signal<boolean>>;
+        loadFailed: ReturnType<typeof signal<boolean>>;
+        remove: jasmine.Spy;
+    };
     let confirm: jasmine.SpyObj<ConfirmService>;
 
     const folder: Folder = { id: 'f1', title: 'Work', icon: null, items: [{ chat_id: 'c1' }, { chat_id: 'c2' }] };
 
     beforeEach(() => {
         appearance = { value: signal<Appearance>(DEFAULT_APPEARANCE), update: jasmine.createSpy('update') };
-        folderStore = { folders: signal<Folder[]>([folder]), remove: jasmine.createSpy('remove').and.resolveTo(true) };
+        folderStore = {
+            folders: signal<Folder[]>([folder]),
+            loaded: signal(true),
+            loadFailed: signal(false),
+            remove: jasmine.createSpy('remove').and.resolveTo(true),
+        };
         confirm = jasmine.createSpyObj<ConfirmService>('ConfirmService', ['ask']);
         confirm.ask.and.resolveTo(true);
         TestBed.configureTestingModule({
@@ -41,8 +51,9 @@ describe('FoldersSettingsComponent', () => {
     const switchFor = (label: string) =>
         root.querySelector<HTMLButtonElement>(`button[role="switch"][aria-label$="${label}"]`)!;
 
-    it('lists the six default views, all visible, with a switch each', () => {
-        expect(root.querySelectorAll('button[role="switch"]').length).toBe(6);
+    it('lists the six default views, all visible, with a switch on each but All chats', () => {
+        expect(root.querySelectorAll('.views')[0].querySelectorAll('li').length).toBe(6);
+        expect(root.querySelectorAll('button[role="switch"]').length).toBe(5);
         expect(switchFor('Unread').getAttribute('aria-checked')).toBe('true');
     });
 
@@ -59,13 +70,13 @@ describe('FoldersSettingsComponent', () => {
         expect(appearance.update).toHaveBeenCalledWith({ hidden_views: ['contacts'] });
     });
 
-    it('disables the switch of the last visible chat view and says why', () => {
-        appearance.value.set({ ...DEFAULT_APPEARANCE, hidden_views: ['direct', 'groups', 'channels', 'unread'] });
-        fixture.detectChanges();
-        const last = switchFor('All chats');
-        expect(last.disabled).toBeTrue();
-        expect(root.querySelector('#view-note-all')?.textContent).toContain('last visible chat view');
-        expect(last.getAttribute('aria-describedby')).toBe('view-note-all');
+    it('shows All chats as a non-interactive "Always shown" state, with no switch', () => {
+        expect(switchFor('All chats')).toBeNull();
+        const note = root.querySelector('#view-note-all')!;
+        expect(note.textContent).toContain('Always shown');
+        expect(note.querySelector('button')).toBeNull();
+        expect(root.textContent).toContain('All chats');
+        expect(appearance.update).not.toHaveBeenCalled();
     });
 
     it('Restore all default views clears the list', () => {

@@ -5,6 +5,7 @@
     <div
         #dialog
         class="card"
+        [class.show-section]="settings.sectionOpen()"
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-title"
@@ -12,7 +13,18 @@
         (keydown)="onKeydown($event)"
     >
         <header class="head">
-            <h2 id="settings-title">Settings</h2>
+            @if (narrow() && settings.sectionOpen()) {
+                <!-- Phones: a section is a screen of its own, and this is the way back to the list of sections. -->
+                <button
+                    type="button"
+                    class="back"
+                    aria-label="Back to settings"
+                    (click)="backToList()"
+                >
+                    <lucide-icon [img]="backIcon" />
+                </button>
+            }
+            <h2 id="settings-title">{{ narrow() && settings.sectionOpen() ? activeLabel() : 'Settings' }}</h2>
             <button
                 type="button"
                 class="close"
@@ -27,25 +39,29 @@
             <div
                 #tablist
                 class="tabs"
-                role="tablist"
+                [attr.role]="narrow() ? 'navigation' : 'tablist'"
                 aria-label="Settings sections"
-                [attr.aria-orientation]="narrow() ? 'horizontal' : 'vertical'"
+                [attr.aria-orientation]="narrow() ? null : 'vertical'"
                 (keydown)="onTabKeydown($event)"
             >
                 @for (tab of tabs; track tab.id) {
                     <button
                         type="button"
-                        role="tab"
+                        [attr.role]="narrow() ? null : 'tab'"
                         class="tab"
                         [id]="tabId(tab.id)"
-                        [class.is-active]="activeTab() === tab.id"
-                        [attr.aria-selected]="activeTab() === tab.id"
-                        aria-controls="settings-panel"
-                        [attr.tabindex]="activeTab() === tab.id ? 0 : -1"
+                        [class.is-active]="!narrow() && activeTab() === tab.id"
+                        [attr.aria-selected]="narrow() ? null : activeTab() === tab.id"
+                        [attr.aria-controls]="narrow() ? null : 'settings-panel'"
+                        [attr.tabindex]="narrow() ? null : activeTab() === tab.id ? 0 : -1"
                         (click)="select(tab.id)"
                     >
                         <lucide-icon [img]="tab.icon" />
-                        {{ tab.label }}
+                        <span class="tab-label">{{ tab.label }}</span>
+                        <lucide-icon
+                            class="tab-chevron"
+                            [img]="chevronIcon"
+                        />
                     </button>
                 }
             </div>
@@ -53,9 +69,9 @@
             <div
                 id="settings-panel"
                 class="panel"
-                role="tabpanel"
-                tabindex="0"
-                [attr.aria-labelledby]="activeTab() ? tabId(activeTab()!) : null"
+                [attr.role]="narrow() ? null : 'tabpanel'"
+                [attr.tabindex]="narrow() ? null : 0"
+                [attr.aria-labelledby]="!narrow() && activeTab() ? tabId(activeTab()!) : null"
             >
                 @switch (activeTab()) {
                     @case ('profile') {

@@ -804,6 +804,17 @@ export class MessageService {
         return { ...result, reactions: override.reactions, isPinned: override.isPinned };
     }
 
+    /**
+     * The plaintext of a message already opened (or sent) this session, or null.
+     *
+     * Read-only: it never touches a ratchet, which is what makes it safe for a chat-list preview of a
+     * conversation that has not been opened. A message that was never opened stays unreadable.
+     */
+    peekOpened(chatId: string, messageId: string): DecryptedMessage | null {
+        const cached = this.opened.get(messageId);
+        return cached && cached.chatId === chatId ? cached : null;
+    }
+
     /** Drop retained plaintext. Called when the key store closes; holding it open would outlive it. */
     forgetOpened(): void {
         this.opened.clear();

@@ -149,7 +149,7 @@
 
         &:hover,
         &:focus-visible {
-            background: rgb(163 88 249 / 10%);
+            background: var(--chat-chip-bg, rgb(163 88 249 / 10%));
             outline: none;
         }
     }
@@ -198,30 +198,47 @@
 }
 
 .bubble {
+    /* The one palette everything inside a bubble draws from. Custom colours arrive as
+       `--bubble-{own,other}-*` from `appearanceVars`, already computed against the chat background
+       (alpha included); the fallbacks are the stock look. A part of a bubble that needs a colour
+       takes one of these and never a fixed value, or it can vanish on somebody's theme. */
+    --bubble-bg: var(--bubble-other-bg, var(--surface-raised));
+    --bubble-fg: var(--bubble-other-fg, var(--foreground));
+    --bubble-muted: var(--bubble-other-fg-muted, var(--muted-foreground));
+    --bubble-accent: var(--bubble-other-accent, var(--primary));
+    --bubble-accent-fg: var(--bubble-other-accent-fg, #fff);
+    --bubble-surface: var(--bubble-other-surface, rgb(255 255 255 / 6%));
+    --bubble-border: var(--bubble-other-border, rgb(255 255 255 / 16%));
+    --bubble-warn: var(--bubble-other-warn, var(--warn));
+    --bubble-danger: var(--bubble-other-danger, var(--danger));
+
     display: flex;
     align-items: flex-start;
     gap: 0.625rem;
     padding: 0.625rem 1rem;
-    background: var(--bubble-other-bg, var(--surface-raised));
+    background: var(--bubble-bg);
     border: 1px solid var(--border);
     border-radius: var(--bubble-radius, var(--radius-2xl));
-    color: var(--bubble-other-fg, inherit);
-    --bubble-accent: var(--bubble-other-accent, var(--primary));
-    --bubble-accent-fg: var(--bubble-other-accent-fg, #fff);
-    --bubble-muted: var(--bubble-other-fg-muted, var(--muted-foreground));
+    color: var(--bubble-fg);
     font-family: var(--chat-font-family, inherit);
     border-top-left-radius: min(var(--radius-sm), var(--bubble-radius, var(--radius-sm)));
 }
 
 :host(.is-outgoing) .bubble {
-    background: var(--bubble-own-bg, var(--primary));
+    /* Grey on the default purple is under 2:1; white is the most legible text the bubble can carry. */
+    --bubble-bg: var(--bubble-own-bg, var(--primary));
+    --bubble-fg: var(--bubble-own-fg, #fff);
+    --bubble-muted: var(--bubble-own-fg-muted, #fff);
+    --bubble-accent: var(--bubble-own-accent, #fff);
+    --bubble-accent-fg: var(--bubble-own-accent-fg, var(--primary));
+    --bubble-surface: var(--bubble-own-surface, rgb(255 255 255 / 16%));
+    --bubble-border: var(--bubble-own-border, rgb(255 255 255 / 38%));
+    --bubble-warn: var(--bubble-own-warn, #fff);
+    --bubble-danger: var(--bubble-own-danger, #fff);
+
     border-color: transparent;
     border-top-left-radius: var(--bubble-radius, var(--radius-2xl));
     border-top-right-radius: min(var(--radius-sm), var(--bubble-radius, var(--radius-sm)));
-    color: var(--bubble-own-fg, #fff);
-    --bubble-accent: var(--bubble-own-accent, var(--primary));
-    --bubble-accent-fg: var(--bubble-own-accent-fg, #fff);
-    --bubble-muted: var(--bubble-own-fg-muted, var(--muted-foreground));
 }
 
 .content {
@@ -281,14 +298,15 @@
     align-items: center;
     gap: 0.5rem;
     padding: 0.375rem 0.5rem;
-    background: rgb(255 255 255 / 8%);
+    background: var(--bubble-surface);
+    border: 1px solid var(--bubble-border);
     border-radius: var(--radius-sm);
     color: inherit;
     font-size: 0.75rem;
     text-decoration: none;
 
     &:hover {
-        background: rgb(255 255 255 / 14%);
+        background: color-mix(in srgb, var(--bubble-fg) 18%, var(--bubble-surface));
     }
 
     lucide-icon {
@@ -313,7 +331,6 @@
 /* A file is decrypted on demand, so it is a button rather than a link to the stored ciphertext. */
 .attachment.is-download {
     width: 100%;
-    border: 0;
     font: inherit;
     font-size: 0.75rem;
     text-align: left;
@@ -333,8 +350,8 @@
 /* Nothing to download: shown, never offered. No hover, no pointer, dashed so it reads as absent. */
 .attachment.is-unavailable {
     background: transparent;
-    border: 1px dashed rgb(255 255 255 / 20%);
-    opacity: 0.8;
+    border: 1px dashed var(--bubble-border);
+    color: var(--bubble-muted);
     cursor: default;
 
     &:hover {
@@ -349,11 +366,10 @@
     margin: 0.25rem 0 0;
     font-size: 0.6875rem;
     line-height: 1.35;
-    opacity: 0.8;
+    color: var(--bubble-muted);
 
     &.is-error {
-        color: var(--danger);
-        opacity: 1;
+        color: var(--bubble-danger);
     }
 
     lucide-icon {
@@ -382,24 +398,14 @@
     object-fit: cover;
 }
 
-.media-skeleton {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 6rem;
-    background: rgb(255 255 255 / 6%);
-    color: var(--muted-foreground);
-    font-size: 0.75rem;
-    font-style: italic;
-}
-
 .media-error {
     display: flex;
     align-items: center;
     gap: 0.375rem;
     padding: 0.625rem;
-    background: var(--danger-surface);
-    color: var(--danger);
+    background: var(--bubble-surface);
+    border: 1px solid var(--bubble-danger);
+    color: var(--bubble-danger);
     font-size: 0.75rem;
 
     lucide-icon {
@@ -470,10 +476,10 @@
     flex-shrink: 0;
     width: 2rem;
     height: 2rem;
-    background: var(--bubble-accent, var(--primary));
+    background: var(--bubble-accent);
     border: none;
     border-radius: 50%;
-    color: var(--bubble-accent-fg, #fff);
+    color: var(--bubble-accent-fg);
 
     lucide-icon {
         width: 1rem;
@@ -513,7 +519,7 @@
     flex-shrink: 0;
     width: 0.875rem;
     height: 0.875rem;
-    color: var(--danger);
+    color: var(--bubble-danger);
 }
 
 .sticker-tile {
@@ -548,60 +554,72 @@
     background: transparent;
 }
 
+/* Still being sent: the sticker is already in place, just dimmed until the server accepts it. */
+:host([data-delivery='sending']) .bubble.is-sticker-only .sticker-tile {
+    opacity: 0.55;
+}
+
 /* ── Status tones ────────────────────────────────────────────────────────────────────────────
    Each unreadable state is visually distinct. `pending` reads as waiting rather than broken;
-   `warn` and `danger` escalate; `inert` reads as archived, not as loading. */
+   `warn` and `danger` escalate; `inert` reads as archived, not as loading.
+
+   The tone is an accent, never the bubble's fill: it shows as the border, the icon, a faint wash laid
+   over the bubble's own colour and the explanation text, all taken from `--bubble-warn` and
+   `--bubble-danger`, which are pulled towards the text colour until they reach 4.5:1 on that
+   particular bubble. A fixed tinted background would disappear on a theme close to it, and the
+   text, chosen for the bubble's colour, would then sit on the wrong surface. */
 
 :host([data-tone='pending']) .bubble {
     border-style: dashed;
+    border-color: var(--bubble-border);
 }
 
 :host([data-tone='pending']) .status-icon {
-    color: var(--muted-foreground);
+    color: var(--bubble-muted);
 }
 
 :host([data-tone='warn']) .bubble {
-    background: var(--warn-surface);
-    border-color: var(--warn-border);
+    background-image: linear-gradient(
+        color-mix(in srgb, var(--bubble-warn) 12%, transparent),
+        color-mix(in srgb, var(--bubble-warn) 12%, transparent)
+    );
+    border-color: var(--bubble-warn);
 }
 
 :host([data-tone='warn']) .status-icon,
 :host([data-tone='warn']) .detail {
-    color: var(--warn);
+    color: var(--bubble-warn);
 }
 
 :host([data-tone='danger']) .bubble {
-    background: var(--danger-surface);
-    border-color: var(--danger-border);
+    background-image: linear-gradient(
+        color-mix(in srgb, var(--bubble-danger) 12%, transparent),
+        color-mix(in srgb, var(--bubble-danger) 12%, transparent)
+    );
+    border-color: var(--bubble-danger);
 }
 
 :host([data-tone='danger']) .status-icon,
 :host([data-tone='danger']) .detail {
-    color: var(--danger);
+    color: var(--bubble-danger);
 }
 
+/* Archived: dotted outline and muted text, with no opacity that would eat into the contrast. */
 :host([data-tone='inert']) .bubble {
-    background: transparent;
     border-style: dotted;
-    opacity: 0.7;
+    border-color: var(--bubble-border);
+    color: var(--bubble-muted);
 }
 
 :host([data-tone='inert']) .status-icon {
-    color: var(--muted-foreground);
+    color: var(--bubble-muted);
 }
 
-/* An outgoing bubble keeps its status treatment rather than the primary fill, so a failure on our
-   own side is not disguised as a delivered message. */
-:host(.is-outgoing[data-tone='warn']) .bubble,
-:host(.is-outgoing[data-tone='danger']) .bubble,
+/* An outgoing bubble in any of these states keeps its own colour and takes the same outline, icon and
+   text as an incoming one, so the state is marked by the border and icon and not by swapping the fill. */
 :host(.is-outgoing[data-tone='pending']) .bubble,
 :host(.is-outgoing[data-tone='inert']) .bubble {
-    color: var(--foreground);
-}
-
-:host(.is-outgoing[data-tone='pending']) .bubble,
-:host(.is-outgoing[data-tone='inert']) .bubble {
-    background: var(--surface-raised);
+    border-color: var(--bubble-border);
 }
 
 /* The height is pinned rather than left to the tallest child. A pending row shows a clock where this
@@ -677,11 +695,6 @@
     gap: 0.1875rem;
 }
 
-.receipt-count {
-    font-size: 0.625rem;
-    line-height: 1;
-}
-
 /* A send that did not land must not read like one that did. Everything else about the bubble stays
    put, so only the colour changes — no reflow when the state resolves either way. */
 :host([data-delivery='failed']) .mark.is-sent {
@@ -689,7 +702,83 @@
 }
 
 :host([data-delivery='failed']) .bubble {
-    border-color: var(--danger-border);
+    border-color: var(--danger);
+    animation: send-fail 0.38s ease-in-out;
+}
+
+/* ── Send lifecycle ──────────────────────────────────────────────────────────────────────────
+   Opacity and colour only on the way from "sending" to "sent", so the swap reads as the message
+   settling rather than being replaced. The dimming applies to the bubble, never the row, so the
+   time and clock stay legible. */
+:host([data-delivery='sending']) .bubble:not(.is-sticker-only) {
+    opacity: 0.7;
+}
+
+.bubble {
+    transition:
+        opacity 0.25s ease,
+        border-color 0.25s ease;
+}
+
+.sticker-tile {
+    transition: opacity 0.25s ease;
+}
+
+@keyframes tick-in {
+    from {
+        opacity: 0;
+        transform: scale(0.5);
+    }
+
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+/* Only for a message that was just sent (the list marks it live), so a tick scrolled into view
+   does not pop in. The selector starts matching when delivery flips to 'sent'. */
+:host(.msg-live[data-delivery='sent']) .receipt .mark,
+:host(.msg-live[data-delivery='sent']) .media-tick {
+    animation: tick-in 0.22s ease-out;
+}
+
+/* A small horizontal shake: noticeable without being alarming, and the colour change above does
+   the lasting work. */
+@keyframes send-fail {
+    0%,
+    100% {
+        transform: none;
+    }
+
+    20% {
+        transform: translateX(-4px);
+    }
+
+    40% {
+        transform: translateX(4px);
+    }
+
+    60% {
+        transform: translateX(-3px);
+    }
+
+    80% {
+        transform: translateX(2px);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    :host([data-delivery='failed']) .bubble,
+    :host(.msg-live[data-delivery='sent']) .receipt .mark,
+    :host(.msg-live[data-delivery='sent']) .media-tick {
+        animation: none;
+    }
+
+    .bubble,
+    .sticker-tile {
+        transition: opacity 0.15s ease;
+    }
 }
 
 /* The way into the actions menu for anyone without a right button. Hidden until hover on a pointer
@@ -812,7 +901,7 @@
     align-items: center;
     gap: 0.375rem;
     margin: 0 0 0.25rem 0.25rem;
-    color: var(--muted-foreground);
+    color: var(--chat-meta-fg, var(--muted-foreground));
     font-size: 0.6875rem;
     font-style: italic;
 
@@ -911,4 +1000,42 @@
 
 .media-tile.has-alpha {
     background: #fff;
+}
+
+/* ── Phones ───────────────────────────────────────────────────────────────────────────────────
+   More of the width goes to the bubble (70% leaves a 320px screen with a column too narrow for a
+   word), the side gutters shrink, and anything with an intrinsic width is allowed to be narrower than
+   it asks for. Long words and URLs already wrap (`overflow-wrap: anywhere` on `.text`). */
+@media (width < 48rem) {
+    :host {
+        gap: 0.5rem;
+        padding: 0.25rem 0.5rem;
+    }
+
+    .stack {
+        max-width: 85%;
+    }
+
+    .audio-row {
+        min-width: min(14rem, 100%);
+    }
+
+    .media-tile {
+        max-width: 100%;
+    }
+
+    .media-image,
+    .media-video {
+        max-height: min(22rem, 60vh);
+        max-height: min(22rem, 60dvh);
+    }
+
+    .sticker-tile {
+        width: min(8rem, 100%);
+    }
+
+    .quote-author,
+    .sender-name {
+        overflow-wrap: anywhere;
+    }
 }

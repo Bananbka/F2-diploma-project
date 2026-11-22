@@ -44,7 +44,38 @@
     object-fit: cover;
 }
 
-.monogram {
+/* An opaque disc behind a photo, with a hairline ring over it so the edge never vanishes. */
+.frame {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    background: var(--muted);
+    overflow: hidden;
+
+    .face {
+        position: absolute;
+        inset: 0;
+    }
+
+    &::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        border-radius: 50%;
+        box-shadow: inset 0 0 0 1px rgb(255 255 255 / 14%);
+        pointer-events: none;
+    }
+}
+
+.underlay {
+    position: absolute;
+    inset: 0;
+}
+
+.monogram,
+.underlay {
     display: flex;
     align-items: center;
     justify-content: center;

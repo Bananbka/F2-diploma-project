@@ -51,8 +51,12 @@ import { VisibleOnceDirective } from '../../../shared/directives/visible-once.di
 import { TwemojiPipe } from '../../../shared/emoji/twemoji.pipe';
 import { AvatarComponent } from '../../../shared/ui/avatar/avatar.component';
 import { ContextMenuEntry, MenuSource } from '../../../shared/ui/context-menu/context-menu.model';
+import { LongPressDirective, LongPressEvent } from '../../../shared/ui/long-press/long-press.directive';
+import { SkeletonComponent } from '../../../shared/ui/skeleton/skeleton.component';
+import { SkeletonRegionComponent } from '../../../shared/ui/skeleton/skeleton-region.component';
 import { messageTime } from '../../../shared/utils/display';
 import { resolveImageType, typeMayBeTransparent } from '../../../shared/utils/image-meta';
+import { PublicObjectUrlPipe } from '../../../shared/utils/public-object-url';
 import { safeFileName } from '../../../shared/utils/safe-file-name';
 import { LocationCardComponent } from '../location-card/location-card.component';
 import { MediaViewerService } from '../media-viewer/media-viewer.service';
@@ -99,7 +103,10 @@ const UNAVAILABLE_FALLBACK = 'This file cannot be decrypted because the message 
  * plus a text input for anything else. The server accepts any non-ASCII emoji
  * (`validate_emoji`), so "other" is not artificially restricted to this set.
  */
-/** A request for the message's actions menu, from a right-click, the Menu key or the overflow button. */
+/** Long press and `contextmenu` can both fire for one touch; the first to open the menu wins. */
+const MENU_DEDUPE_MS = 700;
+
+/** A request for the message's actions menu, from a right-click, the Menu key, a long press or the overflow button. */
 export interface MessageMenuRequest {
     message: DecryptedMessage;
     x: number;
@@ -172,8 +179,9 @@ const STATUS_VIEWS: Record<DecryptStatus, StatusView> = {
     ok: { placeholder: null, detail: null, tone: 'normal', icon: null },
     plaintext: { placeholder: null, detail: null, tone: 'normal', icon: null },
     no_key: {
-        placeholder: 'Waiting for this sender’s key',
-        detail: 'They have not wrapped their chain for your device yet. This usually resolves on its own.',
+        placeholder: 'Not readable on this device yet',
+        detail:
+            'This device does not hold the sender’s key for this message. If this does not resolve, that key may no longer be available to this device.',
         tone: 'pending',
         icon: Lock,
     },
@@ -199,11 +207,12 @@ const STATUS_VIEWS: Record<DecryptStatus, StatusView> = {
 
 @Component({
     selector: 'app-message-bubble',
-    imports: [
+    imports: [SkeletonComponent, SkeletonRegionComponent, 
         LucideAngularModule,
         AvatarComponent,
         VisibleOnceDirective,
         TwemojiPipe,
+        PublicObjectUrlPipe,
         PollCardComponent,
         LocationCardComponent,
         ReactionPickerComponent,
@@ -212,7 +221,10 @@ const STATUS_VIEWS: Record<DecryptStatus, StatusView> = {
     templateUrl: './message-bubble.component.html',
     styleUrl: './message-bubble.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,
+    // The touch way into the same menu: iOS Safari raises no `contextmenu` on a press-and-hold at all.
+    hostDirectives: [{ directive: LongPressDirective, outputs: ['longPress'] }],
     host: {
+        '(longPress)': 'onLongPress($event)',
         '(contextmenu)': 'onContextMenu($event)',
         '(dblclick)': 'onDoubleClick($event)',
         '(click)': 'onClick()',
@@ -298,7 +310,9 @@ export class MessageBubbleComponent {
             this.contentKind() === 'text' &&
             this.message().text === '' &&
             this.message().attachments.length === 0 &&
-            this.message().status !== 'no_key'
+            this.message().status !== 'no_key' &&
+            // Our own send in flight carries its content from the start; never flash "nothing here".
+            this.delivery() !== 'sending'
     );
 
     readonly canEdit = computed(() => this.isOwn() && this.message().status === 'ok' && this.contentKind() === 'text');
@@ -533,12 +547,6 @@ export class MessageBubbleComponent {
         );
     });
 
-    /** A group chat, not yet fully read: worth a compact "N/M" next to the tick. */
-    readonly showReadCount = computed(() => {
-        const receipt = this.readReceipt();
-        return this.delivery() === 'sent' && receipt !== null && receipt.total > 1 && receipt.readCount < receipt.total;
-    });
-
     readonly deliveryTitle = computed(() => {
         if (this.delivery() === 'sending') {
             return 'Sending';
@@ -594,6 +602,9 @@ export class MessageBubbleComponent {
             .map((g) => g.emoji)
     );
 
+    /** Every emoji on the message, for the picker's distinct-reaction cap. */
+    readonly presentReactions = computed(() => this.reactionGroups().map((g) => g.emoji));
+
     /** Reactions on this message, grouped by emoji so the bubble renders one pill per emoji. */
     readonly reactionGroups = computed<ReactionGroup[]>(() => {
         const reactions = this.message().reactions;
@@ -618,7 +629,14 @@ export class MessageBubbleComponent {
         if (!origin) {
             return '';
         }
-        return this.directory.isMe(origin.user_id) ? 'you' : this.directory.lookup(origin.user_id).name;
+        if (this.directory.isMe(origin.user_id)) {
+            return 'you';
+        }
+        // The id is the forwarder's unverifiable claim. Naming it from what this client knows about
+        // that id is a label, not a provenance check; an id nobody here can name reads as a neutral
+        // "a member" rather than a raw "Member 3874a129".
+        const author = this.directory.lookup(origin.user_id);
+        return author.resolved ? author.name : 'a member';
     });
 
     /**
@@ -635,20 +653,43 @@ export class MessageBubbleComponent {
             return;
         }
         event.preventDefault();
+        // Android raises `contextmenu` for the press the long-press handler already answered.
+        if (Date.now() - this.lastMenuAt < MENU_DEDUPE_MS) {
+            return;
+        }
 
         // The Menu key and Shift+F10 raise this event with no pointer position.
         const fromKeyboard = event.clientX === 0 && event.clientY === 0 && event.detail === 0;
-        const host = this.elementRef.nativeElement;
-        const rect = host.getBoundingClientRect();
-        const sticker = (event.target as Element | null)?.closest<HTMLElement>('[data-sticker-url]');
+        const rect = this.elementRef.nativeElement.getBoundingClientRect();
+        this.openMenu(
+            fromKeyboard ? rect.left + Math.min(rect.width / 2, 120) : event.clientX,
+            fromKeyboard ? rect.top + Math.min(rect.height / 2, 24) : event.clientY,
+            fromKeyboard ? 'keyboard' : (event as PointerEvent).pointerType === 'touch' ? 'touch' : 'mouse',
+            event.target
+        );
+    }
+
+    /** A finger held on the message: the same menu as right-click, anchored under the finger. */
+    onLongPress(event: LongPressEvent): void {
+        if (this.wantsNativeMenu(event.target) || Date.now() - this.lastMenuAt < MENU_DEDUPE_MS) {
+            return;
+        }
+        this.openMenu(event.x, event.y, 'touch', event.target);
+    }
+
+    private lastMenuAt = -Infinity;
+
+    private openMenu(x: number, y: number, source: MenuSource, target: EventTarget | null): void {
+        this.lastMenuAt = Date.now();
+        const sticker = (target as Element | null)?.closest?.<HTMLElement>('[data-sticker-url]');
         const stickerUrl = sticker?.dataset['stickerUrl'];
 
         this.menuRequested.emit({
             message: this.message(),
-            x: fromKeyboard ? rect.left + Math.min(rect.width / 2, 120) : event.clientX,
-            y: fromKeyboard ? rect.top + Math.min(rect.height / 2, 24) : event.clientY,
-            source: fromKeyboard ? 'keyboard' : (event as PointerEvent).pointerType === 'touch' ? 'touch' : 'mouse',
-            trigger: host,
+            x,
+            y,
+            source,
+            trigger: this.elementRef.nativeElement,
             extra: stickerUrl && this.canOpenStickerPack() ? this.stickerEntries(stickerUrl) : undefined,
         });
     }

@@ -9,8 +9,10 @@
     @include ui.auth-form;
 }
 
+/* Block-level: inline-level, the link and the badge below it shared one line box and collided. */
 .back {
-    display: inline-flex;
+    display: flex;
+    width: fit-content;
     align-items: center;
     gap: 0.375rem;
     margin-bottom: 2rem;
@@ -30,7 +32,7 @@
 }
 
 .badge {
-    display: inline-flex;
+    display: flex;
     align-items: center;
     justify-content: center;
     width: 3rem;

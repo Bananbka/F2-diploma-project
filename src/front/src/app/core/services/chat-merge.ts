@@ -38,6 +38,8 @@ export function mergeChatDetail(list: Chat | undefined, detail: Chat): Chat {
         // on the list copy. The detail is a snapshot from an earlier request and can be older.
         is_pinned: list.is_pinned ?? detail.is_pinned,
         pinned_at: list.pinned_at !== undefined ? list.pinned_at : detail.pinned_at,
+        pin_position: list.pin_position !== undefined ? list.pin_position : detail.pin_position,
+        is_archived: list.is_archived ?? detail.is_archived,
         marked_unread: list.marked_unread ?? detail.marked_unread,
         my_role: list.my_role ?? detail.my_role,
         participants: detail.participants.length > 0 ? detail.participants : list.participants,

@@ -57,9 +57,11 @@ export function chatsInFolder(chats: readonly Chat[], folder: Folder): Chat[] {
 
 /** The chats a view shows, before search and ordering. A folder that no longer exists shows nothing. */
 export function chatsInView(chats: readonly Chat[], key: ChatViewKey, folders: readonly Folder[]): Chat[] {
+    // Archived chats are in no view at all; they are reached only through the "Archived chats" row.
+    const live = chats.filter((chat) => chat.is_archived !== true);
     if (isFolderKey(key)) {
         const folder = folders.find((f) => folderKey(f.id) === key);
-        return folder ? chatsInFolder(chats, folder) : [];
+        return folder ? chatsInFolder(live, folder) : [];
     }
-    return chats.filter((chat) => inSystemView(chat, key));
+    return live.filter((chat) => inSystemView(chat, key));
 }

@@ -322,11 +322,35 @@ export class ChatApiService {
     }
 
     /** Pin or unpin in the caller's own list. 409 `PINNED_CHAT_LIMIT` at five. Idempotent. */
-    pinChat(chatId: string, pinned: boolean): Observable<{ chat_id: string; pinned_at: string | null }> {
+    pinChat(
+        chatId: string,
+        pinned: boolean
+    ): Observable<{ chat_id: string; pinned_at: string | null; pin_position?: number | null }> {
         return this.http
-            .patch<SuccessResponse<{ chat_id: string; pinned_at: string | null }>>(`${this.chatsUrl}${chatId}/pin`, {
-                pinned,
-            })
+            .patch<SuccessResponse<{ chat_id: string; pinned_at: string | null; pin_position?: number | null }>>(
+                `${this.chatsUrl}${chatId}/pin`,
+                { pinned }
+            )
+            .pipe(map((r) => r.data));
+    }
+
+    /** Replace the whole pinned order, first id on top. 409 `PINNED_ORDER_MISMATCH` means a stale view. */
+    setPinnedOrder(chatIds: string[]): Observable<{ chat_ids: string[] }> {
+        return this.http
+            .put<SuccessResponse<{ chat_ids: string[] }>>(`${this.chatsUrl}pinned-order`, { chat_ids: chatIds })
+            .pipe(map((r) => r.data));
+    }
+
+    /** Archive in the caller's own list. Idempotent; the chat keeps its pin, read position and unread count. */
+    archiveChat(chatId: string): Observable<{ chat_id: string; is_archived: boolean }> {
+        return this.http
+            .post<SuccessResponse<{ chat_id: string; is_archived: boolean }>>(`${this.chatsUrl}${chatId}/archive`, {})
+            .pipe(map((r) => r.data));
+    }
+
+    unarchiveChat(chatId: string): Observable<{ chat_id: string; is_archived: boolean }> {
+        return this.http
+            .delete<SuccessResponse<{ chat_id: string; is_archived: boolean }>>(`${this.chatsUrl}${chatId}/archive`)
             .pipe(map((r) => r.data));
     }
 

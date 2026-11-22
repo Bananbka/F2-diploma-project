@@ -62,6 +62,13 @@ export interface Chat {
     my_role?: ParticipantRole | null;
     is_pinned?: boolean;
     pinned_at?: string | null;
+    /**
+     * Order key inside the caller's pinned block: 0-based, `null` when unpinned. Positions can have
+     * gaps (a pinned chat that was left), so the list is sorted by it and never indexed with it.
+     */
+    pin_position?: number | null;
+    /** Archived for the caller only. Archived chats are still listed; the client groups them. */
+    is_archived?: boolean;
     marked_unread?: boolean;
     /**
      * Private chats only: the other party deleted their account. The history stays readable and

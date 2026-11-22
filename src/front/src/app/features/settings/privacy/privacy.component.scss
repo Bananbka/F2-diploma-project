@@ -102,6 +102,8 @@
     z-index: 76;
     gap: 0;
     padding: 1.5rem;
+
+    @include ui.phone-sheet(sheet);
 }
 
 .dialog-title {

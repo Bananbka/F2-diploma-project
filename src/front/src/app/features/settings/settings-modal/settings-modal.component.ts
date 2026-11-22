@@ -2,6 +2,7 @@ import {
     afterNextRender,
     ChangeDetectionStrategy,
     Component,
+    computed,
     DestroyRef,
     effect,
     ElementRef,
@@ -9,7 +10,18 @@ import {
     signal,
     viewChild,
 } from '@angular/core';
-import { FolderCog, Lock, LucideAngularModule, Palette, ShieldCheck, Sticker, User, X } from 'lucide-angular';
+import {
+    ArrowLeft,
+    ChevronRight,
+    FolderCog,
+    Lock,
+    LucideAngularModule,
+    Palette,
+    ShieldCheck,
+    Sticker,
+    User,
+    X,
+} from 'lucide-angular';
 
 import { SessionService } from '../../../core/services/session.service';
 import { trapTab } from '../../../shared/ui/focus-trap';
@@ -68,6 +80,11 @@ export class SettingsModalComponent {
     readonly narrow = signal(window.matchMedia(NARROW_QUERY).matches);
 
     readonly closeIcon = X;
+    readonly backIcon = ArrowLeft;
+    readonly chevronIcon = ChevronRight;
+
+    /** The name of the open section, which is the title of its screen on a phone. */
+    readonly activeLabel = computed(() => this.tabs.find((tab) => tab.id === this.activeTab())?.label ?? 'Settings');
 
     constructor() {
         const media = window.matchMedia(NARROW_QUERY);
@@ -113,6 +130,10 @@ export class SettingsModalComponent {
 
     close(): void {
         void this.settings.requestClose();
+    }
+
+    backToList(): void {
+        void this.settings.backToList();
     }
 
     onScrimClick(event: MouseEvent): void {

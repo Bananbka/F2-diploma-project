@@ -428,9 +428,13 @@ export class KeyStoreService {
      * refreshes only the AES-GCM nonce and the plaintext, which now carries the new prekey's
      * private half alongside the unchanged identity/signing privates.
      *
-     * Does not touch the identity keypair, its version, or any existing grant: role and prekey
-     * changes are not confidentiality boundaries (crypto-spec-v1.md §5.2), so nothing here forces a
-     * chat re-key. It does mean every *future* grant to this device prefers the new prekey — see
+     * Does not touch the identity keypair, its version, or any existing grant. The *server*, however,
+     * opens a new key epoch in every encrypted chat of this user on rotation and announces it with
+     * `key_epoch_started`; nothing on the client forces that, but the next send in each chat must
+     * therefore publish a sender key for the new epoch (`ensureSenderChain` is keyed by chat and
+     * epoch, and the send path reads the current epoch fresh) and `ChatStoreService.refreshKeys`
+     * re-reads the open chat's keys and roster. It also means every *future* grant to this device
+     * prefers the new prekey — see
      * `ensureSenderChain` — while grants already issued keep working, because `ingestDistributions`
      * falls back to `identityPrivate` whenever unwrapping with a prekey fails.
      *

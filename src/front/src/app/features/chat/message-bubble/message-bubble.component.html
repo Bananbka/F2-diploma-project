@@ -176,7 +176,13 @@
                                                 </div>
                                             }
                                             @default {
-                                                <div class="media-skeleton">Decrypting…</div>
+                                                <app-skeleton-region label="Decrypting image…">
+                                                    <app-skeleton
+                                                        shape="rect"
+                                                        width="100%"
+                                                        height="6rem"
+                                                    />
+                                                </app-skeleton-region>
                                             }
                                         }
                                     </li>
@@ -213,7 +219,13 @@
                                                 </div>
                                             }
                                             @default {
-                                                <div class="media-skeleton">Decrypting…</div>
+                                                <app-skeleton-region label="Decrypting GIF…">
+                                                    <app-skeleton
+                                                        shape="rect"
+                                                        width="100%"
+                                                        height="6rem"
+                                                    />
+                                                </app-skeleton-region>
                                             }
                                         }
                                     </li>
@@ -297,7 +309,7 @@
                                                 class="sticker-image is-interactive"
                                                 role="button"
                                                 tabindex="0"
-                                                [src]="file.url"
+                                                [src]="file.url | publicObjectUrl"
                                                 [alt]="fileName(file)"
                                                 [attr.data-sticker-url]="file.url"
                                                 aria-label="Open sticker pack"
@@ -308,7 +320,7 @@
                                         } @else {
                                             <img
                                                 class="sticker-image"
-                                                [src]="file.url"
+                                                [src]="file.url | publicObjectUrl"
                                                 [alt]="fileName(file)"
                                             />
                                         }
@@ -423,9 +435,6 @@
                     [class.is-read]="isFullyRead()"
                     [title]="deliveryTitle()"
                 />
-                @if (showReadCount()) {
-                    <span class="receipt-count">{{ readReceipt()!.readCount }}/{{ readReceipt()!.total }}</span>
-                }
             </span>
         }
 
@@ -461,6 +470,7 @@
                     <app-reaction-picker
                         [anchor]="reactTrigger"
                         [mine]="myReactions()"
+                        [present]="presentReactions()"
                         (picked)="pickReaction($event)"
                         (closed)="closePicker()"
                     />

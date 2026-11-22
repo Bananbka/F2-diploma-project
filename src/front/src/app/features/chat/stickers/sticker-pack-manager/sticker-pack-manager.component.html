@@ -35,7 +35,25 @@
     </div>
 
     @if (loading()) {
-        <p class="muted">Loading your packs…</p>
+        <app-skeleton-region label="Loading your packs…">
+            <ul class="packs">
+                @for (n of [0, 1]; track n) {
+                    <li class="pack">
+                        <div class="pack-row">
+                            <app-skeleton
+                                shape="rect"
+                                width="2.5rem"
+                                height="2.5rem"
+                            />
+                            <span class="pack-text">
+                                <app-skeleton width="8rem" />
+                                <app-skeleton width="5rem" />
+                            </span>
+                        </div>
+                    </li>
+                }
+            </ul>
+        </app-skeleton-region>
     } @else if (ownedPacks().length === 0) {
         <p class="muted">You have not created a sticker pack yet.</p>
     } @else {
@@ -51,7 +69,7 @@
                         @if (pack.cover_image_url) {
                             <img
                                 class="pack-cover"
-                                [src]="pack.cover_image_url"
+                                [src]="pack.cover_image_url | publicObjectUrl"
                                 [alt]="pack.title"
                             />
                         } @else {
@@ -70,7 +88,12 @@
                     @if (expandedPackId() === pack.id) {
                         <div class="pack-detail">
                             @if (loadingDetail()) {
-                                <p class="muted small">Loading…</p>
+                                <app-skeleton-region label="Loading pack…">
+                                    <app-skeleton
+                                        width="60%"
+                                        [lines]="3"
+                                    />
+                                </app-skeleton-region>
                             } @else if (packDetail()) {
                                 <div class="field">
                                     <label
@@ -125,7 +148,7 @@
                                             [appContextMenu]="stickerMenu(sticker, i)"
                                         >
                                             <img
-                                                [src]="sticker.image_url"
+                                                [src]="sticker.image_url | publicObjectUrl"
                                                 [alt]="sticker.emoji"
                                             />
                                             <span

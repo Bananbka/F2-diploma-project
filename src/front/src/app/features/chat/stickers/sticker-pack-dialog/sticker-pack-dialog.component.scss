@@ -1,3 +1,5 @@
+@use 'ui';
+
 .backdrop {
     position: fixed;
     inset: 0;
@@ -22,6 +24,8 @@
     box-shadow: 0 24px 60px rgb(0 0 0 / 60%);
     transform: translate(-50%, -50%);
     overflow-y: auto;
+
+    @include ui.phone-sheet;
 }
 
 /* Pinned to the corner so the title row starts at the top of the dialog; content reserves room
@@ -39,6 +43,10 @@
     lucide-icon {
         width: 1rem;
         height: 1rem;
+    }
+
+    @media (pointer: coarse) {
+        padding: 0.625rem;
     }
 }
 
@@ -82,4 +90,17 @@
     margin: 0;
     color: var(--destructive);
     font-size: 0.75rem;
+}
+
+/* Same four-column grid as the loaded pack, so the stickers land where the placeholders were. */
+.skeleton-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 0.375rem;
+    margin-top: 0.75rem;
+}
+
+.tile-skeleton {
+    aspect-ratio: 1;
+    width: 100%;
 }

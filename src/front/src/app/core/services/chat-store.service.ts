@@ -4,6 +4,9 @@ import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { v4 as uuidv4 } from 'uuid';
 
+import { unreadTotal } from '../../features/chat/chat-views';
+import { rosterMatchesCommitment, rosterWithinMembers } from '../../features/chat/roster-commitment';
+import { retryAfterSeconds } from '../http/rate-limit';
 import { Chat, ParticipantReadState } from '../models/chat.model';
 import { ChatKeys, MessageAttachment, MessageResponse } from '../models/crypto.model';
 import {
@@ -15,6 +18,7 @@ import {
 } from '../models/message-payload';
 import { ChatApiService } from './chat-api.service';
 import { mergeChatDetail } from './chat-merge';
+import { mergeVisibleOrder, pinnedIdsInOrder, sameOrder } from './chat-order';
 import { CryptoApiService } from './crypto-api.service';
 import {
     isAlreadyEnabled,
@@ -110,6 +114,12 @@ export interface PendingMessage {
      */
     membershipFailure?: boolean;
     /**
+     * Refused with 429: the server asked us to slow down. The message was never accepted, so the
+     * row is a plain retryable failure; this is the wall-clock time (ms) the server said to wait
+     * until. Retry stays available before then - the countdown is advice, not a lock.
+     */
+    rateLimitedUntil?: number;
+    /**
      * Idempotency key for this logical message, minted once and kept across every retry — the
      * automatic EPOCH_STALE one and the user-pressed "Retry" alike.
      */
@@ -119,6 +129,11 @@ export interface PendingMessage {
     attachments?: MessageAttachment[];
     /** A poll or location being sent. Present instead of `text`. */
     content?: TypedContent;
+}
+
+/** Authors of `messages`, plus whoever a forward names as its origin, for one batch name lookup. */
+export function authorIdsOf(messages: readonly DecryptedMessage[]): string[] {
+    return messages.flatMap((m) => (m.forwardedFrom ? [m.senderId, m.forwardedFrom.user_id] : [m.senderId]));
 }
 
 /** What the sidebar says about a message we could read, or null when it has no readable summary. */
@@ -153,6 +168,69 @@ export function readablePreviewText(message: DecryptedMessage): string | null {
     }
 }
 
+export type PinnedPreviewKind =
+    | 'text'
+    | 'sticker'
+    | 'photo'
+    | 'gif'
+    | 'video'
+    | 'voice'
+    | 'file'
+    | 'poll'
+    | 'location'
+    | 'unsupported'
+    | 'empty'
+    | 'unreadable';
+
+/** One line describing a pinned message, with the attachment (if any) a thumbnail can be drawn from. */
+export interface PinnedPreview {
+    kind: PinnedPreviewKind;
+    label: string;
+    attachment: MessageAttachment | null;
+}
+
+/**
+ * What the pinned bar and list say about a pinned message.
+ *
+ * Built from the locally decrypted message only - never from anything the server stores about the
+ * pin - so an encrypted message cannot leak through pin metadata. A message we could not open is
+ * `unreadable`, which is a different thing from one that is open but has no text (`empty`).
+ */
+export function pinnedPreview(message: DecryptedMessage): PinnedPreview {
+    const unreadable: PinnedPreview = { kind: 'unreadable', label: 'Unreadable message', attachment: null };
+    if (message.status !== 'ok' && message.status !== 'plaintext') {
+        return unreadable;
+    }
+    const content: MessageContent = contentOf(message);
+    if (content.kind === 'poll' || content.kind === 'location' || content.kind === 'unsupported') {
+        return { kind: content.kind, label: summarizeContent(content) ?? '', attachment: null };
+    }
+    if (message.text === null) {
+        return unreadable;
+    }
+    const text = message.text.replace(/\s+/g, ' ').trim();
+    if (text) {
+        return { kind: 'text', label: text, attachment: null };
+    }
+    const first = message.attachments[0];
+    switch (first?.kind) {
+        case 'sticker':
+            return { kind: 'sticker', label: 'Sticker', attachment: first };
+        case 'audio':
+            return { kind: 'voice', label: 'Voice message', attachment: first };
+        case 'image':
+            return { kind: 'photo', label: 'Photo', attachment: first };
+        case 'gif':
+            return { kind: 'gif', label: 'GIF', attachment: first };
+        case 'video':
+            return { kind: 'video', label: 'Video', attachment: first };
+        default:
+            return first
+                ? { kind: 'file', label: first.name || 'File', attachment: first }
+                : { kind: 'empty', label: 'Empty message', attachment: null };
+    }
+}
+
 /**
  * What the message list renders, in order.
  *
@@ -162,8 +240,8 @@ export function readablePreviewText(message: DecryptedMessage): string | null {
 export type ConversationItem =
     | { kind: 'history-floor' }
     | { kind: 'encryption-boundary' }
-    | { kind: 'message'; message: DecryptedMessage }
-    | { kind: 'pending'; pending: PendingMessage };
+    | { kind: 'message'; message: DecryptedMessage; key: string; live: boolean }
+    | { kind: 'pending'; pending: PendingMessage; key: string; live: boolean };
 
 /** A sidebar preview. `readable` is false whenever we are not entitled or not yet able to read it. */
 export interface ChatPreview {
@@ -211,11 +289,30 @@ export class ChatStoreService {
     readonly chatsLoading = signal(false);
     readonly chatsError = signal<string | null>(null);
 
+    /** The chats the user archived. Still loaded and still counted as unread; just out of every other view. */
+    readonly archivedChats = computed(() => this.chats().filter((c) => c.is_archived === true));
+
+    /** What the "Archived chats" row badges: a new message in an archived chat must not go unseen. */
+    readonly archivedUnread = computed(() => unreadTotal(this.archivedChats()));
+
     readonly activeChatId = signal<string | null>(null);
     readonly activeChat = computed(() => this.chats().find((c) => c.id === this.activeChatId()) ?? null);
 
     readonly messages = signal<DecryptedMessage[]>([]);
     readonly pending = signal<PendingMessage[]>([]);
+    /**
+     * Ids of messages that arrived after the open conversation was rendered, so the list animates
+     * only those. Cleared whenever a conversation opens, which is what keeps first load, chat
+     * switches, paging and the reconnect re-fetch (none of which go through `appendDecrypted`) still.
+     */
+    readonly liveIds = signal<ReadonlySet<string>>(new Set());
+    /**
+     * Server id -> the `localId` of the pending row it replaced. The list keys a row by this, so
+     * acceptance swaps the content under the same DOM node instead of replacing it (which would
+     * replay the enter animation and flicker). Plain map: it is written in the same synchronous
+     * block as the signal updates that make the list recompute.
+     */
+    private readonly localIdOf = new Map<string, string>();
     readonly messagesLoading = signal(false);
     readonly hasMoreHistory = signal(false);
 
@@ -424,6 +521,7 @@ export class ChatStoreService {
     readonly conversation = computed<ConversationItem[]>(() => {
         const messages = this.messages();
         const isChannel = this.activeChat()?.chat_type === 'channel';
+        const live = this.liveIds();
         const items: ConversationItem[] = [];
 
         if (this.hasHistoryFloor() && !this.hasMoreHistory()) {
@@ -444,11 +542,17 @@ export class ChatStoreService {
             }
 
             sawUnencrypted ||= unencrypted;
-            items.push({ kind: 'message', message });
+            items.push({
+                kind: 'message',
+                message,
+                key: this.localIdOf.get(message.id) ?? message.id,
+                live: live.has(message.id),
+            });
         }
 
         for (const pending of this.pending()) {
-            items.push({ kind: 'pending', pending });
+            // A row being sent was by definition created after the conversation was rendered.
+            items.push({ kind: 'pending', pending, key: pending.localId, live: true });
         }
 
         return items;
@@ -615,6 +719,12 @@ export class ChatStoreService {
                         void this.loadChats();
                     }
                     break;
+                case 'chat_archive_changed':
+                    this.onArchiveChanged(event.chat_id ?? event.payload?.['chat_id'], event.payload?.['is_archived']);
+                    break;
+                case 'pinned_order_changed':
+                    this.onPinnedOrderChanged(event.payload?.['chat_ids']);
+                    break;
                 case 'chat_created':
                 case 'participants_added':
                 case 'participants_removed':
@@ -647,7 +757,7 @@ export class ChatStoreService {
             }
             const fresh = loaded.filter((m) => !this.deletedIds.has(m.id) && !m.isControl);
             raw.forEach((message) => this.rawMessages.set(message._id, message));
-            await this.directory.resolveMissing(fresh.map((m) => m.senderId));
+            await this.directory.resolveMissing(authorIdsOf(fresh));
 
             const oldest = fresh[0]?.id;
             this.messages.update((current) =>
@@ -720,6 +830,12 @@ export class ChatStoreService {
             // opened: otherwise one never opened here could be relabelled as a channel unnoticed.
             this.membership.noteEncryptedChats(chats);
             this.warmDirectoryFromChats(chats);
+            // A chat opened earlier this session (or one we just wrote to) still has its plaintext.
+            for (const chat of chats) {
+                if (chat.last_message && !this.previewOverrides().has(chat.id)) {
+                    this.previewFromOpened(chat.id, chat.last_message);
+                }
+            }
         } catch {
             this.chatsError.set('Could not load your chats.');
         } finally {
@@ -788,6 +904,8 @@ export class ChatStoreService {
         this.polls.markAllStale();
         this.messages.set([]);
         this.pending.set([]);
+        this.liveIds.set(new Set());
+        this.localIdOf.clear();
         this.pinnedMessages.set([]);
         this.readState.set(new Map());
         this.realtimeError.set(null);
@@ -827,6 +945,12 @@ export class ChatStoreService {
                 }
             }
 
+            // The same roster check the info panel runs, so the two never disagree about this chat.
+            // Not awaited: the history does not depend on it, and it only ever adds a block.
+            if (chat && chat.chat_type !== 'channel' && knownKeys) {
+                void this.verifyRosterOnOpen(chatId, chat);
+            }
+
             // Pass through what `ensureEncryptionEnabled` just fetched instead of asking
             // `loadMessages` to fetch the same chat's keys again — this used to fire the identical
             // `GET /crypto/chats/{id}/keys` request twice on every chat open.
@@ -838,8 +962,10 @@ export class ChatStoreService {
 
             // Authors who have since left (or deleted their account) are no longer participants, so
             // the roster lookup in `hydrateChat` never named them.
-            await this.directory.resolveMissing(decrypted.map((m) => m.senderId));
+            await this.directory.resolveMissing(authorIdsOf(decrypted));
 
+            // The first render of history is never animated, including anything that raced it.
+            this.liveIds.set(new Set());
             this.messages.set(decrypted);
             this.hasMoreHistory.set(page.length === PAGE_SIZE);
             this.cachePreview(chatId, decrypted);
@@ -896,6 +1022,61 @@ export class ChatStoreService {
             return this.chats().find((c) => c.id === chatId) ?? detail;
         } catch {
             return this.chats().find((c) => c.id === chatId) ?? null;
+        }
+    }
+
+    /**
+     * Verify the open chat's roster against its epoch commitment before anyone sends.
+     *
+     * Until now only a send ran this, so a roster the info panel flagged left the chat itself looking
+     * fine with an active composer (docs/ui-states.md: both places must agree). A failure raises the
+     * same blocking banner a failed send does. Nothing is claimed when the roster cannot be fetched:
+     * that is a missing check, not a passed one, and the send path still runs it.
+     */
+    private async verifyRosterOnOpen(chatId: string, chat: Chat): Promise<void> {
+        try {
+            const roster = await firstValueFrom(this.cryptoApi.getRoster(chatId));
+            if (this.activeChatId() !== chatId) {
+                return;
+            }
+            if (!rosterMatchesCommitment(roster)) {
+                this.memberVerificationError.set(
+                    'Member verification failed: the member list does not match the commitment for the current key epoch.'
+                );
+                this.memberVerificationCode.set('MEMBER_SET_MISMATCH');
+                return;
+            }
+            let participants = this.chats().find((c) => c.id === chatId)?.participants ?? chat.participants;
+            if (
+                participants.length > 0 &&
+                !rosterWithinMembers(
+                    roster,
+                    participants.map((p) => p.user_id)
+                )
+            ) {
+                // The cached participants may simply be stale (a member added over the socket or by
+                // another admin). Re-read them once, as the send path does, before accusing the server.
+                // A genuine mismatch survives the refetch and still fails closed.
+                const fresh = await this.hydrateChat(chatId, false);
+                if (this.activeChatId() !== chatId) {
+                    return;
+                }
+                participants = fresh?.participants ?? participants;
+            }
+            if (
+                participants.length > 0 &&
+                !rosterWithinMembers(
+                    roster,
+                    participants.map((p) => p.user_id)
+                )
+            ) {
+                this.memberVerificationError.set(
+                    'Member verification failed: the roster names someone who is not a member of this chat.'
+                );
+                this.memberVerificationCode.set('MEMBERSHIP_MISMATCH');
+            }
+        } catch {
+            // Could not check; see above.
         }
     }
 
@@ -958,7 +1139,7 @@ export class ChatStoreService {
             const { raw, messages: page } = await this.messages_.loadMessages(chatId, PAGE_SIZE, oldest.id);
             raw.forEach((message) => this.rawMessages.set(message._id, message));
             const older = page.filter((m) => !m.isControl);
-            await this.directory.resolveMissing(older.map((m) => m.senderId));
+            await this.directory.resolveMissing(authorIdsOf(older));
 
             this.messages.update((current) => [...older, ...current]);
             this.hasMoreHistory.set(page.length === PAGE_SIZE);
@@ -1095,6 +1276,8 @@ export class ChatStoreService {
                           content
                       );
 
+            // Before the pending row goes: the message that replaces it takes over its list identity.
+            this.localIdOf.set(sent._id, localId);
             this.pending.update((p) => p.filter((item) => item.localId !== localId));
             this.rawMessages.set(sent._id, sent);
 
@@ -1155,6 +1338,22 @@ export class ChatStoreService {
                 return;
             }
 
+            const waitSeconds = retryAfterSeconds(error);
+            if (waitSeconds !== null) {
+                // Not a fault in the message: the server wants us slower. Kept as a failed row with
+                // its text and idempotency key intact, and a countdown the row renders.
+                this.pending.update((p) =>
+                    p.map((item) =>
+                        item.localId === localId
+                            ? { ...item, status: 'failed' as const, rateLimitedUntil: Date.now() + waitSeconds * 1000 }
+                            : item
+                    )
+                );
+                this.startRateLimitTicker();
+                this.toastSendThrottled(waitSeconds);
+                return;
+            }
+
             this.pending.update((p) =>
                 p.map((item) =>
                     item.localId === localId
@@ -1172,6 +1371,55 @@ export class ChatStoreService {
                 )
             );
         }
+    }
+
+    /** Wall clock for the failed-send countdown. Only ticks while a rate-limited row exists. */
+    readonly now = signal(Date.now());
+    private rateLimitTicker: ReturnType<typeof setInterval> | null = null;
+    private lastSendThrottleToastAt = 0;
+
+    /** Whole seconds left of the server's requested wait for a pending row; 0 once it has passed. */
+    secondsUntilRetry(item: PendingMessage): number {
+        return item.rateLimitedUntil ? Math.max(0, Math.ceil((item.rateLimitedUntil - this.now()) / 1000)) : 0;
+    }
+
+    private startRateLimitTicker(): void {
+        this.now.set(Date.now());
+        if (this.rateLimitTicker) {
+            return;
+        }
+        this.rateLimitTicker = setInterval(() => {
+            this.now.set(Date.now());
+            const waiting = this.pending().some((p) => p.rateLimitedUntil && p.rateLimitedUntil > Date.now());
+            if (!waiting && this.rateLimitTicker) {
+                clearInterval(this.rateLimitTicker);
+                this.rateLimitTicker = null;
+            }
+        }, 1000);
+    }
+
+    /** At most one toast per burst: the rows carry the detail, so later refusals stay quiet. */
+    private toastSendThrottled(seconds: number): void {
+        const at = Date.now();
+        if (at - this.lastSendThrottleToastAt < 10_000) {
+            return;
+        }
+        this.lastSendThrottleToastAt = at;
+        this.toast.info(`Sending too fast — retry in ${seconds} s.`);
+    }
+
+    /**
+     * Toast for a rate-limited edit, delete or reaction. Returns true when `error` was one, so the
+     * caller can skip its generic failure wording. Nothing is applied locally before the server
+     * answers, so there is no optimistic state to undo.
+     */
+    notifyRateLimited(error: unknown): boolean {
+        const seconds = retryAfterSeconds(error);
+        if (seconds === null) {
+            return false;
+        }
+        this.toast.info(`Too many requests — try again in ${seconds} s.`);
+        return true;
     }
 
     async retry(localId: string): Promise<void> {
@@ -1282,7 +1530,10 @@ export class ChatStoreService {
 
         for (const message of mine) {
             try {
-                await this.deleteMessage(message.id);
+                if (!(await this.deleteMessage(message.id))) {
+                    // Rate limited: stop here and keep the selection, so nothing is lost or hammered.
+                    return;
+                }
             } catch {
                 this.realtimeError.set('Some messages could not be deleted.');
             }
@@ -1350,7 +1601,19 @@ export class ChatStoreService {
                     // what the recipient sees.
                     await this.postToChannel(targetChatId, message.text!);
                 } else {
-                    await this.messages_.sendText(targetChatId, message.text!, undefined, undefined, origin);
+                    const forwarded = await this.messages_.sendText(
+                        targetChatId,
+                        message.text!,
+                        undefined,
+                        undefined,
+                        origin
+                    );
+                    // Our own plaintext never needs the ratchet; keeping it also gives the target's row
+                    // a real preview instead of "Encrypted message" for something we just wrote.
+                    const senderId = this.keyStore.currentIdentity?.userId ?? this.session.user()?.id ?? '';
+                    this.messages_.recordOutgoing({ chatId: targetChatId, senderId }, forwarded, message.text!);
+                    this.bumpChatPreview(targetChatId, forwarded);
+                    this.previewFromOpened(targetChatId, forwarded);
                 }
                 sent += 1;
             } catch (error) {
@@ -1474,12 +1737,22 @@ export class ChatStoreService {
         this.cachePreview(chatId, [edited]);
     }
 
-    async deleteMessage(messageId: string): Promise<void> {
-        await firstValueFrom(this.chatApi.deleteMessage(messageId));
+    /** Resolves false when the server asked us to slow down: nothing was deleted, a toast says so. */
+    async deleteMessage(messageId: string): Promise<boolean> {
+        try {
+            await firstValueFrom(this.chatApi.deleteMessage(messageId));
+        } catch (error) {
+            // The message stays exactly where it was; say why and move on.
+            if (this.notifyRateLimited(error)) {
+                return false;
+            }
+            throw error;
+        }
         this.rememberDeleted(messageId);
         this.polls.forget(messageId);
         this.polls.removeControl(messageId);
         this.messages.update((list) => list.filter((m) => m.id !== messageId));
+        return true;
     }
 
     /**
@@ -1495,6 +1768,9 @@ export class ChatStoreService {
             const raw = await firstValueFrom(this.chatApi.toggleReaction(messageId, emoji));
             this.applyMeta(raw);
         } catch (error) {
+            if (this.notifyRateLimited(error)) {
+                return;
+            }
             this.realtimeError.set(this.reactErrorMessage(error));
         }
     }
@@ -1518,7 +1794,10 @@ export class ChatStoreService {
         try {
             const raw = await firstValueFrom(this.chatApi.removeReaction(messageId, emoji));
             this.applyMeta(raw);
-        } catch {
+        } catch (error) {
+            if (this.notifyRateLimited(error)) {
+                return;
+            }
             this.realtimeError.set('Could not remove that reaction.');
         }
     }
@@ -1602,13 +1881,23 @@ export class ChatStoreService {
         const flight = this.enter(this.pinFlights, chatId, {
             is_pinned: before.is_pinned ?? false,
             pinned_at: before.pinned_at ?? null,
+            pin_position: before.pin_position ?? null,
         });
 
-        this.patchChat(chatId, { is_pinned: pinned, pinned_at: pinned ? new Date().toISOString() : null });
+        // A new pin goes to the END of the block (the server's rule), so the row lands where it will stay.
+        this.patchChat(chatId, {
+            is_pinned: pinned,
+            pinned_at: pinned ? new Date().toISOString() : null,
+            pin_position: pinned ? this.nextPinPosition(chatId) : null,
+        });
         try {
             const result = await firstValueFrom(this.chatApi.pinChat(chatId, pinned));
             if (flight.isLatest()) {
-                this.patchChat(chatId, { is_pinned: pinned, pinned_at: result.pinned_at });
+                this.patchChat(chatId, {
+                    is_pinned: pinned,
+                    pinned_at: result.pinned_at,
+                    pin_position: pinned ? (result.pin_position ?? this.chatById(chatId)?.pin_position ?? null) : null,
+                });
             }
         } catch (error) {
             // A failure of an earlier toggle must not undo a later one that is still in flight or
@@ -1635,8 +1924,173 @@ export class ChatStoreService {
      * One in-flight mutation record per chat and field. `snapshot` is taken before the first toggle
      * and kept until none is outstanding; `isLatest` says whether this call is still the newest.
      */
-    private readonly pinFlights = new Map<string, FlightState<{ is_pinned: boolean; pinned_at: string | null }>>();
+    private readonly pinFlights = new Map<
+        string,
+        FlightState<{ is_pinned: boolean; pinned_at: string | null; pin_position: number | null }>
+    >();
     private readonly unreadFlights = new Map<string, FlightState<{ marked_unread: boolean }>>();
+    private readonly archiveFlights = new Map<string, FlightState<{ is_archived: boolean }>>();
+
+    /** Reorder requests currently outstanding; while one is, echoes of the order are ignored. */
+    private reorderInFlight = 0;
+    private reorderSeq = 0;
+
+    private chatById(chatId: string): Chat | undefined {
+        return this.chats().find((c) => c.id === chatId);
+    }
+
+    /** One past the last pinned position, counting archived pins (they keep their slot). */
+    private nextPinPosition(excluding: string): number {
+        const positions = this.chats()
+            .filter((c) => c.is_pinned === true && c.id !== excluding)
+            .map((c) => c.pin_position)
+            .filter((p): p is number => typeof p === 'number');
+        return positions.length > 0 ? Math.max(...positions) + 1 : 0;
+    }
+
+    /**
+     * Archive or unarchive a chat in this user's own list.
+     *
+     * Optimistic like pinning: the row leaves the list at once, and any failure puts it back, reloads
+     * the list (so what is shown is what the server holds) and says so. Archiving offers an Undo,
+     * because a row vanishing from under the pointer is easy to do by accident.
+     */
+    async setArchived(chatId: string, archived: boolean): Promise<boolean> {
+        const before = this.chatById(chatId);
+        if (!before) {
+            return false;
+        }
+        if ((before.is_archived ?? false) === archived && !this.archiveFlights.has(chatId)) {
+            return true;
+        }
+        const flight = this.enter(this.archiveFlights, chatId, { is_archived: before.is_archived ?? false });
+
+        this.patchChat(chatId, { is_archived: archived });
+        try {
+            const result = await firstValueFrom(
+                archived ? this.chatApi.archiveChat(chatId) : this.chatApi.unarchiveChat(chatId)
+            );
+            if (flight.isLatest()) {
+                this.patchChat(chatId, { is_archived: result.is_archived });
+                if (archived) {
+                    this.toast.info('Chat archived', {
+                        label: 'Undo',
+                        run: () => void this.setArchived(chatId, false),
+                    });
+                }
+            }
+            return true;
+        } catch {
+            if (flight.isLatest()) {
+                this.patchChat(chatId, flight.snapshot);
+                this.toast.error(archived ? 'Could not archive that chat.' : 'Could not unarchive that chat.');
+                void this.loadChats();
+            }
+            return false;
+        } finally {
+            flight.leave();
+        }
+    }
+
+    /** A `chat_archive_changed` echo from another of this user's devices. Equal to what we hold: ignored. */
+    private onArchiveChanged(chatId: unknown, archived: unknown): void {
+        if (typeof chatId !== 'string' || typeof archived !== 'boolean') {
+            return;
+        }
+        const current = this.chatById(chatId);
+        if (!current) {
+            void this.loadChats();
+            return;
+        }
+        // Our own request is outstanding: its answer is the authority, not an echo of it.
+        if (this.archiveFlights.has(chatId) || (current.is_archived ?? false) === archived) {
+            return;
+        }
+        this.patchChat(chatId, { is_archived: archived });
+    }
+
+    /**
+     * Put the pinned chats in a new order. `visibleOrder` is the order of the pinned chats the user is
+     * looking at; pinned chats they are not (archived, or outside the open view) keep their slots, and
+     * the FULL order is what is sent, because that is what the server replaces.
+     *
+     * Applied at once and rolled back on any failure with a reload, a 409 (the view was stale) included.
+     */
+    async reorderPinned(visibleOrder: readonly string[]): Promise<boolean> {
+        const full = pinnedIdsInOrder(this.chats());
+        const next = mergeVisibleOrder(full, visibleOrder);
+        if (next === null || sameOrder(full, next)) {
+            return next !== null;
+        }
+
+        const snapshot = new Map(this.chats().map((c) => [c.id, c.pin_position ?? null]));
+        this.applyPinOrder(next);
+        const seq = ++this.reorderSeq;
+        this.reorderInFlight += 1;
+        try {
+            const result = await firstValueFrom(this.chatApi.setPinnedOrder(next));
+            if (seq === this.reorderSeq && Array.isArray(result?.chat_ids)) {
+                this.applyPinOrder(result.chat_ids);
+            }
+            return true;
+        } catch (error) {
+            if (seq === this.reorderSeq) {
+                this.chats.update((list) =>
+                    list.map((c) => (snapshot.has(c.id) ? { ...c, pin_position: snapshot.get(c.id)! } : c))
+                );
+                const code = error instanceof HttpErrorResponse ? error.error?.error_code : undefined;
+                this.toast.error(
+                    code === 'PINNED_ORDER_MISMATCH'
+                        ? 'Your pinned chats changed on another device. The list was refreshed, try again.'
+                        : 'Could not reorder your pinned chats.'
+                );
+                void this.loadChats();
+            }
+            return false;
+        } finally {
+            this.reorderInFlight -= 1;
+        }
+    }
+
+    /** Positions 0..n-1 in `order`; every chat the order does not name is not pinned. */
+    private applyPinOrder(order: readonly string[]): void {
+        const position = new Map(order.map((id, index) => [id, index]));
+        this.chats.update((list) =>
+            list.map((c) => {
+                const index = position.get(c.id);
+                if (index === undefined) {
+                    return c.is_pinned || c.pin_position != null
+                        ? { ...c, is_pinned: false, pinned_at: null, pin_position: null }
+                        : c;
+                }
+                return {
+                    ...c,
+                    is_pinned: true,
+                    pinned_at: c.pinned_at ?? new Date().toISOString(),
+                    pin_position: index,
+                };
+            })
+        );
+    }
+
+    /** `pinned_order_changed`: the full order, top first. Ours already (or our own request is out): ignored. */
+    private onPinnedOrderChanged(raw: unknown): void {
+        if (!Array.isArray(raw) || !raw.every((id) => typeof id === 'string')) {
+            return;
+        }
+        const order = raw as string[];
+        if (this.reorderInFlight > 0 || this.pinFlights.size > 0) {
+            return;
+        }
+        if (sameOrder(pinnedIdsInOrder(this.chats()), order)) {
+            return;
+        }
+        const known = new Set(this.chats().map((c) => c.id));
+        this.applyPinOrder(order.filter((id) => known.has(id)));
+        if (order.some((id) => !known.has(id))) {
+            void this.loadChats();
+        }
+    }
 
     private enter<T>(registry: Map<string, FlightState<T>>, chatId: string, snapshot: T) {
         let state = registry.get(chatId);
@@ -1753,6 +2207,9 @@ export class ChatStoreService {
                 this.patchChat(chatId, {
                     is_pinned: pinned,
                     pinned_at: pinned ? (pinnedAt ?? new Date().toISOString()) : null,
+                    // The authoritative position follows in `pinned_order_changed`; until then a new
+                    // pin sits at the end of the block, where the server puts it.
+                    pin_position: pinned ? (current?.pin_position ?? this.nextPinPosition(chatId)) : null,
                 });
             }
             handled = true;
@@ -2097,6 +2554,12 @@ export class ChatStoreService {
         this.bumpChatPreview(chatId, raw);
 
         if (chatId !== this.activeChatId()) {
+            // Our own message (the echo of a forward into this chat, or a send from another device)
+            // is never unread. If its plaintext is already held it also gives the row a real preview.
+            if (this.isOwnMessage(raw)) {
+                this.previewFromOpened(chatId, raw);
+                return;
+            }
             // A replayed event must not count twice towards the unread badge.
             if (this.countedUnread.has(raw._id)) {
                 return;
@@ -2116,6 +2579,8 @@ export class ChatStoreService {
         const decrypted = await this.messages_.decrypt(chatId, raw);
         this.appendDecrypted(decrypted);
         this.ws.sendRead(chatId, raw._id);
+        // A forward names someone who may never have been in a roster we loaded.
+        void this.directory.resolveMissing(authorIdsOf([decrypted]));
 
         // The common no_key case: the sender re-published a chain and this is their first message on
         // it. Pull the new grant rather than leaving the bubble stuck until the user reloads.
@@ -2141,6 +2606,11 @@ export class ChatStoreService {
     private appendDecrypted(message: DecryptedMessage): void {
         if (this.deletedIds.has(message.id)) {
             return;
+        }
+        // Marked live only when it is really new: a duplicate already on screen must not be handed
+        // the enter animation after the fact.
+        if (!this.messages().some((m) => m.id === message.id)) {
+            this.liveIds.update((ids) => new Set(ids).add(message.id));
         }
         this.messages.update((list) => {
             if (list.some((m) => m.id === message.id)) {
@@ -2198,6 +2668,11 @@ export class ChatStoreService {
 
     /** The socket rejected something we sent. Surfaced rather than dropped on the floor. */
     private onServerError(payload: Record<string, unknown>): void {
+        // Rate limiting of typing/read frames is the server shedding load we should not have sent;
+        // the frames are throttled client-side, so a stray one is not worth an alarm.
+        if (payload['error_code'] === 'RATE_LIMITED' || payload['code'] === 'RATE_LIMITED') {
+            return;
+        }
         const message = payload['message'] ?? payload['detail'];
         this.realtimeError.set(typeof message === 'string' ? message : 'The server rejected a realtime request.');
     }
@@ -2253,6 +2728,24 @@ export class ChatStoreService {
             const without = ids.filter((id) => id !== userId);
             return online ? [...without, userId] : without;
         });
+    }
+
+    private isOwnMessage(raw: MessageResponse): boolean {
+        const me = this.keyStore.currentIdentity?.userId ?? this.session.user()?.id;
+        return !!me && raw.sender_id === me;
+    }
+
+    /**
+     * Give a chat-list row the text of its newest message when this session already holds it.
+     *
+     * Only what was opened or sent here: `peekOpened` never runs the ratchet, so nothing is spent and
+     * a message we cannot read still shows the sealed placeholder.
+     */
+    private previewFromOpened(chatId: string, raw: MessageResponse): void {
+        const opened = this.messages_.peekOpened(chatId, raw._id);
+        if (opened) {
+            this.cachePreview(chatId, [opened]);
+        }
     }
 
     private bumpChatPreview(chatId: string, raw: MessageResponse): void {
