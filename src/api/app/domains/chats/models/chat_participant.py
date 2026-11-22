@@ -36,6 +36,16 @@ class ChatParticipant(Base):
         Boolean, nullable=False, default=False, server_default=false()
     )
 
+    # 0-based order key among this user's pinned chats (NULL exactly when `pinned_at` is NULL, see
+    # the CHECK below). A new pin takes max+1; unpin and reorder keep the keys contiguous. Display
+    # order only - new messages never touch it.
+    pin_position: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Per-user archive flag. Archived chats are still returned by the list (the client groups
+    # them); a new incoming message does NOT unarchive. See docs/chat-list-state.md.
+    is_archived: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+
     # Epoch this participant joined at. Under HistoryVisibility.JOINED they receive grants only
     # from here onward.
     joined_at_epoch: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -56,6 +66,14 @@ class ChatParticipant(Base):
         CheckConstraint(
             "last_read_message_id IS NULL OR last_read_message_id ~ '^[0-9a-f]{24}$'",
             name='ck_participant_last_read_objectid',
+        ),
+        CheckConstraint(
+            "(pinned_at IS NULL) = (pin_position IS NULL)",
+            name='ck_participant_pin_position_matches_pin',
+        ),
+        CheckConstraint(
+            "pin_position IS NULL OR pin_position >= 0",
+            name='ck_participant_pin_position_nonneg',
         ),
         CheckConstraint(
             "history_start_message_id IS NULL OR history_start_message_id ~ '^[0-9a-f]{24}$'",

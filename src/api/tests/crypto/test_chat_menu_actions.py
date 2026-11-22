@@ -90,7 +90,7 @@ async def test_pin_and_unpin_are_idempotent_and_reported_in_list_and_detail(duo)
     assert (await _row(alice, chat_id))["is_pinned"] is False
 
 
-async def test_list_orders_pinned_first_newest_pin_first_then_by_activity(duo):
+async def test_list_orders_pinned_first_in_pin_order_then_by_activity(duo):
     alice, _, _, bob_id = duo
     carol, carol_id = await _register_user()
     dave, dave_id = await _register_user()
@@ -107,18 +107,18 @@ async def test_list_orders_pinned_first_newest_pin_first_then_by_activity(duo):
         await _pin(alice, c1)
         await asyncio.sleep(0.05)
         await _pin(alice, c2)
-        # Pinned: c2 (pinned last) then c1; then the unpinned c3.
-        assert [r["id"] for r in await _list(alice)] == [str(c2), str(c1), str(c3)]
+        # Pinned in pin order (a new pin goes last): c1 then c2; then the unpinned c3.
+        assert [r["id"] for r in await _list(alice)] == [str(c1), str(c2), str(c3)]
 
         # New activity in a pinned chat does not reorder the pins, and an unpinned chat's
         # activity cannot climb above them.
         await _send(alice, c3, "bump")
         await _send(alice, c1, "bump")
-        assert [r["id"] for r in await _list(alice)] == [str(c2), str(c1), str(c3)]
+        assert [r["id"] for r in await _list(alice)] == [str(c1), str(c2), str(c3)]
 
         # Paging goes over the final order.
         r = await alice.get("/chats/?limit=1&offset=0")
-        assert r.json()["data"][0]["id"] == str(c2)
+        assert r.json()["data"][0]["id"] == str(c1)
     finally:
         await carol.aclose()
         await dave.aclose()
@@ -572,7 +572,8 @@ async def test_pinned_chats_stay_on_the_first_pages_across_limit_offset(duo):
 
         page1 = (await alice.get("/chats/?limit=2&offset=0")).json()
         page2 = (await alice.get("/chats/?limit=2&offset=2")).json()
-        assert [c["id"] for c in page1["data"]] == [str(chats[1]), str(chats[0])]
+        # Pin order: chats[0] was pinned first and a new pin goes last.
+        assert [c["id"] for c in page1["data"]] == [str(chats[0]), str(chats[1])]
         assert [c["id"] for c in page2["data"]] == [str(chats[3]), str(chats[2])]
         assert page1["meta"]["has_more"] is True and page2["meta"]["has_more"] is False
         assert page1["meta"]["total"] == 4

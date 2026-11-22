@@ -108,6 +108,35 @@ async def send_chat_updated(
     )
 
 
+async def send_chat_archive_changed(
+    publisher: EventPublisher, chat_id: uuid.UUID, user_id: uuid.UUID, is_archived: bool
+):
+    """Tell the acting user's own devices; no other member ever learns a chat was archived."""
+    await _publish(
+        publisher,
+        WSMessageEnvelope(
+            event_type=WSEventType.CHAT_ARCHIVE_CHANGED,
+            chat_id=chat_id,
+            payload={"chat_id": str(chat_id), "is_archived": is_archived},
+        ),
+        [user_id],
+    )
+
+
+async def send_pinned_order_changed(
+    publisher: EventPublisher, user_id: uuid.UUID, chat_ids: list[uuid.UUID]
+):
+    """Full pinned order (top first) to the acting user's own devices."""
+    await _publish(
+        publisher,
+        WSMessageEnvelope(
+            event_type=WSEventType.PINNED_ORDER_CHANGED,
+            payload={"chat_ids": [str(c) for c in chat_ids]},
+        ),
+        [user_id],
+    )
+
+
 async def send_chat_deleted(
     publisher: EventPublisher, chat_id: uuid.UUID, recipient_ids: list[uuid.UUID]
 ):

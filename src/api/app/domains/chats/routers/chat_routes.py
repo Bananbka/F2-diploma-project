@@ -13,6 +13,7 @@ from app.core.rate_limit import enforce_rate_limit
 from app.core.responses import SuccessResponse
 from app.domains.chats.models import ChatParticipant, ChatType, ParticipantRole
 from app.domains.chats.schemas.chat_schemas import (
+    ArchiveChatResponse,
     ChangeRoleRequest,
     ChannelCreateRequest,
     ChatParticipantResponse,
@@ -27,6 +28,8 @@ from app.domains.chats.schemas.chat_schemas import (
     ParticipantReadState,
     PinChatRequest,
     PinChatResponse,
+    PinnedOrderRequest,
+    PinnedOrderResponse,
     PrivateChatCreateRequest,
     TransferOwnershipRequest,
     UserListRequest,
@@ -105,6 +108,8 @@ async def private_chat(
     mine = next((p for p in chat.participants if p.user_id == user.id), None)
     if mine is not None:
         chat.pinned_at = mine.pinned_at
+        chat.pin_position = mine.pin_position
+        chat.is_archived = mine.is_archived
         chat.marked_unread = mine.marked_unread
         chat.my_role = mine.role
         chat.muted_until = mine.muted_until
@@ -199,6 +204,66 @@ async def get_chats(
     return SuccessResponse(data=enriched_chats, meta=meta)
 
 
+@router.put("/pinned-order", response_model=SuccessResponse[PinnedOrderResponse])
+async def set_pinned_order(
+    data: PinnedOrderRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
+    publisher: EventPublisher = Depends(get_event_publisher),
+):
+    """Replace the caller's whole pinned-chat order (first id = top).
+
+    `chat_ids` must be exactly the caller's currently pinned chats: duplicates are 400
+    PINNED_ORDER_INVALID, any missing/extra/foreign id is 409 PINNED_ORDER_MISMATCH (the device's
+    view is stale; reload). Atomic per user. The caller's devices get `pinned_order_changed`.
+    """
+    await _menu_rate_limit(redis, user)
+
+    order = await chat_services.reorder_pinned_chats(db, user.id, data.chat_ids)
+    await redis_service.send_pinned_order_changed(publisher, user.id, order)
+    return SuccessResponse(data=PinnedOrderResponse(chat_ids=order))
+
+
+async def _set_archived(
+    chat_id: uuid.UUID,
+    archived: bool,
+    user: User,
+    db: AsyncSession,
+    redis: Redis,
+    publisher: EventPublisher,
+):
+    await _menu_rate_limit(redis, user)
+    changed = await chat_services.set_chat_archived(db, chat_id, user.id, archived)
+    if changed:
+        await redis_service.send_chat_archive_changed(publisher, chat_id, user.id, archived)
+    return SuccessResponse(data=ArchiveChatResponse(chat_id=chat_id, is_archived=archived))
+
+
+@router.post("/{chat_id}/archive", response_model=SuccessResponse[ArchiveChatResponse])
+async def archive_chat(
+    chat_id: uuid.UUID = Path(..., description="Chat ID"),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
+    publisher: EventPublisher = Depends(get_event_publisher),
+):
+    """Archive this chat for the caller only. Idempotent; 403 for a non-member."""
+    return await _set_archived(chat_id, True, user, db, redis, publisher)
+
+
+@router.delete("/{chat_id}/archive", response_model=SuccessResponse[ArchiveChatResponse])
+async def unarchive_chat(
+    chat_id: uuid.UUID = Path(..., description="Chat ID"),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    redis: Redis = Depends(get_redis),
+    publisher: EventPublisher = Depends(get_event_publisher),
+):
+    """Unarchive this chat for the caller only. Idempotent; 403 for a non-member."""
+    return await _set_archived(chat_id, False, user, db, redis, publisher)
+
+
 @router.get("/{chat_id}", response_model=SuccessResponse[ChatResponse])
 async def get_chat(
     chat_id: uuid.UUID,
@@ -219,6 +284,8 @@ async def get_chat(
     # column — the list endpoint gets it from the join in `get_user_chats` instead.
     chat.muted_until = participant.muted_until
     chat.pinned_at = participant.pinned_at
+    chat.pin_position = participant.pin_position
+    chat.is_archived = participant.is_archived
     chat.marked_unread = participant.marked_unread
     chat.my_role = participant.role
 
@@ -317,11 +384,15 @@ async def pin_chat(
         db, chat_id, user.id, data.pinned
     )
     if changed:
+        await redis_service.send_pinned_order_changed(
+            publisher, user.id, await chat_services.get_pinned_order(db, user.id)
+        )
         await redis_service.send_chat_updated(
             publisher,
             chat_id=chat_id,
             recipient_ids=[user.id],
             payload={
+                "pin_position": participant.pin_position,
                 "pinned": data.pinned,
                 "pinned_at": participant.pinned_at.isoformat()
                 if participant.pinned_at
@@ -329,7 +400,11 @@ async def pin_chat(
             },
         )
     return SuccessResponse(
-        data=PinChatResponse(chat_id=chat_id, pinned_at=participant.pinned_at)
+        data=PinChatResponse(
+            chat_id=chat_id,
+            pinned_at=participant.pinned_at,
+            pin_position=participant.pin_position,
+        )
     )
 
 
@@ -413,6 +488,29 @@ async def get_chat_messages(
 ):
     messages = await messages_service.get_chat_messages(
         db, mongo_db, user.id, chat_id, limit, before_id
+    )
+    return SuccessResponse(data=messages)
+
+
+@router.get(
+    "/{chat_id}/messages/around/{message_id}",
+    response_model=SuccessResponse[list[MessageResponse]],
+)
+async def get_messages_around(
+    chat_id: uuid.UUID = Path(..., description="Chat ID"),
+    message_id: str = Path(..., description="_id of the message to centre the window on."),
+    limit: int = Query(50, ge=1, le=100),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    mongo_db: AsyncIOMotorDatabase = Depends(get_mongo_db),
+):
+    """History window containing `message_id`, newest first (same order as `GET /messages`).
+
+    Used to jump to a pinned or replied-to message that is outside the loaded history. 404
+    MESSAGE_NOT_FOUND if the message is not visible to the caller in this chat.
+    """
+    messages = await messages_service.get_messages_around(
+        db, mongo_db, user.id, chat_id, message_id, limit
     )
     return SuccessResponse(data=messages)
 

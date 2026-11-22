@@ -3,7 +3,7 @@ import uuid
 
 from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorDatabase
-from sqlalchemy import Integer, Row, and_, collate, delete, func, insert, select, update
+from sqlalchemy import Integer, Row, and_, case, collate, delete, func, insert, select, update
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
@@ -228,6 +228,8 @@ async def get_user_chats(
             me.last_read_message_id,
             me.muted_until,
             me.pinned_at,
+            me.pin_position,
+            me.is_archived,
             me.marked_unread,
             me.role.label("my_role"),
             me.history_start_message_id,
@@ -253,10 +255,10 @@ async def get_user_chats(
         .options(selectinload(Chat.participants).selectinload(ChatParticipant.user))
         # `updated_at` is null until something updates the row, and NULLs sort first under DESC in
         # Postgres — so brand-new chats outranked active ones. coalesce falls back to creation.
-        # Pinned chats first (most recently pinned on top), then by activity. Done in SQL so that
+        # Pinned chats first in the user's own pin order, then by activity. Done in SQL so that
         # limit/offset page over the final order rather than reordering within a page.
         .order_by(
-            me.pinned_at.desc().nulls_last(),
+            me.pin_position.asc().nulls_last(),
             func.coalesce(Chat.updated_at, Chat.created_at).desc(),
             Chat.id,
         )
@@ -272,6 +274,8 @@ async def get_user_chats(
         chat.last_read_message_id = row.last_read_message_id
         chat.muted_until = row.muted_until
         chat.pinned_at = row.pinned_at
+        chat.pin_position = row.pin_position
+        chat.is_archived = row.is_archived
         chat.marked_unread = row.marked_unread
         chat.my_role = row.my_role
         chat.history_start_message_id = row.history_start_message_id
@@ -403,17 +407,96 @@ async def set_chat_mute(
 MAX_PINNED_CHATS = 5
 
 
+async def _lock_pins(db: AsyncSession, user_id: uuid.UUID) -> None:
+    """Serialise every pin mutation of one user (pin, unpin, reorder) for this transaction."""
+    await db.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"pin:{user_id}"))))
+
+
+async def get_pinned_order(db: AsyncSession, user_id: uuid.UUID) -> list[uuid.UUID]:
+    """This user's pinned chat ids, in display order."""
+    rows = await db.scalars(
+        select(ChatParticipant.chat_id)
+        .where(ChatParticipant.user_id == user_id, ChatParticipant.pinned_at.is_not(None))
+        .order_by(ChatParticipant.pin_position.asc(), ChatParticipant.chat_id)
+    )
+    return list(rows)
+
+
+async def reorder_pinned_chats(
+    db: AsyncSession, user_id: uuid.UUID, chat_ids: list[uuid.UUID]
+) -> list[uuid.UUID]:
+    """Replace the whole pin order. `chat_ids` must be exactly this user's pinned chats.
+
+    Replace-whole-list semantics, like `PATCH /chat-folder/{id}`: a stale list from a device that
+    missed a pin/unpin is refused (409) rather than silently dropping or resurrecting a pin. One
+    transaction under the per-user advisory lock, so two devices cannot interleave.
+    """
+    await _lock_pins(db, user_id)
+
+    if len(set(chat_ids)) != len(chat_ids):
+        raise AppException(400, "PINNED_ORDER_INVALID", "chat_ids contains duplicates.")
+
+    current = set(await get_pinned_order(db, user_id))
+    if set(chat_ids) != current:
+        raise AppException(
+            409,
+            "PINNED_ORDER_MISMATCH",
+            "chat_ids must be exactly your currently pinned chats. Reload the list and retry.",
+        )
+
+    if chat_ids:
+        await db.execute(
+            update(ChatParticipant)
+            .where(ChatParticipant.user_id == user_id, ChatParticipant.chat_id.in_(chat_ids))
+            .values(
+                pin_position=case(
+                    {cid: pos for pos, cid in enumerate(chat_ids)},
+                    value=ChatParticipant.chat_id,
+                )
+            )
+        )
+    await db.commit()
+    return await get_pinned_order(db, user_id)
+
+
+async def set_chat_archived(
+    db: AsyncSession, chat_id: uuid.UUID, user_id: uuid.UUID, archived: bool
+) -> bool:
+    """Set this user's archive flag. Returns whether it changed. Idempotent.
+
+    403 for a non-member. Touches nothing but the flag: pin position, read position and unread
+    counts are untouched, so unarchiving restores the chat exactly as it was.
+    """
+    current = await db.scalar(
+        select(ChatParticipant.is_archived).where(
+            ChatParticipant.chat_id == chat_id, ChatParticipant.user_id == user_id
+        )
+    )
+    if current is None:
+        raise AppException(403, "ACCESS_DENIED", "You are not a participant of this chat.")
+    if current == archived:
+        return False
+    await db.execute(
+        update(ChatParticipant)
+        .where(ChatParticipant.chat_id == chat_id, ChatParticipant.user_id == user_id)
+        .values(is_archived=archived)
+    )
+    await db.commit()
+    return True
+
+
 async def set_chat_pinned(
     db: AsyncSession, chat_id: uuid.UUID, user_id: uuid.UUID, pinned: bool
 ) -> tuple[ChatParticipant, bool]:
     """Pin or unpin a chat in this user's own list. Returns the row and whether it changed.
 
-    Idempotent: pinning a pinned chat keeps its original `pinned_at` (so it does not jump to the
-    top) and does not count against the limit; unpinning an unpinned chat does nothing. The cap is
-    check-then-act over several rows, so it is serialised per user with an advisory lock - without
-    it two concurrent pins at 4/5 would both pass.
+    Idempotent: pinning a pinned chat keeps its place and does not count against the limit;
+    unpinning an unpinned chat does nothing. A new pin goes to the END of the pinned block
+    (`pin_position` = max + 1); an unpin closes the gap behind it. The cap is check-then-act over
+    several rows, so everything is serialised per user with an advisory lock - without it two
+    concurrent pins at 4/5 would both pass, and two could take the same position.
     """
-    await db.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"pin:{user_id}"))))
+    await _lock_pins(db, user_id)
 
     participant = (
         await db.execute(
@@ -429,19 +512,36 @@ async def set_chat_pinned(
         return participant, False
 
     if pinned:
-        count = await db.scalar(
-            select(func.count())
-            .select_from(ChatParticipant)
-            .where(ChatParticipant.user_id == user_id, ChatParticipant.pinned_at.is_not(None))
-        )
+        count, top = (
+            await db.execute(
+                select(func.count(), func.max(ChatParticipant.pin_position)).where(
+                    ChatParticipant.user_id == user_id,
+                    ChatParticipant.pinned_at.is_not(None),
+                )
+            )
+        ).one()
         if count >= MAX_PINNED_CHATS:
             raise AppException(
                 409,
                 "PINNED_CHAT_LIMIT",
                 f"You can pin at most {MAX_PINNED_CHATS} chats. Unpin one first.",
             )
-
-    participant.pinned_at = func.now() if pinned else None
+        participant.pinned_at = func.now()
+        participant.pin_position = 0 if top is None else top + 1
+    else:
+        old_position = participant.pin_position
+        participant.pinned_at = None
+        participant.pin_position = None
+        await db.flush()
+        if old_position is not None:
+            await db.execute(
+                update(ChatParticipant)
+                .where(
+                    ChatParticipant.user_id == user_id,
+                    ChatParticipant.pin_position > old_position,
+                )
+                .values(pin_position=ChatParticipant.pin_position - 1)
+            )
     await db.commit()
     await db.refresh(participant)
     return participant, True
@@ -649,6 +749,8 @@ async def enrich_chats_with_mongo_data(
                 "last_message": last_msg,
                 "muted_until": getattr(chat, "muted_until", None),
                 "pinned_at": getattr(chat, "pinned_at", None),
+                "pin_position": getattr(chat, "pin_position", None),
+                "is_archived": bool(getattr(chat, "is_archived", False)),
                 "marked_unread": bool(getattr(chat, "marked_unread", False)),
                 "my_role": getattr(chat, "my_role", None),
                 "peer_is_deleted": peer_is_deleted,
