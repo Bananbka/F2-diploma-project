@@ -22,7 +22,6 @@ import {
     Info,
     Lock,
     LucideAngularModule,
-    MessageSquare,
     Pencil,
     Pin,
     PinOff,
@@ -53,6 +52,7 @@ import { contentOf, DecryptedMessage } from '../../../core/services/message.serv
 import { SessionService } from '../../../core/services/session.service';
 import { VoiceRecorderService } from '../../../core/services/voice-recorder.service';
 import { AvatarComponent } from '../../../shared/ui/avatar/avatar.component';
+import { BrandMarkComponent } from '../../../shared/ui/brand-mark/brand-mark.component';
 import { ContextMenuItem } from '../../../shared/ui/context-menu/context-menu.model';
 import { ContextMenuService } from '../../../shared/ui/context-menu/context-menu.service';
 import { DismissStackService } from '../../../shared/ui/dismiss/dismiss-layer.service';
@@ -86,6 +86,7 @@ export const NOTICE_MS = 7000;
         DismissOnEscapeDirective,
         LucideAngularModule,
         AvatarComponent,
+        BrandMarkComponent,
         MessageBubbleComponent,
         ComposerComponent,
         ChatBackgroundComponent,
@@ -279,7 +280,6 @@ export class ChatViewComponent {
     readonly refreshIcon = RefreshCw;
     readonly alertIcon = AlertTriangle;
     readonly usersIcon = Users;
-    readonly messageSquareIcon = MessageSquare;
     readonly closeIcon = X;
     readonly replyIcon = Reply;
     readonly editIcon = Pencil;

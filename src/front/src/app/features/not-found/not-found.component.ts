@@ -1,9 +1,9 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { Title } from '@angular/platform-browser';
 import { Router, RouterLink } from '@angular/router';
-import { Compass, LucideAngularModule } from 'lucide-angular';
 
 import { SessionService } from '../../core/services/session.service';
+import { BrandMarkComponent } from '../../shared/ui/brand-mark/brand-mark.component';
 
 /**
  * The page for any URL no route matches.
@@ -16,15 +16,13 @@ import { SessionService } from '../../core/services/session.service';
 @Component({
     selector: 'app-not-found',
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [LucideAngularModule, RouterLink],
+    imports: [BrandMarkComponent, RouterLink],
     templateUrl: './not-found.component.html',
     styleUrl: './not-found.component.scss',
 })
 export class NotFoundComponent {
     private readonly router = inject(Router);
     private readonly session = inject(SessionService);
-
-    readonly compassIcon = Compass;
     readonly signedIn = computed(() => this.session.user() !== null);
     /** Path only: a query string can carry tokens that have no business on screen. */
     readonly path = this.router.url.split(/[?#]/)[0];

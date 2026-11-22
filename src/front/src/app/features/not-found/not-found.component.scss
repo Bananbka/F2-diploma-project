@@ -9,14 +9,16 @@
     text-align: center;
 }
 
-.badge {
-    @include ui.auth-badge;
+.brand {
+    margin-bottom: 1.5rem;
 }
 
 h1 {
     margin: 0 0 0.5rem;
     color: var(--foreground);
-    font-size: 1.5rem;
+    font-family: var(--font-brand);
+    font-size: 1.25rem;
+    letter-spacing: -0.01em;
     font-weight: 600;
 }
 

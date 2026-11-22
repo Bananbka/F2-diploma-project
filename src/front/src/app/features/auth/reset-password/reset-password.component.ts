@@ -7,6 +7,7 @@ import { ArrowLeft, Eye, EyeOff, LucideAngularModule, ShieldAlert } from 'lucide
 import { SessionService } from '../../../core/services/session.service';
 import { formSnapshot } from '../../../shared/forms/form-signal';
 import { applyServerErrors, errorTextFor } from '../../../shared/forms/server-errors';
+import { BrandMarkComponent } from '../../../shared/ui/brand-mark/brand-mark.component';
 
 /**
  * What the user must type to proceed.
@@ -19,7 +20,7 @@ const ACKNOWLEDGEMENT = 'DELETE MY HISTORY';
 
 @Component({
     selector: 'app-reset-password',
-    imports: [ReactiveFormsModule, RouterLink, LucideAngularModule],
+    imports: [BrandMarkComponent, ReactiveFormsModule, RouterLink, LucideAngularModule],
     templateUrl: './reset-password.component.html',
     styleUrl: './reset-password.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,

@@ -21,6 +21,8 @@ const KEEP = new Set(['latin', 'latin-ext', 'cyrillic', 'cyrillic-ext']);
 const FAMILIES = [
     { name: 'Inter', spec: 'Inter:wght@400;500;600;700', slug: 'inter' },
     { name: 'JetBrains Mono', spec: 'JetBrains+Mono:wght@400;500;600', slug: 'jetbrains-mono' },
+    // Brand wordmark and the auth/404 headings only (docs/brand.md) — never body text.
+    { name: 'Unbounded', spec: 'Unbounded:wght@600;700', slug: 'unbounded' },
 ];
 
 mkdirSync('public/fonts', { recursive: true });

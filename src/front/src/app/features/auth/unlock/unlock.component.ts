@@ -1,13 +1,14 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
-import { Eye, EyeOff, Key, LucideAngularModule } from 'lucide-angular';
+import { Eye, EyeOff, LucideAngularModule } from 'lucide-angular';
 
 import { ARGON2_MEMORY_KIB } from '../../../core/crypto/identity';
 import { safeReturnUrl } from '../../../core/guards/session.guards';
 import { IdentityMismatchError } from '../../../core/services/crypto-errors';
 import { UnlockStage } from '../../../core/services/key-store.service';
 import { SessionService } from '../../../core/services/session.service';
+import { BrandMarkComponent } from '../../../shared/ui/brand-mark/brand-mark.component';
 import { signOutTo } from '../sign-out';
 import { SignOutActionComponent } from '../sign-out-action/sign-out-action.component';
 
@@ -30,7 +31,7 @@ const STAGES: Record<UnlockStage, StageView> = {
 
 @Component({
     selector: 'app-unlock',
-    imports: [ReactiveFormsModule, LucideAngularModule, SignOutActionComponent],
+    imports: [BrandMarkComponent, ReactiveFormsModule, LucideAngularModule, SignOutActionComponent],
     templateUrl: './unlock.component.html',
     styleUrl: './unlock.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -61,7 +62,6 @@ export class UnlockComponent {
 
     readonly eyeIcon = Eye;
     readonly eyeOffIcon = EyeOff;
-    readonly keyIcon = Key;
 
     /**
      * Progress advances between real milestones only.

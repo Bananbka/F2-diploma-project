@@ -9,22 +9,8 @@
     @include ui.auth-form;
 }
 
-.badge {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 3rem;
-    height: 3rem;
+.brand {
     margin-bottom: 1.5rem;
-    background: rgb(163 88 249 / 15%);
-    border: 1px solid rgb(163 88 249 / 20%);
-    border-radius: var(--radius-xl);
-    color: var(--primary);
-
-    lucide-icon {
-        width: 1.5rem;
-        height: 1.5rem;
-    }
 }
 
 .forgot {

@@ -908,11 +908,8 @@
     border-radius: var(--radius-2xl);
     backdrop-filter: var(--chat-overlay-blur, none);
 
-    lucide-icon {
-        width: 2.5rem;
-        height: 2.5rem;
+    .placeholder-mark {
         margin-bottom: 0.5rem;
-        color: var(--chat-meta-fg, var(--muted));
     }
 }
 

@@ -10,6 +10,8 @@
 
 :root {
     --font-sans: 'Twemoji', 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    --font-brand: 'Unbounded', var(--font-sans);
+    --brand-accent: #8b5cf6;
     --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', 'Cascadia Mono', monospace;
 
     --background: #0a0a0c;
