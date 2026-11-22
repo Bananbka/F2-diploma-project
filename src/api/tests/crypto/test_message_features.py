@@ -738,3 +738,63 @@ async def test_a_reaction_stored_before_the_stricter_validation_can_still_be_rem
     finally:
         await alice.aclose()
         await bob.aclose()
+
+
+# --------------------------------------------------------------------------------------------
+# GET /chats/{id}/messages/around/{message_id}
+# --------------------------------------------------------------------------------------------
+
+
+async def test_messages_around_returns_a_window_newest_first_and_checks_access():
+    alice, _ = await _register_user()
+    bob, bob_id = await _register_user()
+    mallory, _ = await _register_user()
+
+    try:
+        chat_id = await _group_with(alice, bob_id)
+        ids = [await _send_message(alice, chat_id) for _ in range(9)]  # oldest .. newest
+
+        r = await bob.get(f"/chats/{chat_id}/messages/around/{ids[4]}", params={"limit": 5})
+        assert r.status_code == 200, r.text
+        got = [m["_id"] for m in r.json()["data"]]
+        assert got == [ids[6], ids[5], ids[4], ids[3], ids[2]]
+
+        # Near the newest end the spare budget goes to older messages.
+        r = await bob.get(f"/chats/{chat_id}/messages/around/{ids[8]}", params={"limit": 5})
+        assert [m["_id"] for m in r.json()["data"]] == [ids[8], ids[7], ids[6], ids[5], ids[4]]
+
+        # Near the oldest end the window is just shorter.
+        r = await bob.get(f"/chats/{chat_id}/messages/around/{ids[0]}", params={"limit": 5})
+        assert [m["_id"] for m in r.json()["data"]] == [ids[2], ids[1], ids[0]]
+
+        r = await bob.get(f"/chats/{chat_id}/messages/around/{ids[0]}", params={"limit": 0})
+        assert r.status_code == 422
+
+        r = await mallory.get(f"/chats/{chat_id}/messages/around/{ids[4]}")
+        assert r.status_code == 403, r.text
+
+        r = await bob.get(f"/chats/{chat_id}/messages/around/not-an-id")
+        assert r.status_code == 400, r.text
+
+        r = await bob.get(f"/chats/{chat_id}/messages/around/{'0' * 24}")
+        assert r.status_code == 404, r.text
+    finally:
+        await alice.aclose()
+        await bob.aclose()
+        await mallory.aclose()
+
+
+async def test_messages_around_does_not_cross_chats():
+    alice, _ = await _register_user()
+    bob, bob_id = await _register_user()
+
+    try:
+        chat_a = await _group_with(alice, bob_id)
+        chat_b = await _group_with(alice, bob_id)
+        other = await _send_message(alice, chat_b)
+
+        r = await alice.get(f"/chats/{chat_a}/messages/around/{other}")
+        assert r.status_code == 404, r.text
+    finally:
+        await alice.aclose()
+        await bob.aclose()

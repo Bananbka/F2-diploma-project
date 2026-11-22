@@ -9,6 +9,8 @@ from typing import Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 HEX_COLOR = r"^#[0-9a-fA-F]{6}$"
+# Bubble colours may carry an alpha byte: #RRGGBB or #RRGGBBAA.
+HEX_COLOR_ALPHA = r"^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
 
 type FontFamily = Literal["inter", "system", "serif", "mono", "rounded"]
 type GradientName = Literal["aurora", "dusk", "ocean", "forest", "sunset"]
@@ -68,8 +70,8 @@ class Appearance(BaseModel):
     font_size: int = Field(default=15, ge=12, le=22, strict=True)
     font_family: FontFamily = "inter"
     bubble_radius: int = Field(default=19, ge=0, le=28, strict=True)
-    own_bubble_color: str | None = Field(default=None, pattern=HEX_COLOR)
-    other_bubble_color: str | None = Field(default=None, pattern=HEX_COLOR)
+    own_bubble_color: str | None = Field(default=None, pattern=HEX_COLOR_ALPHA)
+    other_bubble_color: str | None = Field(default=None, pattern=HEX_COLOR_ALPHA)
     background: Background = Field(default_factory=Background)
     # Read-only: content hash of the uploaded background object, None when nothing is uploaded.
     # Accepted on input so a response can be sent back unchanged, but always overwritten.
@@ -77,6 +79,11 @@ class Appearance(BaseModel):
     # Built-in navigation views hidden from the left rail. At least one chat view stays visible.
     hidden_views: list[NavView] = Field(default_factory=list, max_length=6)
     version: Literal[1] = 1
+
+    @field_validator("own_bubble_color", "other_bubble_color")
+    @classmethod
+    def _lowercase_color(cls, v: str | None) -> str | None:
+        return v.lower() if v is not None else None
 
     @field_validator("hidden_views")
     @classmethod

@@ -44,8 +44,10 @@ async def test_put_round_trip():
         )
         r = await alice.put(URL, json=doc)
         assert r.status_code == 200, r.text
-        assert r.json()["data"] == doc
-        assert (await alice.get(URL)).json()["data"] == doc
+        # Bubble colours are normalised to lowercase.
+        expected = {**doc, "own_bubble_color": "#aabbcc"}
+        assert r.json()["data"] == expected
+        assert (await alice.get(URL)).json()["data"] == expected
     finally:
         await alice.aclose()
 
@@ -66,6 +68,12 @@ async def test_put_replaces_whole_document():
     [
         {"own_bubble_color": "red"},
         {"other_bubble_color": "#12345"},
+        {"other_bubble_color": "#1234567"},
+        {"own_bubble_color": "#123456789"},
+        {"own_bubble_color": "#12345"},
+        {"own_bubble_color": "#12345g80"},
+        {"own_bubble_color": "11223344"},
+        {"background": {"kind": "color", "color": "#ffffff80"}},
         {"font_size": 11},
         {"font_size": 23},
         {"font_size": "15"},
@@ -157,5 +165,33 @@ async def test_bubble_radius_bounds_round_trip(radius):
         assert r.status_code == 200, r.text
         assert r.json()["data"]["bubble_radius"] == radius
         assert (await alice.get(URL)).json()["data"]["bubble_radius"] == radius
+    finally:
+        await alice.aclose()
+
+
+@pytest.mark.parametrize(
+    ("sent", "stored"),
+    [("#AABBCC80", "#aabbcc80"), ("#11223344", "#11223344"), ("#FFFFFF", "#ffffff")],
+)
+async def test_bubble_colors_accept_alpha_and_normalise(sent, stored):
+    alice, _ = await _register_user()
+    try:
+        doc = _doc(own_bubble_color=sent, other_bubble_color=sent)
+        r = await alice.put(URL, json=doc)
+        assert r.status_code == 200, r.text
+        data = (await alice.get(URL)).json()["data"]
+        assert data["own_bubble_color"] == stored
+        assert data["other_bubble_color"] == stored
+    finally:
+        await alice.aclose()
+
+
+async def test_background_color_stays_six_digits():
+    alice, _ = await _register_user()
+    try:
+        bg = {"kind": "color", "color": "#336699", "gradient": None, "image": None}
+        r = await alice.put(URL, json=_doc(background=bg))
+        assert r.status_code == 200, r.text
+        assert r.json()["data"]["background"] == bg
     finally:
         await alice.aclose()

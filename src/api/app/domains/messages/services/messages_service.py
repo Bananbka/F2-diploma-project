@@ -758,6 +758,69 @@ async def get_chat_messages(
     return res
 
 
+async def get_messages_around(
+    db: AsyncSession,
+    mongo_db: AsyncIOMotorDatabase,
+    user_id: uuid.UUID,
+    chat_id: uuid.UUID,
+    message_id: str,
+    limit: int = 50,
+) -> list[MessageResponse]:
+    """A window of history centred on `message_id`, newest first like `get_chat_messages`.
+
+    The target is always included. Up to `limit // 2` newer messages are taken, the rest of the
+    budget goes to older ones (so near the newest end the window is simply older-heavy). Same
+    history floor and control-message exclusion as the plain listing; a target that does not
+    exist, is in another chat, is a control message or sits below the caller's floor is a 404 —
+    the same answer for all of them, so the endpoint cannot probe other chats.
+    """
+    chat, participant = await get_chat_and_participant_or_403(db, chat_id, user_id)
+    target_id = objectify_id(message_id)
+    collection = mongo_db["messages"]
+    base = {"chat_id": chat_id, "is_control": {"$ne": True}}
+
+    floor = None
+    if participant.history_start_message_id:
+        floor = objectify_id(participant.history_start_message_id)
+
+    missing = AppException(404, "MESSAGE_NOT_FOUND", "Message not found.")
+    if floor is not None and target_id <= floor:
+        raise missing
+    target = await collection.find_one({**base, "_id": target_id})
+    if target is None:
+        raise missing
+
+    newer_cap = limit // 2
+    newer = (
+        await collection.find({**base, "_id": {"$gt": target_id}})
+        .sort("_id", 1)
+        .limit(newer_cap)
+        .to_list(length=newer_cap)
+        if newer_cap
+        else []
+    )
+    older_cap = limit - 1 - len(newer)
+    older: list[dict] = []
+    if older_cap > 0:
+        older_id: dict = {"$lt": target_id}
+        if floor is not None:
+            older_id["$gt"] = floor
+        older = (
+            await collection.find({**base, "_id": older_id})
+            .sort("_id", -1)
+            .limit(older_cap)
+            .to_list(length=older_cap)
+        )
+
+    docs = [*reversed(newer), target, *older]
+    res = []
+    for msg in docs:
+        msg["_id"] = str(msg["_id"])
+        msg["content_format"] = resolve_content_format(msg, chat)
+        res.append(MessageResponse(**msg))
+    return res
+
+
 async def get_poll_votes(
     db: AsyncSession,
     mongo_db: AsyncIOMotorDatabase,

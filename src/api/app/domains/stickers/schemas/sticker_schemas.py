@@ -94,3 +94,5 @@ class StickerPackSummary(BaseModel):
     is_public: bool
     sticker_count: int
     cover_image_url: str | None = None
+    # Owner display name (full_name, falling back to username) - public projection only.
+    owner_name: str | None = None
