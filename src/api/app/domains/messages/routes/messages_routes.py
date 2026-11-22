@@ -1,6 +1,6 @@
 ﻿import uuid
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Request, Response
 from fastapi import Path, Query
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -8,7 +8,8 @@ from loguru import logger
 from redis.asyncio import Redis
 
 from app.core.exceptions import AppException
-from app.core.rate_limit import enforce_rate_limit
+from app.core.config import settings
+from app.core.rate_limit import enforce_rate_limit, enforce_user_tiers
 from app.core.responses import SuccessResponse
 from app.domains.chats.services.chat_services import get_chat_participants_ids
 from app.domains.messages.schemas.messages_schemas import (
@@ -51,6 +52,14 @@ POLL_VOTES_READ_LIMIT = 120
 PIN_WRITE_LIMIT = 60
 
 
+def send_tiers() -> list[tuple[str, int, int]]:
+    """Burst then sustained tiers for POST /messages/ (sends, stickers, forwards, poll controls)."""
+    return [
+        ("burst", settings.MSG_SEND_BURST_LIMIT, settings.MSG_SEND_BURST_WINDOW),
+        ("sustained", settings.MSG_SEND_SUSTAINED_LIMIT, settings.MSG_SEND_SUSTAINED_WINDOW),
+    ]
+
+
 async def _fan_out(
     publisher: EventPublisher, db: AsyncSession, chat_id, envelope: WSMessageEnvelope
 ) -> None:
@@ -91,7 +100,8 @@ async def _broadcast(
 @router.post("/", response_model=SuccessResponse[MessageResponse], status_code=201,
              include_in_schema=False)
 async def create_message(
-        message_in: MessageCreateRequest, response: Response, user: User = Depends(get_current_user),
+        message_in: MessageCreateRequest, response: Response, request: Request,
+        user: User = Depends(get_current_user),
         db: AsyncSession = Depends(get_db), redis: Redis = Depends(get_redis),
         publisher: EventPublisher = Depends(get_event_publisher),
         mongo_db: AsyncIOMotorDatabase = Depends(get_mongo_db)
@@ -102,6 +112,11 @@ async def create_message(
         identifier=str(user.id),
         limit=MESSAGE_WRITE_LIMIT,
         window_seconds=MESSAGE_WRITE_WINDOW,
+        message="You are sending messages too quickly. Please slow down.",
+    )
+    await enforce_user_tiers(
+        redis, request, scope="message-send", user_id=user.id,
+        tiers=send_tiers(),
         message="You are sending messages too quickly. Please slow down.",
     )
 
@@ -148,7 +163,7 @@ async def get_poll_votes(
 
 @router.put("/{message_id}", response_model=SuccessResponse[MessageResponse])
 async def edit_message(
-        message_in: MessageUpdateRequest,
+        message_in: MessageUpdateRequest, request: Request,
         message_id: str = Path(..., description="Message ID"), user: User = Depends(get_current_user),
         db: AsyncSession = Depends(get_db), mongo_db: AsyncIOMotorDatabase = Depends(get_mongo_db),
         redis: Redis = Depends(get_redis),
@@ -162,6 +177,11 @@ async def edit_message(
         window_seconds=MESSAGE_WRITE_WINDOW,
         message="You are sending messages too quickly. Please slow down.",
     )
+    await enforce_user_tiers(
+        redis, request, scope="message-edit", user_id=user.id,
+        tiers=[("minute", settings.MSG_EDIT_LIMIT, settings.MSG_EDIT_WINDOW)],
+        message="You are editing messages too quickly. Please slow down.",
+    )
 
     upd_msg = await messages_service.update_message(db, mongo_db, user.id, message_id, message_in)
 
@@ -172,10 +192,18 @@ async def edit_message(
 
 @router.delete("/{message_id}", response_model=SuccessResponse[dict])
 async def delete_message(
+        request: Request,
         message_id: str = Path(..., description="Message ID"), user: User = Depends(get_current_user),
         db: AsyncSession = Depends(get_db), mongo_db: AsyncIOMotorDatabase = Depends(get_mongo_db),
+        redis: Redis = Depends(get_redis),
         publisher: EventPublisher = Depends(get_event_publisher)
 ):
+    await enforce_user_tiers(
+        redis, request, scope="message-delete", user_id=user.id,
+        tiers=[("minute", settings.MSG_DELETE_LIMIT, settings.MSG_DELETE_WINDOW)],
+        message="You are deleting messages too quickly. Please slow down.",
+    )
+
     chat_id = await messages_service.delete_message(db, mongo_db, user.id, message_id)
 
     await _fan_out(
@@ -196,7 +224,7 @@ async def delete_message(
 # REACTIONS
 @router.post("/{message_id}/reactions", response_model=SuccessResponse[MessageResponse])
 async def react_to_message(
-        reaction_in: ReactionRequest,
+        reaction_in: ReactionRequest, request: Request,
         message_id: str = Path(..., description="Message ID"), user: User = Depends(get_current_user),
         db: AsyncSession = Depends(get_db), mongo_db: AsyncIOMotorDatabase = Depends(get_mongo_db),
         redis: Redis = Depends(get_redis),
@@ -214,6 +242,11 @@ async def react_to_message(
         identifier=str(user.id),
         limit=REACTION_WRITE_LIMIT,
         window_seconds=REACTION_WRITE_WINDOW,
+        message="You are reacting too quickly. Please slow down.",
+    )
+    await enforce_user_tiers(
+        redis, request, scope="message-reaction", user_id=user.id,
+        tiers=[("burst", settings.MSG_REACTION_BURST_LIMIT, settings.MSG_REACTION_BURST_WINDOW)],
         message="You are reacting too quickly. Please slow down.",
     )
 
@@ -236,6 +269,7 @@ async def react_to_message(
     "/{message_id}/reactions/{emoji}", response_model=SuccessResponse[MessageResponse]
 )
 async def unreact_to_message(
+        request: Request,
         message_id: str = Path(..., description="Message ID"),
         emoji: str = Path(..., description="The emoji to remove", min_length=1, max_length=32),
         user: User = Depends(get_current_user),
@@ -259,6 +293,11 @@ async def unreact_to_message(
         identifier=str(user.id),
         limit=REACTION_WRITE_LIMIT,
         window_seconds=REACTION_WRITE_WINDOW,
+        message="You are reacting too quickly. Please slow down.",
+    )
+    await enforce_user_tiers(
+        redis, request, scope="message-reaction", user_id=user.id,
+        tiers=[("burst", settings.MSG_REACTION_BURST_LIMIT, settings.MSG_REACTION_BURST_WINDOW)],
         message="You are reacting too quickly. Please slow down.",
     )
 
