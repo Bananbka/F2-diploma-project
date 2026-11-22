@@ -8,9 +8,7 @@ import {
     DEFAULT_APPEARANCE,
     DEFAULT_BACKGROUND_IMAGE,
     normalizeAppearance,
-    restoreBubbleAlpha,
     sanitizeHiddenViews,
-    toWireAppearance,
 } from '../models/appearance.model';
 import { AppearanceApiService } from './appearance-api.service';
 import { BackgroundImageService } from './background-image.service';
@@ -74,8 +72,7 @@ export class AppearanceStore {
         this.loadStarted = true;
         try {
             const remote = await firstValueFrom(this.api.get());
-            // The server never holds alpha, so what this device remembers is laid back over its reply.
-            const normalized = restoreBubbleAlpha(normalizeAppearance(remote), this._value());
+            const normalized = normalizeAppearance(remote);
             this.confirmed = normalized;
             // An edit made while the GET was in flight is newer than what the server sent.
             if (!this.dirty) {
@@ -133,8 +130,8 @@ export class AppearanceStore {
         this.timer = null;
         const sent = this._value();
         try {
-            const saved = await firstValueFrom(this.api.put(toWireAppearance(sent)));
-            this.confirmed = restoreBubbleAlpha(normalizeAppearance(saved), sent);
+            const saved = await firstValueFrom(this.api.put(sent));
+            this.confirmed = normalizeAppearance(saved);
             if (!this.timer) {
                 this.dirty = false;
             }
@@ -191,10 +188,7 @@ export class AppearanceStore {
     async removeBackgroundImage(): Promise<boolean> {
         this.cancelPending();
         try {
-            const saved = restoreBubbleAlpha(
-                normalizeAppearance(await firstValueFrom(this.api.deleteBackgroundImage())),
-                this._value()
-            );
+            const saved = normalizeAppearance(await firstValueFrom(this.api.deleteBackgroundImage()));
             this.confirmed = saved;
             this.images.clear();
             this.set(saved);

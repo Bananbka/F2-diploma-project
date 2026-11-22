@@ -1,6 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { LocationPayload } from '../../../core/models/message-payload';
+import { horizontalOverflow, mountInFrame, PHONE_WIDTHS } from '../../../testing/narrow-frame';
 import { LocationDialogComponent } from './location-dialog.component';
 
 type Success = (position: GeolocationPosition) => void;
@@ -96,4 +97,17 @@ describe('LocationDialogComponent', () => {
         expect(sent).toEqual([]);
         expect(host.textContent).toContain('Blocked.');
     });
+
+    for (const width of PHONE_WIDTHS) {
+        it(`has no horizontal overflow at ${width}px`, () => {
+            const target = TestBed.createComponent(LocationDialogComponent);
+            target.detectChanges();
+            const frame = mountInFrame(target.nativeElement as HTMLElement, width);
+            try {
+                expect(horizontalOverflow(frame, target.nativeElement as HTMLElement)).toEqual([]);
+            } finally {
+                frame.dispose();
+            }
+        });
+    }
 });

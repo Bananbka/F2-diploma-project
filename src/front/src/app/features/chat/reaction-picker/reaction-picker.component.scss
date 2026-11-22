@@ -8,7 +8,8 @@
     border-radius: var(--radius-xl);
     box-shadow: 0 8px 24px rgb(0 0 0 / 45%);
     white-space: nowrap;
-    overflow: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
 
     &.is-full {
         width: min(21rem, calc(100vw - 1rem));

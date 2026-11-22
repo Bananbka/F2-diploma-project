@@ -373,8 +373,11 @@
     >
         @if (loading() && conversation().length === 0) {
             <!-- Neutral shapes only: a skeleton must never look like decrypted text. -->
-            <app-skeleton-region label="Decrypting conversation…">
-                <ng-container *ngTemplateOutlet="historySkeleton" />
+            <app-skeleton-region
+                class="opening-skeleton"
+                label="Decrypting conversation…"
+            >
+                <ng-container *ngTemplateOutlet="historySkeleton; context: { count: skeletonCount(), fill: true }" />
             </app-skeleton-region>
         }
 
@@ -524,6 +527,27 @@
             </div>
         }
     </div>
+
+    @if (jumpLoading()) {
+        <div
+            class="jump-status"
+            role="status"
+        >
+            <app-skeleton
+                width="6rem"
+                height="0.625rem"
+            />
+            Finding message…
+        </div>
+    } @else if (detached()) {
+        <button
+            type="button"
+            class="jump-status is-action"
+            (click)="backToLatest()"
+        >
+            Back to latest messages
+        </button>
+    }
 
     @if (isSelecting()) {
         <!-- Replaces the composer rather than sitting beside it: while picking messages the only
@@ -726,9 +750,13 @@
 <ng-template
     #historySkeleton
     let-count="count"
+    let-fill="fill"
 >
-    <div class="history-skeleton">
-        @for (bubble of historyBubbles.slice(0, count ?? historyBubbles.length); track $index) {
+    <div
+        class="history-skeleton"
+        [class.is-fill]="fill"
+    >
+        @for (bubble of bubblesFor(count); track $index) {
             <app-skeleton
                 shape="bubble"
                 [align]="bubble.end ? 'end' : 'start'"

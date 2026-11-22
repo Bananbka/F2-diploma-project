@@ -24,6 +24,8 @@ export interface StickerPack {
 export interface StickerPackSummary {
     id: string;
     owner_id: string;
+    /** The author's display name, resolved by the server (there is no client-side lookup). */
+    owner_name: string;
     title: string;
     is_public: boolean;
     sticker_count: number;

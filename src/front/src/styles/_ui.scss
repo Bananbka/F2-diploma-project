@@ -223,7 +223,7 @@
         display: flex;
         align-items: flex-start;
         gap: 0.625rem;
-        margin-top: 1rem;
+        margin: 1rem 0;
         padding: 0.875rem;
         background: var(--surface);
         border: 1px solid var(--border);
@@ -237,6 +237,10 @@
             height: 1rem;
             margin-top: 0.125rem;
             color: var(--primary);
+        }
+
+        &:last-child {
+            margin-bottom: 0;
         }
     }
 
@@ -278,6 +282,7 @@
     display: flex;
     align-items: flex-start;
     gap: 0.75rem;
+    margin: 0 0 1rem;
     padding: 0.875rem 1rem;
     background: var(--danger-surface);
     border: 1px solid var(--danger-border);
@@ -419,7 +424,7 @@
         display: flex;
         align-items: flex-start;
         gap: 0.625rem;
-        margin: 1rem 0 0;
+        margin: 1rem 0;
         padding: 0.875rem;
         background: var(--surface);
         border: 1px solid var(--border);
@@ -434,6 +439,10 @@
             height: 1rem;
             margin-top: 0.125rem;
             color: var(--primary);
+        }
+
+        &:last-child {
+            margin-bottom: 0;
         }
     }
 
@@ -724,4 +733,19 @@ $phone-query: '(width < 40rem)';
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
+}
+
+/* A deliberate horizontal carousel (tab strips, pack bars): no scrollbar, no scroll chaining, and the
+   edges fade out so it reads as "more this way". The element needs at least `$fade` of horizontal
+   padding so the first and last items sit clear of the fade when scrolled to either end. */
+@mixin carousel($fade: 0.5rem) {
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    mask-image: linear-gradient(90deg, transparent, #000 $fade, #000 calc(100% - #{$fade}), transparent);
+
+    &::-webkit-scrollbar {
+        display: none;
+    }
 }

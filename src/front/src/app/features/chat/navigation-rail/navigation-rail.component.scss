@@ -5,15 +5,16 @@
     flex-direction: column;
     align-items: center;
     flex-shrink: 0;
-    width: 4.5rem;
+    /* A compact strip: a 44px tile with 6px either side (56px; the root font is 15px, so pixels here). Width comes off the padding, never the tile. */
+    width: var(--rail-width, 56px);
     height: 100%;
-    padding: 1rem 0;
+    padding: 0.75rem 0;
     background: var(--card);
     border-right: 1px solid var(--border);
 }
 
 .mark {
-    margin-bottom: 1.5rem;
+    margin-bottom: 1rem;
 }
 
 .tabs {
@@ -22,8 +23,9 @@
     flex-direction: column;
     align-items: center;
     gap: 0.25rem;
+    min-width: 0;
     min-height: 0;
-    padding: 0 0.5rem;
+    padding: 0 6px;
     overflow-x: hidden;
     overflow-y: auto;
     scrollbar-width: none;
@@ -31,9 +33,11 @@
 
 .badge {
     position: absolute;
-    top: 0.125rem;
-    right: 0.125rem;
+    /* Inside the tile, so a three-digit count never reaches the edge of the strip. */
+    top: 0;
+    right: 0;
     min-width: 1rem;
+    max-width: 100%;
     padding: 0 0.25rem;
     background: var(--primary);
     border-radius: 999px;
@@ -52,7 +56,7 @@
 }
 
 .rail-button {
-    @include ui.icon-button(3rem);
+    @include ui.icon-button(44px);
 
     position: relative;
     flex-shrink: 0;
@@ -63,8 +67,8 @@
     }
 
     lucide-icon {
-        width: 1.25rem;
-        height: 1.25rem;
+        width: 24px;
+        height: 24px;
     }
 }
 
@@ -75,10 +79,15 @@
 
 .account-trigger {
     display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    /* The avatar is smaller than a finger; the button keeps the full 44px hit area around it. */
+    width: 44px;
+    height: 44px;
     padding: 0;
     background: none;
     border: none;
-    border-radius: 50%;
+    border-radius: var(--radius-lg);
 }
 
 .menu {
@@ -164,10 +173,9 @@
 
     .tabs {
         flex-direction: row;
-        padding: 0;
-        overflow-x: auto;
-        overflow-y: hidden;
+        padding: 0 0.5rem;
         min-width: 0;
+        @include ui.carousel;
     }
 
     .foot {

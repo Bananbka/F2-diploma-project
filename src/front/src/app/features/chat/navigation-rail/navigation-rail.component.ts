@@ -30,7 +30,7 @@ import { ContextMenuEntry } from '../../../shared/ui/context-menu/context-menu.m
 import { SettingsService, SettingsTab } from '../../settings/settings.service';
 import { chatsInFolder, ChatViewKey, folderKey, inSystemView, unreadTotal } from '../chat-views';
 import { canHideView, DEFAULT_VIEWS, DefaultView } from '../default-views';
-import { FolderEditDialogComponent } from '../folder-edit-dialog/folder-edit-dialog.component';
+import { FolderDialogService } from '../folder-dialog.service';
 import { folderIconFor } from '../folder-icons';
 
 export interface RailItem {
@@ -50,13 +50,7 @@ export interface RailItem {
  */
 @Component({
     selector: 'app-navigation-rail',
-    imports: [
-        LucideAngularModule,
-        AvatarComponent,
-        BrandMarkComponent,
-        ContextMenuDirective,
-        FolderEditDialogComponent,
-    ],
+    imports: [LucideAngularModule, AvatarComponent, BrandMarkComponent, ContextMenuDirective],
     templateUrl: './navigation-rail.component.html',
     styleUrl: './navigation-rail.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -86,11 +80,10 @@ export class NavigationRailComponent {
 
     readonly user = this.session.user;
     /** Archived chats are out of every view, so out of every view's badge too (the Archived row counts them). */
-    readonly allChats = this.chatStore.chats;
     readonly chats = computed(() => this.chatStore.chats().filter((c) => c.is_archived !== true));
 
-    /** The folder dialog: closed, creating, or editing one (and which part to land on). */
-    readonly folderDialog = signal<{ folder: Folder | null; focus: 'name' | 'chats' } | null>(null);
+    /** The folder dialog is rendered by the shell, so it also opens from places that have no rail. */
+    private readonly folderDialog = inject(FolderDialogService);
 
     /** The built-in chat views the user has not hidden. */
     readonly systemItems = computed<RailItem[]>(() =>
@@ -140,7 +133,7 @@ export class NavigationRailComponent {
     }
 
     openFolderDialog(request?: { folder: Folder; focus: 'name' | 'chats' }): void {
-        this.folderDialog.set({ folder: request?.folder ?? null, focus: request?.focus ?? 'name' });
+        this.folderDialog.open({ folder: request?.folder ?? null, focus: request?.focus ?? 'name' });
     }
 
     /** Right-click, long-press or the menu key on a built-in view. */

@@ -296,6 +296,264 @@ describe('ChatStoreService', () => {
             });
         });
 
+        describe('unsent rows keep the place they were sent from (backlog 37)', () => {
+            let messages: jasmine.SpyObj<MessageService>;
+
+            beforeEach(() => {
+                sessionUser = { id: ME };
+                messages = TestBed.inject(MessageService) as jasmine.SpyObj<MessageService>;
+                store.chats.set([chat()]);
+                store.activeChatId.set(CHAT);
+                store.messages.set([decrypted('a', 'ok')]);
+            });
+
+            /** A compact picture of the list: message ids, and `~text` for an unsent row. */
+            const shape = () =>
+                store.conversation().map((item) => {
+                    if (item.kind === 'message') {
+                        return item.message.id;
+                    }
+                    return item.kind === 'pending' ? `~${item.pending.text}` : item.kind;
+                });
+
+            const accept = (id: string) => {
+                messages.sendText.and.resolveTo(messageResponse({ _id: id, sender_id: ME }));
+                messages.recordOutgoing.and.returnValue({ ...decrypted(id, 'ok'), senderId: ME });
+            };
+            const append = (message: DecryptedMessage) =>
+                (store as unknown as { appendDecrypted(m: DecryptedMessage): void }).appendDecrypted(message);
+
+            it('leaves a failed row above a message that went through after it', async () => {
+                messages.sendText.and.rejectWith(new Error('offline'));
+                await store.send('lost');
+                expect(shape()).toEqual(['a', '~lost']);
+
+                accept('b');
+                await store.send('fine');
+
+                expect(shape()).toEqual(['a', '~lost', 'b']);
+            });
+
+            it('keeps several failed rows in the order they were sent, among the delivered ones', async () => {
+                messages.sendText.and.rejectWith(new Error('offline'));
+                await store.send('one');
+                accept('b');
+                await store.send('ok');
+                messages.sendText.and.rejectWith(new Error('offline'));
+                await store.send('two');
+                await store.send('three');
+
+                expect(shape()).toEqual(['a', '~one', 'b', '~two', '~three']);
+            });
+
+            it('does not move a failed row when someone else writes after it', async () => {
+                messages.sendText.and.rejectWith(new Error('offline'));
+                await store.send('lost');
+
+                append(decrypted('c', 'ok'));
+
+                expect(shape()).toEqual(['a', '~lost', 'c']);
+            });
+
+            it('retry keeps the row in place when nothing newer exists, with the same time and node', async () => {
+                messages.sendText.and.rejectWith(new Error('offline'));
+                await store.send('lost');
+                const [failed] = store.pending();
+                const key = (store.conversation().at(-1) as { key: string }).key;
+
+                messages.sendText.and.rejectWith(new Error('still offline'));
+                await store.retry(failed.localId);
+
+                expect(shape()).toEqual(['a', '~lost']);
+                expect(store.pending()[0].createdAt).toBe(failed.createdAt);
+                expect((store.conversation().at(-1) as { key: string }).key).toBe(key);
+
+                accept('b');
+                await store.retry(failed.localId);
+                expect(shape()).toEqual(['a', 'b']);
+                expect((store.conversation().at(-1) as { key: string }).key).toBe(key);
+            });
+
+            it('retry goes to the end when something newer has arrived since', async () => {
+                messages.sendText.and.rejectWith(new Error('offline'));
+                await store.send('lost');
+                append(decrypted('c', 'ok'));
+                expect(shape()).toEqual(['a', '~lost', 'c']);
+
+                await store.retry(store.pending()[0].localId);
+
+                expect(shape()).toEqual(['a', 'c', '~lost']);
+            });
+
+            it('discard removes only that row', async () => {
+                messages.sendText.and.rejectWith(new Error('offline'));
+                await store.send('one');
+                accept('b');
+                await store.send('ok');
+                messages.sendText.and.rejectWith(new Error('offline'));
+                await store.send('two');
+
+                store.discardPending(store.pending()[0].localId);
+
+                expect(shape()).toEqual(['a', 'b', '~two']);
+            });
+
+            it('puts a row sent into an empty chat before whatever arrives later', () => {
+                store.messages.set([]);
+                store.pending.set([
+                    {
+                        localId: 'local-1',
+                        text: 'first',
+                        createdAt: '2026-01-01T00:00:00Z',
+                        afterId: null,
+                        seq: 0,
+                        status: 'failed',
+                        rekeyFailure: false,
+                        clientMessageId: 'c1',
+                    },
+                ]);
+                expect(shape()).toEqual(['~first']);
+
+                append(decrypted('a', 'ok'));
+                expect(shape()).toEqual(['~first', 'a']);
+            });
+
+            it('keeps a row that was sent after an in-flight one below it once that one lands', async () => {
+                let release!: () => void;
+                messages.sendText.and.callFake(
+                    () =>
+                        new Promise((resolve) => {
+                            release = () => resolve(messageResponse({ _id: 'b', sender_id: ME }));
+                        })
+                );
+                messages.recordOutgoing.and.returnValue({ ...decrypted('b', 'ok'), senderId: ME });
+                const first = store.send('first');
+                await Promise.resolve();
+                await Promise.resolve();
+                // The second send fails at once, while the first is still in flight.
+                messages.sendText.and.rejectWith(new Error('offline'));
+                for (let i = 0; i < 5; i += 1) {
+                    await Promise.resolve();
+                }
+                await store.send('second');
+                expect(shape()).toEqual(['a', '~first', '~second']);
+
+                release();
+                await first;
+
+                expect(shape()).toEqual(['a', 'b', '~second']);
+            });
+        });
+
+        describe('jumping to a message outside the loaded history (backlog 28)', () => {
+            let messages: jasmine.SpyObj<MessageService>;
+
+            beforeEach(() => {
+                messages = TestBed.inject(MessageService) as jasmine.SpyObj<MessageService>;
+                store.chats.set([chat()]);
+                store.activeChatId.set(CHAT);
+            });
+
+            const loaded = (...page: DecryptedMessage[]) =>
+                messages.loadMessages.and.resolveTo({ raw: [], messages: page });
+            const ids = () => store.messages().map((m) => m.id);
+
+            it('does not fetch what is already loaded', async () => {
+                store.messages.set([decrypted('m3', 'ok')]);
+
+                expect(await store.revealMessage('m3')).toBeTrue();
+                expect(messages.loadMessages).not.toHaveBeenCalled();
+            });
+
+            it('asks for the window around the target and merges it by id with the loaded history', async () => {
+                store.messages.set([decrypted('m3', 'ok'), decrypted('m4', 'ok')]);
+                loaded(decrypted('m1', 'ok'), decrypted('m2', 'ok'), decrypted('m3', 'ok'));
+
+                expect(await store.revealMessage('m2')).toBeTrue();
+
+                expect(messages.loadMessages.calls.mostRecent().args[4]).toBe('m2');
+                expect(ids()).toEqual(['m1', 'm2', 'm3', 'm4']);
+                expect(store.detachedFromLatest()).toBeFalse();
+            });
+
+            it('shows a disjoint window as detached and holds new arrivals back until the latest is reopened', async () => {
+                store.messages.set([decrypted('m9', 'ok')]);
+                loaded(decrypted('m1', 'ok'), decrypted('m2', 'ok'));
+
+                expect(await store.revealMessage('m1')).toBeTrue();
+
+                expect(ids()).toEqual(['m1', 'm2']);
+                expect(store.detachedFromLatest()).toBeTrue();
+
+                const incoming = (
+                    store as unknown as { onIncomingMessage(c: string, r: Record<string, unknown>): Promise<void> }
+                ).onIncomingMessage.bind(store);
+                await incoming(CHAT, messageResponse({ _id: 'm10' }) as unknown as Record<string, unknown>);
+                expect(ids()).toEqual(['m1', 'm2']);
+            });
+
+            it('toasts and resolves false when the message is gone', async () => {
+                messages.loadMessages.and.rejectWith(
+                    new HttpErrorResponse({ status: 404, error: { error_code: 'MESSAGE_NOT_FOUND' } })
+                );
+
+                expect(await store.revealMessage('gone')).toBeFalse();
+
+                expect(TestBed.inject(ToastService).toasts()[0].message).toBe('That message is no longer available');
+                expect(store.jumpLoading()).toBeFalse();
+            });
+        });
+
+        describe('own echo before the send response (backlog 14)', () => {
+            it('resolves to the row key whichever of the two arrives first', async () => {
+                sessionUser = { id: ME };
+                const messages = TestBed.inject(MessageService) as jasmine.SpyObj<MessageService>;
+                store.chats.set([chat()]);
+                store.activeChatId.set(CHAT);
+                let release!: () => void;
+                messages.sendText.and.callFake(
+                    (_chat: string, _text: string, _reply: unknown, _att: unknown, _x: unknown, id: string) =>
+                        new Promise((resolve) => {
+                            release = () =>
+                                resolve(messageResponse({ _id: 'sent', sender_id: ME, client_message_id: id }));
+                        })
+                );
+                const own = { ...decrypted('sent', 'ok'), senderId: ME };
+                messages.recordOutgoing.and.returnValue(own);
+                messages.decrypt.and.resolveTo(own);
+
+                const sending = store.send('hi');
+                await Promise.resolve();
+                await Promise.resolve();
+                const row = store.conversation().at(-1) as { kind: string; key: string };
+                expect(row.kind).toBe('pending');
+
+                // The echo wins the race.
+                const incoming = (
+                    store as unknown as {
+                        onIncomingMessage(chatId: string, raw: Record<string, unknown>): Promise<void>;
+                    }
+                ).onIncomingMessage.bind(store);
+                await incoming(CHAT, {
+                    ...messageResponse({ _id: 'sent', sender_id: ME }),
+                    client_message_id: store.pending()[0].clientMessageId,
+                });
+
+                let items = store.conversation();
+                expect(items.length).withContext('the row is swapped, not duplicated').toBe(1);
+                expect(items[0].kind).toBe('message');
+                expect((items[0] as { key: string }).key).toBe(row.key);
+
+                release();
+                await sending;
+
+                items = store.conversation();
+                expect(items.length).toBe(1);
+                expect((items[0] as { key: string }).key).toBe(row.key);
+                expect(store.pending().length).toBe(0);
+            });
+        });
+
         it('shows the history floor only once there is nothing older to fetch', () => {
             store.chats.set([chat()]);
             store.activeChatId.set(CHAT);

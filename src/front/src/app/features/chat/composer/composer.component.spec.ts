@@ -13,6 +13,7 @@ import {
     VoiceRecorderService,
 } from '../../../core/services/voice-recorder.service';
 import { loadEmojiSearchData } from '../../../shared/emoji/emoji-autocomplete';
+import { horizontalOverflow, isShown, mountInFrame, NarrowFrame, PHONE_WIDTHS } from '../../../testing/narrow-frame';
 import { ComposedMessage, ComposerComponent } from './composer.component';
 
 /**
@@ -52,13 +53,29 @@ describe('ComposerComponent', () => {
     let fixture: ComponentFixture<ComposerComponent>;
     let profileApi: jasmine.SpyObj<ProfileApiService>;
     let voiceRecorder: ReturnType<typeof fakeVoiceRecorder>;
+    const frames: NarrowFrame[] = [];
     let recents: { emoji: ReturnType<typeof signal<string[]>>; addEmoji: jasmine.Spy };
 
     function create(): HTMLElement {
         fixture = TestBed.createComponent(ComposerComponent);
+        // Pinned: the runner's own window width must not decide which layout a spec exercises.
+        fixture.componentInstance.compact.set(false);
         fixture.detectChanges();
         return fixture.nativeElement as HTMLElement;
     }
+
+    /** The phone layout, rendered in an iframe of the given width so its media queries and grid are real. */
+    function createCompact(width: number): { host: HTMLElement; frame: NarrowFrame } {
+        fixture = TestBed.createComponent(ComposerComponent);
+        fixture.componentInstance.compact.set(true);
+        fixture.detectChanges();
+        const host = fixture.nativeElement as HTMLElement;
+        const frame = mountInFrame(host, width);
+        frames.push(frame);
+        return { host, frame };
+    }
+
+    afterEach(() => frames.splice(0).forEach((frame) => frame.dispose()));
 
     beforeEach(async () => {
         profileApi = jasmine.createSpyObj<ProfileApiService>('ProfileApiService', ['upload']);
@@ -1147,6 +1164,46 @@ describe('ComposerComponent', () => {
             expect(fixture.componentInstance.suggestions()[0].emoji).toBe('🫀');
         });
 
+        for (const width of PHONE_WIDTHS) {
+            it(`never scrolls sideways at ${width}px and shows only the options that fit`, async () => {
+                const { host, frame } = createCompact(width);
+                await type(host, ':heart');
+                await new Promise((resolve) => setTimeout(resolve, 50));
+                fixture.detectChanges();
+
+                const box = strip(host) as HTMLElement;
+                expect(box).not.toBeNull();
+                expect(box.scrollWidth).toBeLessThanOrEqual(box.clientWidth);
+                expect(getComputedStyle(box).overflowX).not.toBe('auto');
+                const shown = options(host);
+                expect(shown.length).toBeGreaterThanOrEqual(4);
+                expect(shown.length).toBe(fixture.componentInstance.shownSuggestions().length);
+                const room = box.getBoundingClientRect();
+                for (const item of shown) {
+                    const rect = item.getBoundingClientRect();
+                    expect(rect.right).toBeLessThanOrEqual(room.right + 0.5);
+                }
+                expect(host.querySelector('.sr-only[aria-live]')?.textContent).toContain(`${shown.length} emoji`);
+                expect(horizontalOverflow(frame, host)).toEqual([]);
+            });
+        }
+
+        it('keeps the arrow keys working across the shown options only', async () => {
+            const { host } = createCompact(320);
+            await type(host, ':heart');
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            fixture.detectChanges();
+
+            const count = options(host).length;
+            for (let i = 0; i < count; i++) {
+                key(host, 'ArrowRight');
+            }
+            expect(fixture.componentInstance.activeSuggestion()).toBe(0);
+            key(host, 'ArrowLeft');
+            expect(fixture.componentInstance.activeSuggestion()).toBe(count - 1);
+            expect(options(host)[count - 1].getAttribute('aria-selected')).toBe('true');
+        });
+
         it('works while editing a message', async () => {
             const host = create();
             fixture.componentRef.setInput('editing', true);
@@ -1379,5 +1436,250 @@ describe('ComposerComponent', () => {
 
             expect(document.activeElement).toBe(box);
         });
+    });
+    describe('phone layout', () => {
+        const WIDTHS = [320, 390, 412];
+
+        const box = (el: Element) => el.getBoundingClientRect();
+
+        for (const width of WIDTHS) {
+            describe(`at ${width}px`, () => {
+                it('is one field across the width with the emoji button inside it on the left and the paperclip on the right', () => {
+                    const { host } = createCompact(width);
+                    const row = box(host.querySelector('.row')!);
+                    const emoji = box(host.querySelector('.emoji-trigger')!);
+                    const area = box(host.querySelector('textarea')!);
+                    const attach = box(host.querySelector('.attach-trigger')!);
+                    const action = box(host.querySelector('.mic-trigger')!);
+
+                    expect(emoji.right).toBeLessThanOrEqual(area.left + 1);
+                    expect(area.right).toBeLessThanOrEqual(attach.left + 1);
+                    expect(attach.right).toBeLessThanOrEqual(action.left);
+                    // The action button is the outermost thing on the right; the field fills the rest.
+                    expect(row.right - action.right).toBeLessThanOrEqual(1); // the row's transparent 1px border
+                    expect(action.left - attach.right).toBeGreaterThanOrEqual(8);
+                    expect(emoji.left - row.left).toBeLessThan(8);
+                });
+
+                it('keeps every control a finger-sized target and the field 48 to 56px tall', () => {
+                    const { host } = createCompact(width);
+                    for (const selector of ['.emoji-trigger', '.attach-trigger', '.mic-trigger']) {
+                        const rect = box(host.querySelector(selector)!);
+                        expect(rect.width).withContext(selector).toBeGreaterThanOrEqual(44);
+                        expect(rect.height).withContext(selector).toBeGreaterThanOrEqual(44);
+                    }
+                    const area = box(host.querySelector('textarea')!);
+                    expect(area.height).toBeGreaterThanOrEqual(48);
+                    expect(area.height).toBeLessThanOrEqual(56);
+                    const field = getComputedStyle(host.querySelector('.row')!, '::before');
+                    expect(parseFloat(field.height)).toBeGreaterThanOrEqual(48);
+                });
+
+                it('uses a 16px font so iOS does not zoom in', () => {
+                    const { host } = createCompact(width);
+                    const size = parseFloat(getComputedStyle(host.querySelector('textarea')!).fontSize);
+                    expect(size).toBeGreaterThanOrEqual(16);
+                });
+
+                it('has no separate plus button and no hard border on the panel', () => {
+                    const { host } = createCompact(width);
+                    expect(host.querySelector('.more-trigger')).toBeNull();
+                    expect(getComputedStyle(host).borderTopWidth).toBe('0px');
+                    expect(getComputedStyle(host).backgroundColor).toBe('rgba(0, 0, 0, 0)');
+                });
+
+                it('does not overflow the screen with a staged file and text', () => {
+                    const { host, frame } = createCompact(width);
+                    fixture.componentInstance.text.set('hello');
+                    fixture.componentInstance.staged.set([{ file: { ...uploaded(), kind: 'file' }, previewUrl: null }]);
+                    fixture.detectChanges();
+                    expect(host.scrollWidth).toBeLessThanOrEqual(frame.window.innerWidth);
+                    expect(box(host.querySelector('.send')!).right).toBeLessThanOrEqual(frame.window.innerWidth);
+                });
+            });
+        }
+
+        it('swaps the microphone for Send in the same slot once there is text', () => {
+            const { host } = createCompact(390);
+            const mic = box(host.querySelector('.mic-trigger')!);
+
+            fixture.componentInstance.text.set('hi');
+            fixture.detectChanges();
+
+            expect(host.querySelector('.mic-trigger')).toBeNull();
+            const send = box(host.querySelector('.send')!);
+            expect(send.left).toBeCloseTo(mic.left, 0);
+            expect(send.top).toBeCloseTo(mic.top, 0);
+            expect(send.width).toBeCloseTo(mic.width, 0);
+
+            fixture.componentInstance.text.set('');
+            fixture.detectChanges();
+            expect(host.querySelector('.send')).toBeNull();
+            expect(host.querySelector('.mic-trigger')).not.toBeNull();
+        });
+
+        it('keeps the blocked microphone state: the MicOff icon and the retry label', () => {
+            const { host } = createCompact(390);
+            fixture.componentInstance.micPermission.set('denied');
+            fixture.detectChanges();
+
+            const mic = host.querySelector('.mic-trigger')!;
+            expect(mic.classList.contains('is-blocked')).toBeTrue();
+            expect(mic.getAttribute('aria-label')).toContain('blocked');
+        });
+
+        it('grows with the text up to six lines and then scrolls', () => {
+            const { host } = createCompact(390);
+            const area = host.querySelector('textarea') as HTMLTextAreaElement;
+            const oneLine = box(area).height;
+
+            area.value = 'a\nb\nc';
+            area.dispatchEvent(new Event('input'));
+            const threeLines = box(area).height;
+            expect(threeLines).toBeGreaterThan(oneLine);
+
+            area.value = Array.from({ length: 20 }, (_, i) => `line ${i}`).join('\n');
+            area.dispatchEvent(new Event('input'));
+            const capped = box(area).height;
+            expect(capped).toBeGreaterThan(threeLines);
+            expect(capped).toBeLessThanOrEqual(173);
+            expect(area.scrollHeight).toBeGreaterThan(area.clientHeight);
+
+            // The field background follows the textarea and the buttons stay on its last line.
+            const field = parseFloat(getComputedStyle(host.querySelector('.row')!, '::before').height);
+            expect(field).toBeCloseTo(capped, 0);
+            expect(box(host.querySelector('.mic-trigger')!).bottom).toBeCloseTo(box(area).bottom, 0);
+        });
+
+        describe('attachment menu', () => {
+            const menu = (host: HTMLElement) => host.querySelector('.attach-menu');
+
+            it('folds file, poll and location into the paperclip', () => {
+                const { host } = createCompact(390);
+                host.querySelector<HTMLButtonElement>('.attach-trigger')!.click();
+                fixture.detectChanges();
+
+                expect(menu(host)).not.toBeNull();
+                expect(host.querySelector('.file-item')).not.toBeNull();
+                expect(host.querySelector('.poll-item')).not.toBeNull();
+                expect(host.querySelector('.location-item')).not.toBeNull();
+                expect(isShown(menu(host))).toBeTrue();
+            });
+
+            it('File opens the picker and closes the menu', () => {
+                const { host } = createCompact(390);
+                const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+                const click = spyOn(input, 'click');
+                host.querySelector<HTMLButtonElement>('.attach-trigger')!.click();
+                fixture.detectChanges();
+                host.querySelector<HTMLButtonElement>('.file-item')!.click();
+                fixture.detectChanges();
+
+                expect(click).toHaveBeenCalled();
+                expect(menu(host)).toBeNull();
+            });
+
+            it('Poll opens the poll dialog', () => {
+                const { host } = createCompact(390);
+                host.querySelector<HTMLButtonElement>('.attach-trigger')!.click();
+                fixture.detectChanges();
+                host.querySelector<HTMLButtonElement>('.poll-item')!.click();
+                fixture.detectChanges();
+
+                expect(fixture.componentInstance.dialog()).toBe('poll');
+                expect(menu(host)).toBeNull();
+            });
+
+            it('while editing: poll and location are refused, emoji and mic are disabled, a file can still be added', () => {
+                const { host } = createCompact(390);
+                fixture.componentRef.setInput('editing', true);
+                fixture.detectChanges();
+                host.querySelector<HTMLButtonElement>('.attach-trigger')!.click();
+                fixture.detectChanges();
+
+                expect(host.querySelector<HTMLButtonElement>('.poll-item')!.disabled).toBeTrue();
+                expect(host.querySelector<HTMLButtonElement>('.location-item')!.disabled).toBeTrue();
+                expect(host.querySelector<HTMLButtonElement>('.file-item')!.disabled).toBeFalse();
+                expect(host.querySelector<HTMLButtonElement>('.emoji-trigger')!.disabled).toBeTrue();
+                expect(host.querySelector<HTMLButtonElement>('.mic-trigger')!.disabled).toBeTrue();
+
+                fixture.componentInstance.openDialog('poll');
+                expect(fixture.componentInstance.dialog()).toBeNull();
+            });
+
+            it('is refused while sending is blocked', () => {
+                const { host } = createCompact(390);
+                fixture.componentRef.setInput('canSend', false);
+                fixture.detectChanges();
+
+                expect(host.querySelector<HTMLButtonElement>('.attach-trigger')!.disabled).toBeTrue();
+                fixture.componentInstance.onAttachClick();
+                expect(fixture.componentInstance.attachOpen()).toBeFalse();
+            });
+
+            it('closes on a tap elsewhere and on Escape', () => {
+                const { host } = createCompact(390);
+                host.querySelector<HTMLButtonElement>('.attach-trigger')!.click();
+                fixture.detectChanges();
+                document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+                fixture.detectChanges();
+                expect(menu(host)).toBeNull();
+
+                host.querySelector<HTMLButtonElement>('.attach-trigger')!.click();
+                fixture.detectChanges();
+                fixture.componentInstance.onDocumentEscape();
+                fixture.detectChanges();
+                expect(menu(host)).toBeNull();
+            });
+
+            it('is absent in a channel: no paperclip, no microphone', () => {
+                const { host } = createCompact(390);
+                fixture.componentRef.setInput('richContent', false);
+                fixture.detectChanges();
+
+                expect(host.querySelector('.attach-trigger')).toBeNull();
+                expect(host.querySelector('.mic-trigger')).toBeNull();
+                expect(host.querySelector('.more-trigger')).toBeNull();
+            });
+        });
+
+        it('replaces the field with the timer, discard and send while recording', () => {
+            const { host } = createCompact(390);
+            voiceRecorder.recordingState.set('recording');
+            fixture.detectChanges();
+
+            expect(host.querySelector('textarea')).toBeNull();
+            expect(host.querySelector('.recording-indicator')).not.toBeNull();
+            const discard = box(host.querySelector('.recording-row .side')!);
+            const send = box(host.querySelector('.recording-row .send')!);
+            expect(discard.width).toBeGreaterThanOrEqual(44);
+            expect(send.width).toBeGreaterThanOrEqual(44);
+            expect(box(host.querySelector('.recording-row')!).right - send.right).toBeLessThanOrEqual(1);
+        });
+
+        it('keeps the desktop layout untouched when not compact', () => {
+            const host = create();
+            expect(host.classList.contains('is-compact')).toBeFalse();
+            expect(host.querySelector('.more-trigger')).not.toBeNull();
+            host.querySelector<HTMLButtonElement>('.attach-trigger')!.click();
+            fixture.detectChanges();
+            expect(host.querySelector('.attach-menu')).toBeNull();
+        });
+    });
+    describe('no horizontal overflow on a phone', () => {
+        for (const width of PHONE_WIDTHS) {
+            it(`resting composer at ${width}px`, () => {
+                const { host, frame } = createCompact(width);
+                expect(horizontalOverflow(frame, host)).toEqual([]);
+            });
+
+            it(`with the attach menu open at ${width}px`, async () => {
+                const { host, frame } = createCompact(width);
+                host.querySelector<HTMLButtonElement>('.attach-trigger')?.click();
+                fixture.detectChanges();
+                await fixture.whenStable();
+                expect(horizontalOverflow(frame, host)).toEqual([]);
+            });
+        }
     });
 });

@@ -22,6 +22,7 @@ function summary(overrides: Partial<StickerPackSummary> = {}): StickerPackSummar
     return {
         id: PACK,
         owner_id: 'user-1',
+        owner_name: 'Ada',
         title: 'Cats',
         is_public: false,
         sticker_count: 3,

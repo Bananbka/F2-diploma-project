@@ -451,13 +451,21 @@ export class MessageBubbleComponent {
         effect(() => {
             const message = this.message();
             const canRender = this.canRenderMedia();
+            const accepted = this.delivery() === 'sent';
 
             untracked(() => {
-                if (!canRender) {
+                if (!canRender || !accepted) {
                     return;
                 }
                 for (const file of message.attachments) {
                     if (file.kind === 'audio') {
+                        void this.ensureDecrypted(file);
+                    }
+                }
+                // Tiles that scrolled into view while the send was in flight asked to decrypt and were
+                // told to wait; the server will serve them now.
+                for (const file of message.attachments) {
+                    if (this.deferredDecrypts.delete(file.url)) {
                         void this.ensureDecrypted(file);
                     }
                 }
@@ -978,6 +986,16 @@ export class MessageBubbleComponent {
      * signal change, never re-issues the request.
      */
     private async ensureDecrypted(file: MessageAttachment): Promise<void> {
+        // A message still being sent (or one that failed) references an object the server has not yet
+        // tied to any message, and the server only serves an attachment to a chat member through a
+        // message that references it - so the fetch is refused, and that refusal used to be recorded
+        // as a decrypt error that outlived the acceptance (same url, same DOM node). Wait instead:
+        // nothing is attempted, so nothing can be wrongly reported, and the effect above runs it once
+        // the message is accepted.
+        if (this.delivery() !== 'sent') {
+            this.deferredDecrypts.add(file.url);
+            return;
+        }
         if (this.mediaState().has(file.url)) {
             return;
         }
@@ -998,6 +1016,20 @@ export class MessageBubbleComponent {
         } catch {
             this.mediaState.update((current) => new Map(current).set(file.url, { status: 'error' }));
         }
+    }
+
+    /** Urls whose decrypt was requested before the server accepted the message. */
+    private readonly deferredDecrypts = new Set<string>();
+
+    /** Try again after a decrypt error (a dropped connection reads the same as a bad key until retried). */
+    retryMedia(file: MessageAttachment, event?: Event): void {
+        event?.stopPropagation();
+        this.mediaState.update((current) => {
+            const next = new Map(current);
+            next.delete(file.url);
+            return next;
+        });
+        void this.ensureDecrypted(file);
     }
 
     private revokeMediaUrls(): void {

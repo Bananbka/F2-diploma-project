@@ -1,4 +1,4 @@
-import { alphaOf, normalizeBubbleColor, stripAlpha } from './rgba-color';
+import { normalizeBubbleColor } from './rgba-color';
 
 export const FONT_FAMILIES = ['inter', 'system', 'serif', 'mono', 'rounded'] as const;
 export type AppearanceFontFamily = (typeof FONT_FAMILIES)[number];
@@ -114,37 +114,6 @@ export function normalizeAppearance(raw: Partial<Appearance> | null | undefined)
         own_bubble_color: normalizeBubbleColor(source.own_bubble_color),
         other_bubble_color: normalizeBubbleColor(source.other_bubble_color),
         version: 1,
-    };
-}
-
-/**
- * The document as the server accepts it. Its colour fields are `#rrggbb` only, so the alpha of a
- * bubble colour is not sent; it lives in the local copy (see `restoreBubbleAlpha`).
- */
-export function toWireAppearance(a: Appearance): Appearance {
-    return {
-        ...a,
-        own_bubble_color: stripAlpha(a.own_bubble_color),
-        other_bubble_color: stripAlpha(a.other_bubble_color),
-    };
-}
-
-/**
- * Puts local alpha back onto a document that came from the server. A local colour is only trusted
- * if its RGB still matches what the server holds: if it does not (changed from another device), the
- * server's opaque colour wins rather than an alpha that belonged to a different colour.
- */
-export function restoreBubbleAlpha(remote: Appearance, local: Appearance): Appearance {
-    const merge = (server: string | null, mine: string | null): string | null => {
-        if (server && mine && alphaOf(mine) < 255 && stripAlpha(mine) === stripAlpha(server)) {
-            return mine;
-        }
-        return server;
-    };
-    return {
-        ...remote,
-        own_bubble_color: merge(remote.own_bubble_color, local.own_bubble_color),
-        other_bubble_color: merge(remote.other_bubble_color, local.other_bubble_color),
     };
 }
 

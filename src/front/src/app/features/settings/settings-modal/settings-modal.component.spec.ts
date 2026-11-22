@@ -4,7 +4,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { UserProfile } from '../../../core/models/chat.model';
 import { SessionService } from '../../../core/services/session.service';
 import { ConfirmService } from '../../../shared/ui/confirm-dialog/confirm.service';
-import { isShown, mountInFrame, NarrowFrame } from '../../../testing/narrow-frame';
+import { horizontalOverflow, isShown, mountInFrame, NarrowFrame, PHONE_WIDTHS } from '../../../testing/narrow-frame';
 import { StickerPackManagerComponent } from '../../chat/stickers/sticker-pack-manager/sticker-pack-manager.component';
 import { AppearanceComponent } from '../appearance/appearance.component';
 import { FoldersSettingsComponent } from '../folders/folders-settings.component';
@@ -312,7 +312,11 @@ describe('SettingsModalComponent on a phone', () => {
         const real = window.matchMedia.bind(window);
         spyOn(window, 'matchMedia').and.callFake((query: string) =>
             query === '(width < 48rem)'
-                ? ({ matches: true, addEventListener: () => undefined, removeEventListener: () => undefined } as unknown as MediaQueryList)
+                ? ({
+                      matches: true,
+                      addEventListener: () => undefined,
+                      removeEventListener: () => undefined,
+                  } as unknown as MediaQueryList)
                 : real(query)
         );
         const confirm = jasmine.createSpyObj<ConfirmService>('ConfirmService', ['ask']);
@@ -320,7 +324,10 @@ describe('SettingsModalComponent on a phone', () => {
         TestBed.configureTestingModule({
             imports: [SettingsModalComponent],
             providers: [
-                { provide: SessionService, useValue: { user: signal<UserProfile | null>(ME), isRestored: signal(true) } },
+                {
+                    provide: SessionService,
+                    useValue: { user: signal<UserProfile | null>(ME), isRestored: signal(true) },
+                },
                 { provide: ConfirmService, useValue: confirm },
             ],
         });
@@ -446,4 +453,16 @@ describe('SettingsModalComponent on a phone', () => {
         expect(close.width).toBeGreaterThanOrEqual(43);
         expect(close.height).toBeGreaterThanOrEqual(43);
     });
+
+    for (const width of PHONE_WIDTHS) {
+        it(`has no horizontal overflow at ${width}px, in the list and in a section`, async () => {
+            await create(true, width);
+            expect(horizontalOverflow(frame!, root)).toEqual([]);
+
+            tabButtons()[1].click();
+            await fixture.whenStable();
+            fixture.detectChanges();
+            expect(horizontalOverflow(frame!, root)).toEqual([]);
+        });
+    }
 });

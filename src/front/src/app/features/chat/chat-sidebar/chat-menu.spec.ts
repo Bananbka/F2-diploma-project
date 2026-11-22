@@ -29,10 +29,10 @@ function actions(): jasmine.SpyObj<ChatMenuActions> {
     return jasmine.createSpyObj<ChatMenuActions>('actions', [
         'pin',
         'archive',
-        'movePinned',
         'markUnread',
         'mute',
         'toggleFolder',
+        'createFolder',
         'clearHistory',
         'leave',
         'remove',
@@ -73,42 +73,10 @@ describe('buildChatMenu', () => {
         expect(back.spy.archive).toHaveBeenCalledWith(jasmine.objectContaining({ id: 'c1' }), false);
     });
 
-    describe('moving a pinned chat', () => {
-        const buildAt = (index: number, count: number, pinned = true) => {
-            const spy = actions();
-            const entries = buildChatMenu({
-                chat: chat({ is_pinned: pinned }),
-                folders: [],
-                role: 'member',
-                pinSlot: { index, count },
-                actions: spy,
-            });
-            return { spy, labels: labelsOf(entries), entries };
-        };
-
-        it('offers only the moves that would change something', () => {
-            expect(buildAt(0, 3).labels).toEqual(jasmine.arrayContaining(['Move down']));
-            expect(buildAt(0, 3).labels).not.toContain('Move up');
-            expect(buildAt(0, 3).labels).not.toContain('Move to top');
-            expect(buildAt(1, 3).labels).toEqual(jasmine.arrayContaining(['Move to top', 'Move up', 'Move down']));
-            expect(buildAt(2, 3).labels).not.toContain('Move down');
-        });
-
-        it('offers none for a lone pin, an unpinned chat, or when reordering is unavailable', () => {
-            expect(buildAt(0, 1).labels.some((l) => l.startsWith('Move'))).toBeFalse();
-            expect(buildAt(1, 3, false).labels.some((l) => l.startsWith('Move'))).toBeFalse();
-            expect(labelsOf(build(chat({ is_pinned: true })).entries).some((l) => l.startsWith('Move'))).toBeFalse();
-        });
-
-        it('keeps Unpin first and calls the action with the direction', () => {
-            const { spy, entries, labels } = buildAt(1, 3);
-            expect(labels[0]).toBe('Unpin');
-
-            items(entries).find((i) => i.label === 'Move to top')!.action!();
-            items(entries).find((i) => i.label === 'Move down')!.action!();
-            expect(spy.movePinned).toHaveBeenCalledWith(jasmine.objectContaining({ id: 'c1' }), 'top');
-            expect(spy.movePinned).toHaveBeenCalledWith(jasmine.objectContaining({ id: 'c1' }), 'down');
-        });
+    it('has no Move entries for a pinned chat: reordering is by dragging only', () => {
+        const labels = labelsOf(build(chat({ is_pinned: true })).entries);
+        expect(labels[0]).toBe('Unpin');
+        expect(labels.some((l) => l.startsWith('Move'))).toBeFalse();
     });
 
     it('pins and unpins through the action', () => {
@@ -175,16 +143,32 @@ describe('buildChatMenu', () => {
         unmute.action!();
     });
 
-    it('lists folders with check marks for membership', () => {
+    it('lists folders with check marks for membership, then Create new folder', () => {
         const folder = items(build(chat()).entries).find((i) => i.label === 'Add to folder')!;
-        const [work, home] = folder.children as ContextMenuItem[];
+        const [work, home, , create] = folder.children as ContextMenuItem[];
         expect(work.checked).toBeTrue();
         expect(home.checked).toBeFalse();
+        expect(isSeparator(folder.children![2])).toBeTrue();
+        expect(create.label).toBe('Create new folder');
     });
 
-    it('disables Add to folder, with a reason, when there are no folders', () => {
-        const folder = items(build(chat(), 'member', []).entries).find((i) => i.label === 'Add to folder')!;
-        expect(folder.disabled).toBeTrue();
-        expect(folder.disabledReason).toBeTruthy();
+    it('toggles membership through the action, for adding and for removing', () => {
+        const { spy, entries } = build(chat());
+        const folder = items(entries).find((i) => i.label === 'Add to folder')!;
+        const [work, home] = folder.children as ContextMenuItem[];
+        work.action!();
+        home.action!();
+        expect(spy.toggleFolder).toHaveBeenCalledWith(FOLDERS[0], jasmine.objectContaining({ id: 'c1' }));
+        expect(spy.toggleFolder).toHaveBeenCalledWith(FOLDERS[1], jasmine.objectContaining({ id: 'c1' }));
+    });
+
+    it('keeps Add to folder enabled with no folders, offering only Create new folder', () => {
+        const { spy, entries } = build(chat(), 'member', []);
+        const folder = items(entries).find((i) => i.label === 'Add to folder')!;
+        expect(folder.disabled).toBeFalsy();
+        expect(labelsOf(folder.children!)).toEqual(['Create new folder']);
+
+        (folder.children![0] as ContextMenuItem).action!();
+        expect(spy.createFolder).toHaveBeenCalledWith(jasmine.objectContaining({ id: 'c1' }));
     });
 });

@@ -95,6 +95,8 @@
         [attr.data-pinned-row]="slot !== null && reorderable() ? '' : null"
         [attr.aria-keyshortcuts]="slot !== null && reorderable() ? 'Alt+ArrowUp Alt+ArrowDown' : null"
         [appContextMenu]="chatMenu(chat)"
+        [appContextMenuDisabled]="dragId() === chat.id"
+        (contextmenu)="onRowContextMenu($event)"
         (click)="onRowClick(chat)"
         (pointerdown)="onRowPointerDown($event, chat)"
         (keydown)="onRowKeydown($event, chat)"
@@ -243,18 +245,11 @@
     }
 
     @if (pinnedRows().length > 0) {
-        <p class="section pinned-label">Pinned</p>
         @for (chat of pinnedRows(); track chat.id; let i = $index; let isLast = $last) {
             <ng-container
                 [ngTemplateOutlet]="chatRow"
                 [ngTemplateOutletContext]="{ $implicit: chat, slot: i, last: isLast }"
             />
-        }
-        @if (otherRows().length > 0) {
-            <div
-                class="pinned-end"
-                role="separator"
-            ></div>
         }
     }
 
@@ -304,7 +299,7 @@
     }
 </div>
 
-<!-- Moves made from the keyboard or the menu have no visible pointer, so they are announced. -->
+<!-- Moves made from the keyboard have no visible pointer, so they are announced. -->
 <div
     class="sr-only"
     role="status"

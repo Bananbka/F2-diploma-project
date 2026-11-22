@@ -30,7 +30,7 @@
         storageKey="chat-sidebar"
         [minWidth]="256"
         [maxWidth]="512"
-        [defaultWidth]="320"
+        [defaultWidth]="336"
         [disabled]="isNarrow()"
     >
         <!-- Hidden rather than removed while Contacts is showing, so the list keeps its search and scroll. -->
@@ -63,6 +63,16 @@
     @case ('channel') {
         <app-create-channel />
     }
+}
+
+@if (folderDialog.request(); as dialog) {
+    <app-folder-edit-dialog
+        [folder]="dialog.folder"
+        [focus]="dialog.focus"
+        [preselected]="dialog.preselected"
+        [chats]="allChats()"
+        (closed)="folderDialog.close()"
+    />
 }
 
 @if (infoDialog.chatId(); as infoChatId) {

@@ -1,8 +1,9 @@
 /**
  * Colours with an alpha channel, kept as `#rrggbb` (opaque) or `#rrggbbaa` strings.
  *
- * The strings are what the appearance document and its cache carry. The server only accepts the
- * six-digit form, so the eight-digit form never leaves the client (see `AppearanceStore`).
+ * The strings are what the appearance document and its cache carry. The server accepts both forms
+ * for the bubble colours (lowercase), so alpha is stored server-side too; an old `#rrggbb` reads as
+ * fully opaque.
  */
 
 export interface Rgb {

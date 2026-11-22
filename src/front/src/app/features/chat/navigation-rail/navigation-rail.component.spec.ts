@@ -4,7 +4,7 @@ import { provideRouter } from '@angular/router';
 import { of } from 'rxjs';
 
 import { HiddenViewId } from '../../../core/models/appearance.model';
-import { UserProfile } from '../../../core/models/chat.model';
+import { Chat, UserProfile } from '../../../core/models/chat.model';
 import { AppearanceStore } from '../../../core/services/appearance-store.service';
 import { AuthApiService } from '../../../core/services/auth-api.service';
 import { ChatStoreService } from '../../../core/services/chat-store.service';
@@ -17,6 +17,7 @@ import { ProfileApiService } from '../../../core/services/profile-api.service';
 import { SessionService } from '../../../core/services/session.service';
 import { WebSocketService } from '../../../core/services/websocket.service';
 import { SettingsService } from '../../settings/settings.service';
+import { FolderDialogService } from '../folder-dialog.service';
 import { NavigationRailComponent } from './navigation-rail.component';
 
 const AVATAR = 'http://localhost:4200/objects/avatars/me.webp';
@@ -35,6 +36,7 @@ const ME: UserProfile = {
 };
 
 const folders = signal<Folder[]>([]);
+const chatList = signal<Chat[]>([]);
 
 describe('NavigationRailComponent avatar', () => {
     let fixture: ComponentFixture<NavigationRailComponent>;
@@ -47,6 +49,7 @@ describe('NavigationRailComponent avatar', () => {
 
     beforeEach(async () => {
         folders.set([]);
+        chatList.set([]);
         localStorage.removeItem('appearance.v1');
         authApi = jasmine.createSpyObj<AuthApiService>('AuthApiService', ['me']);
         authApi.me.and.returnValue(of(ME));
@@ -63,7 +66,7 @@ describe('NavigationRailComponent avatar', () => {
                 { provide: MessageService, useValue: {} },
                 { provide: WebSocketService, useValue: {} },
                 { provide: ProfileApiService, useValue: {} },
-                { provide: ChatStoreService, useValue: { chats: signal([]) } },
+                { provide: ChatStoreService, useValue: { chats: chatList } },
                 { provide: FolderApiService, useValue: { getFolders: () => of(folders()) } },
             ],
         }).compileComponents();
@@ -232,14 +235,74 @@ describe('NavigationRailComponent avatar', () => {
             expect(art('Folder Odd')).toBe(art('Folder Plain'));
         });
 
-        it('opens the folder dialog from New folder', async () => {
+        it('asks for the folder dialog from New folder (the shell renders it)', async () => {
             await session.restore();
             fixture.detectChanges();
 
             button('New folder').click();
-            fixture.detectChanges();
 
-            expect(root().querySelector('app-folder-edit-dialog')).not.toBeNull();
+            expect(TestBed.inject(FolderDialogService).request()).toEqual({
+                folder: null,
+                focus: 'name',
+                preselected: [],
+            });
+            expect(root().querySelector('app-folder-edit-dialog')).toBeNull();
+        });
+
+        describe('compact strip', () => {
+            beforeEach(async () => {
+                await session.restore();
+                fixture.detectChanges();
+                document.body.appendChild(root());
+            });
+            afterEach(() => root().remove());
+
+            it('is a narrow strip, no wider than 64px', () => {
+                const width = root().getBoundingClientRect().width;
+                expect(width).toBeGreaterThanOrEqual(56);
+                expect(width).toBeLessThanOrEqual(64);
+            });
+
+            it('keeps 44px tiles with 24px icons, all centred in the strip', () => {
+                const strip = root().getBoundingClientRect();
+                const buttons = Array.from(root().querySelectorAll<HTMLElement>('.rail-button, .account-trigger'));
+                expect(buttons.length).toBeGreaterThan(4);
+                for (const b of buttons) {
+                    const box = b.getBoundingClientRect();
+                    expect(box.width)
+                        .withContext(b.getAttribute('aria-label') ?? b.className)
+                        .toBeGreaterThanOrEqual(44);
+                    expect(box.height).toBeGreaterThanOrEqual(44);
+                    expect(Math.abs(box.left + box.width / 2 - (strip.left + strip.width / 2))).toBeLessThanOrEqual(
+                        1.5
+                    );
+                }
+                const icon = root().querySelector<HTMLElement>('.rail-button lucide-icon')!.getBoundingClientRect();
+                expect(Math.round(icon.width)).toBe(24);
+            });
+
+            it('names every icon-only control for assistive tech and the pointer', () => {
+                for (const b of Array.from(root().querySelectorAll<HTMLElement>('.rail-button'))) {
+                    const name = b.getAttribute('aria-label') ?? b.textContent?.trim();
+                    expect(name).withContext(b.outerHTML).toBeTruthy();
+                    expect(b.getAttribute('title')).withContext(b.outerHTML).toBeTruthy();
+                }
+            });
+
+            it('keeps a three-digit unread badge inside the strip', () => {
+                chatList.set([{ id: 'a', chat_type: 'group', unread_count: 150, is_archived: false } as Chat]);
+                TestBed.inject(FolderStoreService).folders.set([
+                    { id: 'f1', title: 'Work', items: [{ chat_id: 'a' }] },
+                ]);
+                fixture.detectChanges();
+                const strip = root().getBoundingClientRect();
+                const badge = root().querySelector<HTMLElement>('.badge')!;
+
+                expect(badge.textContent?.trim()).toBe('99+');
+                const box = badge.getBoundingClientRect();
+                expect(box.right).toBeLessThanOrEqual(strip.right);
+                expect(box.left).toBeGreaterThanOrEqual(strip.left);
+            });
         });
     });
 

@@ -170,11 +170,6 @@ export class AppearanceComponent {
     readonly backgroundSwatches = BACKGROUND_SWATCHES;
     readonly gradients = GRADIENT_PRESETS.map((id) => ({ id, css: GRADIENT_CSS[id] }));
 
-    /** The round picker works in opaque colours; opacity belongs to the RGBA editor below it. */
-    readonly ownOpaque = computed(() => stripAlpha(this.value().own_bubble_color));
-    readonly otherOpaque = computed(() => stripAlpha(this.value().other_bubble_color));
-    readonly ownPicker = computed(() => this.ownOpaque() ?? DEFAULT_OWN_PICKER);
-    readonly otherPicker = computed(() => this.otherOpaque() ?? DEFAULT_OTHER_PICKER);
     readonly bgPicker = computed(() => this.value().background.color ?? DEFAULT_BG_PICKER);
 
     setFontSize(raw: string): void {

@@ -522,6 +522,19 @@
     color: var(--bubble-danger);
 }
 
+.media-retry {
+    flex-shrink: 0;
+    margin-left: auto;
+    padding: 0.125rem 0.5rem;
+    border: 1px solid currentcolor;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--bubble-danger);
+    font: inherit;
+    font-size: 0.6875rem;
+    cursor: pointer;
+}
+
 .sticker-tile {
     width: 8rem;
 }
@@ -1030,8 +1043,12 @@
         max-height: min(22rem, 60dvh);
     }
 
+    /* Never a percentage: the bubble is as wide as its content, so `100%` here is circular and
+       measured against the picture's natural size (hundreds of px), which stretched the whole stack
+       to its maximum and left an own sticker stranded at the left of it while the time sat right. A
+       viewport unit is definite, so the stack shrinks to the sticker and stays on its own side. */
     .sticker-tile {
-        width: min(8rem, 100%);
+        width: min(8rem, 70vw);
     }
 
     .quote-author,

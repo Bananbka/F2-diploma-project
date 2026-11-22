@@ -22,69 +22,91 @@ describe('RgbaEditorComponent', () => {
         fixture.detectChanges();
     }
 
-    const slider = (key: string): HTMLInputElement =>
-        root.querySelector<HTMLInputElement>(`input.slider[id$="-${key}"]`)!;
+    const opacity = (): HTMLInputElement => root.querySelector<HTMLInputElement>('input.slider')!;
+    const percentField = (): HTMLInputElement => root.querySelector<HTMLInputElement>('input.num')!;
     const hexField = (): HTMLInputElement => root.querySelector<HTMLInputElement>('input.hex')!;
+    const square = (): HTMLElement => root.querySelector<HTMLElement>('.square')!;
+    const hue = (): HTMLElement => root.querySelector<HTMLElement>('.hue')!;
+    const press = (el: HTMLElement, key: string, shiftKey = false): void => {
+        el.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true }));
+    };
 
     beforeEach(() => TestBed.configureTestingModule({ imports: [RgbaEditorComponent] }));
 
-    it('shows four labelled sliders and four number fields, plus a hex field', () => {
+    it('has a colour square, a hue slider and ONE opacity control, with no red/green/blue controls', () => {
         setup('#3b82f680');
-        expect(root.querySelectorAll('input[type="range"]').length).toBe(4);
-        expect(root.querySelectorAll('input[type="number"]').length).toBe(4);
-        for (const key of ['r', 'g', 'b', 'a']) {
-            const input = slider(key);
-            expect(root.querySelector(`label[for="${input.id}"]`))
-                .withContext(key)
-                .not.toBeNull();
-        }
+        expect(square().getAttribute('role')).toBe('slider');
+        expect(hue().getAttribute('role')).toBe('slider');
+        expect(root.querySelectorAll('input[type="range"]').length).toBe(1);
+        expect(root.querySelectorAll('input[type="number"]').length).toBe(1);
+        expect(root.querySelector('label[for="' + opacity().id + '"]')).not.toBeNull();
+        expect(root.querySelector('label[for="' + hexField().id + '"]')).not.toBeNull();
+        expect(square().getAttribute('aria-label')).toContain('Your bubble');
+        expect(hue().getAttribute('aria-label')).toContain('Your bubble');
         expect(hexField().value).toBe('#3b82f680');
-        expect(root.querySelector(`label[for="${hexField().id}"]`)).not.toBeNull();
     });
 
-    it('reflects the colour: channels, opacity as a percentage', () => {
+    it('shows opacity as a percentage', () => {
         setup('#3b82f680');
-        expect(slider('r').value).toBe('59');
-        expect(slider('g').value).toBe('130');
-        expect(slider('b').value).toBe('246');
-        expect(slider('a').value).toBe('50');
-        const numbers = Array.from(root.querySelectorAll<HTMLInputElement>('input.num')).map((n) => n.value);
-        expect(numbers).toEqual(['59', '130', '246', '50']);
+        expect(opacity().value).toBe('50');
+        expect(percentField().value).toBe('50');
     });
 
     it('shows the default colour, fully opaque, while none is chosen, with Reset disabled', () => {
         setup(null);
         expect(hexField().value).toBe('#a358f9');
-        expect(slider('a').value).toBe('100');
+        expect(opacity().value).toBe('100');
         expect(root.querySelector<HTMLButtonElement>('.reset')!.disabled).toBeTrue();
     });
 
-    it('emits the whole colour when a slider moves', () => {
-        setup('#3b82f6');
-        slider('r').value = '10';
-        slider('r').dispatchEvent(new Event('input'));
-        expect(emitted).toEqual(['#0a82f6']);
+    it('moves saturation and brightness from the arrow keys on the square', () => {
+        setup('#ff0000');
+        press(square(), 'ArrowDown');
+        expect(emitted.at(-1)).toBe('#fa0000');
+        press(square(), 'ArrowLeft');
+        expect(emitted.at(-1)).toBe('#ff0505');
     });
 
-    it('makes the colour translucent from the opacity slider, and opaque again at 100', () => {
+    it('moves the hue from the arrow keys and keeps the opacity', () => {
+        setup('#ff000080');
+        press(hue(), 'ArrowRight', true);
+        const out = emitted.at(-1)!;
+        expect(out).toMatch(/^#ff[0-9a-f]{2}0080$/);
+        expect(out).not.toBe('#ff000080');
+    });
+
+    it('changes only the opacity from the slider, and is opaque again at 100', () => {
         setup('#3b82f6');
-        slider('a').value = '30';
-        slider('a').dispatchEvent(new Event('input'));
+        opacity().value = '30';
+        opacity().dispatchEvent(new Event('input'));
         expect(emitted).toEqual(['#3b82f64d']);
 
         fixture.componentRef.setInput('color', '#3b82f64d');
         fixture.detectChanges();
-        slider('a').value = '100';
-        slider('a').dispatchEvent(new Event('input'));
+        opacity().value = '100';
+        opacity().dispatchEvent(new Event('input'));
         expect(emitted[1]).toBe('#3b82f6');
     });
 
-    it('clamps a number typed out of range', () => {
+    it('clamps an opacity typed out of range', () => {
         setup('#3b82f6');
-        const num = root.querySelectorAll<HTMLInputElement>('input.num')[0];
-        num.value = '999';
-        num.dispatchEvent(new Event('change'));
-        expect(emitted).toEqual(['#ff82f6']);
+        percentField().value = '999';
+        percentField().dispatchEvent(new Event('change'));
+        expect(emitted).toEqual(['#3b82f6']);
+        percentField().value = '-5';
+        percentField().dispatchEvent(new Event('change'));
+        expect(emitted[1]).toBe('#3b82f600');
+    });
+
+    it('keeps the hue of a transparent or grey colour instead of snapping back to red', () => {
+        setup('#3b82f6');
+        opacity().value = '0';
+        opacity().dispatchEvent(new Event('input'));
+        fixture.componentRef.setInput('color', emitted.at(-1)!);
+        fixture.detectChanges();
+        press(square(), 'ArrowDown');
+        expect(emitted.at(-1)).toMatch(/^#[0-9a-f]{6}00$/);
+        expect(emitted.at(-1)!.slice(0, 7)).not.toBe('#ff0000');
     });
 
     it('applies a valid hex as it is typed, with or without the hash and in either length', () => {
@@ -140,10 +162,10 @@ describe('RgbaEditorComponent', () => {
         expect(line.getBoundingClientRect().height).toBe(before);
     });
 
-    it('can be driven from the keyboard: every control is a native focusable input or button', () => {
+    it('can be driven from the keyboard: every control is focusable', () => {
         setup('#3b82f6');
-        const controls = root.querySelectorAll<HTMLElement>('input, button');
-        expect(controls.length).toBe(10);
+        const controls = root.querySelectorAll<HTMLElement>('input, button, [role="slider"]');
+        expect(controls.length).toBe(6);
         for (const el of Array.from(controls)) {
             expect(el.tabIndex).toBeGreaterThanOrEqual(0);
         }

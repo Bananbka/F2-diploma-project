@@ -15,6 +15,7 @@ import {
 import {
     ChartBar,
     Check,
+    FileText,
     Film,
     LucideAngularModule,
     MapPin,
@@ -48,6 +49,7 @@ import {
     exactShortcode,
     findEmojiQuery,
     loadEmojiSearchData,
+    MAX_SUGGESTIONS,
     searchEmoji,
 } from '../../../shared/emoji/emoji-autocomplete';
 import type { EmojiSearchRow } from '../../../shared/emoji/emoji-search-data';
@@ -74,6 +76,9 @@ export const MIC_BUSY_HINT = 'Microphone is busy. Close the other app using it, 
 /** How long the anchored hint stays before dismissing itself. */
 const MIC_HINT_MS = 7000;
 
+/** Below this width the composer is the phone layout: one rounded field, one action button. */
+const COMPACT_QUERY = '(width < 48rem)';
+
 const NAVIGATION_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
 
 /** A staged attachment plus the local-only preview url, kept apart from the wire shape. */
@@ -99,6 +104,14 @@ function inferKind(mimeType: string): AttachmentKind {
     return 'file';
 }
 
+/** Strip geometry, in px: a finger-sized option, the gap, the strip's own padding plus border, and its
+ *  inset from the composer's edges on the phone layout. */
+const OPTION_SIZE = 44;
+const OPTION_GAP = 2;
+const STRIP_CHROME = 10;
+const STRIP_INSET = 16;
+const MIN_SUGGESTIONS = 4;
+
 @Component({
     selector: 'app-composer',
     imports: [LucideAngularModule, PollDialogComponent, LocationDialogComponent, TwemojiPipe],
@@ -108,6 +121,7 @@ function inferKind(mimeType: string): AttachmentKind {
     host: {
         '(document:mousedown)': 'onDocumentMouseDown($event)',
         '(document:keydown.escape)': 'onDocumentEscape()',
+        '[class.is-compact]': 'compact()',
     },
 })
 export class ComposerComponent {
@@ -147,6 +161,10 @@ export class ComposerComponent {
 
     /** The poll/location menu, and which dialog (if any) it opened. */
     readonly moreOpen = signal(false);
+    /** The phone's single attachment menu (file, poll, location) behind the paperclip. */
+    readonly attachOpen = signal(false);
+    /** The phone layout. Follows the viewport; writable so a spec can pin it either way. */
+    readonly compact = signal(typeof matchMedia === 'function' && matchMedia(COMPACT_QUERY).matches);
     readonly dialog = signal<'poll' | 'location' | null>(null);
 
     readonly text = signal('');
@@ -174,6 +192,20 @@ export class ComposerComponent {
     readonly suggestions = signal<EmojiSuggestion[]>([]);
     readonly activeSuggestion = signal(0);
     readonly suggestionsOpen = computed(() => this.suggestions().length > 0);
+    /** The composer's own width, kept current by a ResizeObserver; the strip is laid out against it. */
+    private readonly hostWidth = signal(0);
+    /** How many options fit in the strip's room without sideways scrolling: at least 4, at most 8. */
+    readonly suggestionSlots = computed(() => {
+        const width = this.hostWidth();
+        if (width <= 0) {
+            return MAX_SUGGESTIONS;
+        }
+        const room = width - STRIP_INSET - STRIP_CHROME;
+        const fit = Math.floor((room + OPTION_GAP) / (OPTION_SIZE + OPTION_GAP));
+        return Math.max(MIN_SUGGESTIONS, Math.min(MAX_SUGGESTIONS, fit));
+    });
+    /** The ranked suggestions that are actually drawn, in ranking order. */
+    readonly shownSuggestions = computed(() => this.suggestions().slice(0, this.suggestionSlots()));
     readonly recordingElapsedMs = signal(0);
     readonly confirmingRecording = signal(false);
     /** True from the tap on the mic through to `voiceRecorder.start()` resolving (or failing) —
@@ -244,6 +276,12 @@ export class ComposerComponent {
     private suggestionToken = 0;
 
     constructor() {
+        const host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+        if (typeof ResizeObserver !== 'undefined') {
+            const observer = new ResizeObserver(() => this.hostWidth.set(host.clientWidth));
+            observer.observe(host);
+            this.destroyRef.onDestroy(() => observer.disconnect());
+        }
         // Only when it actually changes: writing on every render would fight the user's typing.
         effect(() => {
             const text = this.initialText();
@@ -270,6 +308,7 @@ export class ComposerComponent {
         // ever called, and the mic would otherwise stay captured.
         this.destroyRef.onDestroy(() => this.cleanup('all'));
         this.watchMicPermission();
+        this.watchCompact();
 
         // The recorder can also be cancelled from outside this component's own buttons — e.g.
         // `ChatViewComponent.startEdit()` cancels an in-progress recording before switching the
@@ -296,6 +335,7 @@ export class ComposerComponent {
     readonly trashIcon = Trash2;
     readonly checkIcon = Check;
     readonly plusIcon = Plus;
+    readonly fileIcon = FileText;
     readonly pollIcon = ChartBar;
     readonly mapPinIcon = MapPin;
 
@@ -469,6 +509,44 @@ export class ComposerComponent {
         this.fileInput()?.nativeElement.click();
     }
 
+    /** The paperclip: a menu on a phone, the file picker itself on a wide screen. */
+    onAttachClick(): void {
+        if (!this.richContent() || !this.canSend() || this.uploading()) {
+            this.attachOpen.set(false);
+            return;
+        }
+        if (this.compact()) {
+            this.moreOpen.set(false);
+            this.attachOpen.update((open) => !open);
+            return;
+        }
+        this.openFilePicker();
+    }
+
+    /** The menu's File entry. Allowed while editing, like the desktop paperclip: an edit may carry attachments. */
+    pickFile(): void {
+        this.attachOpen.set(false);
+        if (!this.canSend() || this.uploading()) {
+            return;
+        }
+        this.openFilePicker();
+    }
+
+    private watchCompact(): void {
+        if (typeof matchMedia !== 'function') {
+            return;
+        }
+        const media = matchMedia(COMPACT_QUERY);
+        const onChange = (event: MediaQueryListEvent): void => {
+            this.compact.set(event.matches);
+            if (!event.matches) {
+                this.attachOpen.set(false);
+            }
+        };
+        media.addEventListener('change', onChange);
+        this.destroyRef.onDestroy(() => media.removeEventListener('change', onChange));
+    }
+
     /** The "+" menu. Refused for the same reasons as the smiley: one guard, `unavailableReason`. */
     toggleMore(): void {
         if (this.unavailableReason() !== null || !this.richContent()) {
@@ -480,6 +558,7 @@ export class ComposerComponent {
 
     openDialog(kind: 'poll' | 'location'): void {
         this.moreOpen.set(false);
+        this.attachOpen.set(false);
         if (this.unavailableReason() !== null || !this.richContent()) {
             return;
         }
@@ -517,13 +596,17 @@ export class ComposerComponent {
         if (this.suggestionsOpen() && !target.closest('.emoji-strip, textarea')) {
             this.closeSuggestions(true);
         }
-        if (this.moreOpen() && !(event.target as HTMLElement).closest('.more-wrap')) {
+        if (this.moreOpen() && !target.closest('.more-wrap')) {
             this.moreOpen.set(false);
+        }
+        if (this.attachOpen() && !target.closest('.attach-wrap')) {
+            this.attachOpen.set(false);
         }
     }
 
     onDocumentEscape(): void {
         this.dismissMicHint();
+        this.attachOpen.set(false);
     }
 
     /** The smiley: toggles the side panel on the emoji/sticker picker. Refused when composing is not possible. */
@@ -837,7 +920,7 @@ export class ComposerComponent {
     }
 
     private handleSuggestionKey(event: KeyboardEvent): boolean {
-        const count = this.suggestions().length;
+        const count = this.shownSuggestions().length;
         switch (event.key) {
             case 'ArrowRight':
             case 'ArrowDown':
@@ -975,8 +1058,11 @@ export class ComposerComponent {
             return;
         }
 
+        // The cap is the stylesheet's `max-height` (about five lines on a desktop, six on a phone), so the
+        // two cannot disagree; past it the box stops growing and scrolls.
+        const cap = parseFloat(getComputedStyle(element).maxHeight);
         element.style.height = 'auto';
-        element.style.height = `${Math.min(element.scrollHeight, 160)}px`;
+        element.style.height = `${Math.min(element.scrollHeight, Number.isFinite(cap) ? cap : 160)}px`;
     }
 
     /** Debounced so a fast typist emits one start and one stop, not one event per keystroke. */

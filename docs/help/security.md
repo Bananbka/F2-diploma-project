@@ -21,6 +21,11 @@ contact's keys on the server, the number would change. To check, open a conversa
 left rail, and compare the number (or scan the QR code) with your contact over another channel. Once you
 confirm a number, the app remembers it and warns you if it ever changes.
 
+Compare the digits in person, or over a channel you already trust, never through this app itself. If they
+match, no key has been substituted between the two of you and the conversation is private. If they do not
+match, stop and do not send anything sensitive: either a key really was swapped or one of you has a new
+device, and only the other person can tell you which.
+
 ## Devices and revoking
 
 Each device that has published keys appears under "Your devices". Revoke a device you no longer have. Your

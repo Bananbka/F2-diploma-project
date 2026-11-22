@@ -93,6 +93,19 @@ export interface PendingMessage {
     text: string;
     /** Local send time, so the pending row can show the same stamp the delivered one will. */
     createdAt: string;
+    /**
+     * Where the row sits in the history: the id of the newest delivered message when the user sent it
+     * (`null` in an empty chat). The row is drawn after the last delivered message at or before this,
+     * so a later message - ours, once accepted, or anyone's - lands below it rather than above.
+     * A position, not a clock reading: the client's and the server's clocks need not agree.
+     */
+    afterId: string | null;
+    /**
+     * Monotonic send order within this session, assigned once when the user sends and kept across
+     * retries. Orders rows that share a slot and decides which rows were sent after which; two sends
+     * in the same millisecond tie on `createdAt`, so the clock cannot be used for either.
+     */
+    seq: number;
     status: 'sending' | 'failed';
     /** True when the failure survived the automatic EPOCH_STALE re-encrypt-and-retry. */
     rekeyFailure: boolean;
@@ -313,8 +326,17 @@ export class ChatStoreService {
      * block as the signal updates that make the list recompute.
      */
     private readonly localIdOf = new Map<string, string>();
+    private pendingSeq = 0;
     readonly messagesLoading = signal(false);
     readonly hasMoreHistory = signal(false);
+    /** A jump to an old message is fetching its window. */
+    readonly jumpLoading = signal(false);
+    /**
+     * The loaded history is a window around a jump target that does not connect to the newest
+     * messages. New arrivals are held back (the list would otherwise have a hole in it) until the
+     * user returns to the latest.
+     */
+    readonly detachedFromLatest = signal(false);
 
     /**
      * Pinned messages for the open chat, newest pin last. Loaded alongside the conversation and
@@ -550,9 +572,40 @@ export class ChatStoreService {
             });
         }
 
-        for (const pending of this.pending()) {
-            // A row being sent was by definition created after the conversation was rendered.
-            items.push({ kind: 'pending', pending, key: pending.localId, live: true });
+        // Unsent rows keep the place they were sent from instead of trailing every delivered message:
+        // a failed send must not jump below the message that went through after it.
+        const pendingRows = this.pending();
+        if (pendingRows.length) {
+            const rows = pendingRows.map((pending) => ({
+                kind: 'pending' as const,
+                pending,
+                // A row being sent was by definition created after the conversation was rendered.
+                key: pending.localId,
+                live: true,
+            }));
+            const firstMessage = items.findIndex((i) => i.kind === 'message');
+            const slot = (afterId: string | null): number => {
+                if (firstMessage === -1) {
+                    return items.length;
+                }
+                let at = -1;
+                if (afterId !== null) {
+                    items.forEach((item, index) => {
+                        if (item.kind === 'message' && item.message.id <= afterId) {
+                            at = index;
+                        }
+                    });
+                }
+                // Nothing at or before the anchor: it was sent before the first loaded message.
+                return at === -1 ? firstMessage : at + 1;
+            };
+            // Insert from the last row to the first at their own slots, preserving send order among
+            // rows that share a slot.
+            const placed = rows.map((row) => ({ row, order: row.pending.seq, at: slot(row.pending.afterId) }));
+            placed.sort((a, b) => b.at - a.at || b.order - a.order);
+            for (const { row, at } of placed) {
+                items.splice(at, 0, row);
+            }
         }
 
         return items;
@@ -916,6 +969,82 @@ export class ChatStoreService {
         this.memberVerificationCode.set(null);
         this.typingUserIds.set([]);
         this.hasMoreHistory.set(false);
+        this.detachedFromLatest.set(false);
+        this.jumpLoading.set(false);
+    }
+
+    /** Leave a jump window and show the newest messages again. */
+    async returnToLatest(): Promise<void> {
+        const chatId = this.activeChatId();
+        if (chatId) {
+            await this.openChat(chatId);
+        }
+    }
+
+    /**
+     * Make sure `messageId` is in the loaded history, fetching the window around it if not.
+     *
+     * Resolves true once it is on the list. A message that no longer exists (404) toasts and resolves
+     * false. When the window touches what is loaded the two are merged by id; when it does not, the
+     * window replaces the list and the view is marked detached rather than showing a silent gap.
+     */
+    async revealMessage(messageId: string): Promise<boolean> {
+        const chatId = this.activeChatId();
+        if (!chatId) {
+            return false;
+        }
+        if (this.messages().some((m) => m.id === messageId)) {
+            return true;
+        }
+        if (this.jumpLoading()) {
+            return false;
+        }
+
+        this.jumpLoading.set(true);
+        try {
+            const { raw, messages: window } = await this.messages_.loadMessages(
+                chatId,
+                PAGE_SIZE,
+                undefined,
+                undefined,
+                messageId
+            );
+            if (this.activeChatId() !== chatId) {
+                return false;
+            }
+            raw.forEach((message) => this.rawMessages.set(message._id, message));
+            const incoming = window.filter((m) => !m.isControl && !this.deletedIds.has(m.id));
+            await this.directory.resolveMissing(authorIdsOf(incoming));
+
+            const current = this.messages();
+            const touches = current.length > 0 && incoming.length > 0 && incoming[incoming.length - 1].id >= current[0].id;
+            if (touches) {
+                const known = new Set(current.map((m) => m.id));
+                const merged = [...current, ...incoming.filter((m) => !known.has(m.id))].sort((a, b) =>
+                    a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+                );
+                this.messages.set(merged);
+                if (incoming[0].id < current[0].id) {
+                    this.hasMoreHistory.set(window.length >= PAGE_SIZE);
+                }
+            } else {
+                this.liveIds.set(new Set());
+                this.messages.set(incoming);
+                this.hasMoreHistory.set(window.length >= PAGE_SIZE);
+                this.detachedFromLatest.set(true);
+            }
+            this.scheduleGrantRetry(chatId);
+            return this.messages().some((m) => m.id === messageId);
+        } catch (error) {
+            if (error instanceof HttpErrorResponse && error.status === 404) {
+                this.toast.info('That message is no longer available');
+            } else {
+                this.toast.info('Could not load that message.');
+            }
+            return false;
+        } finally {
+            this.jumpLoading.set(false);
+        }
     }
 
     private async openChat(chatId: string): Promise<void> {
@@ -1219,7 +1348,9 @@ export class ChatStoreService {
         replyTo?: string,
         attachments?: MessageAttachment[],
         clientMessageId: string = uuidv4(),
-        content?: TypedContent
+        content?: TypedContent,
+        /** A retry of a failed row: the same row, in the same place, rather than a new one at the end. */
+        resume?: { localId: string; createdAt: string; afterId: string | null; seq: number }
     ): Promise<void> {
         const chatId = this.activeChatId();
         const chat = this.activeChat();
@@ -1243,21 +1374,32 @@ export class ChatStoreService {
             return;
         }
 
-        const localId = `local-${uuidv4()}`;
-        this.pending.update((p) => [
-            ...p,
-            {
-                localId,
-                text,
-                createdAt: new Date().toISOString(),
-                status: 'sending',
-                rekeyFailure: false,
-                clientMessageId,
-                replyTo,
-                attachments,
-                content,
-            },
-        ]);
+        // Our own message belongs at the newest end; a jump window does not reach it.
+        if (this.detachedFromLatest()) {
+            await this.returnToLatest();
+        }
+
+        const localId = resume?.localId ?? `local-${uuidv4()}`;
+        const row: PendingMessage = {
+            localId,
+            text,
+            createdAt: resume?.createdAt ?? new Date().toISOString(),
+            afterId: resume ? resume.afterId : (this.messages().at(-1)?.id ?? null),
+            seq: resume ? resume.seq : ++this.pendingSeq,
+            status: 'sending',
+            rekeyFailure: false,
+            clientMessageId,
+            replyTo,
+            attachments,
+            content,
+        };
+        // A retry puts the row back where it was (nothing about its failure is carried over); a new
+        // send goes to the end of the unsent rows.
+        this.pending.update((p) =>
+            resume && p.some((item) => item.localId === localId)
+                ? p.map((item) => (item.localId === localId ? row : item))
+                : [...p, row]
+        );
 
         try {
             // Every type, channels included: a private chat re-labelled as a channel would otherwise
@@ -1277,8 +1419,7 @@ export class ChatStoreService {
                       );
 
             // Before the pending row goes: the message that replaces it takes over its list identity.
-            this.localIdOf.set(sent._id, localId);
-            this.pending.update((p) => p.filter((item) => item.localId !== localId));
+            this.adoptPending(sent._id, localId);
             this.rawMessages.set(sent._id, sent);
 
             // Bump before recording: bumping clears the preview override, and our own message is one
@@ -1373,6 +1514,26 @@ export class ChatStoreService {
         }
     }
 
+    /**
+     * The delivered message `messageId` replaces the pending row `localId`: it takes over the row's
+     * list identity (same DOM node, no replayed animation), the row goes, and every row sent after
+     * this one - still in flight or failed - is anchored below the new message so it cannot end up
+     * above something it was sent after.
+     */
+    private adoptPending(messageId: string, localId: string): void {
+        this.localIdOf.set(messageId, localId);
+        this.pending.update((rows) => {
+            const mine = rows.find((item) => item.localId === localId);
+            return rows
+                .filter((item) => item.localId !== localId)
+                .map((item) =>
+                    mine && item.seq > mine.seq && (item.afterId ?? '') < messageId
+                        ? { ...item, afterId: messageId }
+                        : item
+                );
+        });
+    }
+
     /** Wall clock for the failed-send countdown. Only ticks while a rate-limited row exists. */
     readonly now = signal(Date.now());
     private rateLimitTicker: ReturnType<typeof setInterval> | null = null;
@@ -1434,8 +1595,21 @@ export class ChatStoreService {
             return;
         }
 
-        this.pending.update((p) => p.filter((entry) => entry.localId !== localId));
-        await this.send(item.text, item.replyTo, item.attachments, item.clientMessageId, item.content);
+        // Nothing newer than the place it was sent from: it goes back there. Otherwise the message
+        // is a new send in everything but its text and idempotency key, and joins the end.
+        const newest = this.messages().at(-1)?.id ?? null;
+        const stale = newest !== null && (item.afterId === null || newest > item.afterId);
+        if (stale) {
+            this.pending.update((p) => p.filter((entry) => entry.localId !== localId));
+        }
+        await this.send(
+            item.text,
+            item.replyTo,
+            item.attachments,
+            item.clientMessageId,
+            item.content,
+            stale ? undefined : { localId, createdAt: item.createdAt, afterId: item.afterId, seq: item.seq }
+        );
     }
 
     /** Send a poll the user composed. */
@@ -2553,6 +2727,12 @@ export class ChatStoreService {
 
         this.bumpChatPreview(chatId, raw);
 
+        // Viewing an old window: appending would leave a hole between it and the newest message. It is
+        // fetched with the rest when the user returns to the latest.
+        if (chatId === this.activeChatId() && this.detachedFromLatest()) {
+            return;
+        }
+
         if (chatId !== this.activeChatId()) {
             // Our own message (the echo of a forward into this chat, or a send from another device)
             // is never unread. If its plaintext is already held it also gives the row a real preview.
@@ -2577,6 +2757,16 @@ export class ChatStoreService {
         this.rawMessages.set(raw._id, raw);
 
         const decrypted = await this.messages_.decrypt(chatId, raw);
+        // Our own send, echoed back before the HTTP response: the idempotency key says which row it
+        // is. Giving it that row's list identity here - in the same synchronous block that swaps the
+        // row for the message - means the response arriving later changes nothing, instead of
+        // re-keying the row and rebuilding its DOM node (which replayed the enter animation).
+        const echoOf = raw.client_message_id
+            ? this.pending().find((row) => row.clientMessageId === raw.client_message_id)
+            : undefined;
+        if (echoOf) {
+            this.adoptPending(raw._id, echoOf.localId);
+        }
         this.appendDecrypted(decrypted);
         this.ws.sendRead(chatId, raw._id);
         // A forward names someone who may never have been in a roster we loaded.

@@ -221,20 +221,18 @@ describe('AppearanceStore', () => {
     });
 
     describe('bubble colour alpha', () => {
-        it('never sends alpha to the server, which only accepts six digits', fakeAsync(() => {
+        it('sends the alpha to the server, which now accepts eight digits', fakeAsync(() => {
             const store = create();
             store.update({ own_bubble_color: '#3b82f680', other_bubble_color: '#10b98140' });
             tick(APPEARANCE_PERSIST_DELAY_MS);
 
             const sent = api.put.calls.mostRecent().args[0];
-            expect(sent.own_bubble_color).toBe('#3b82f6');
-            expect(sent.other_bubble_color).toBe('#10b981');
-            // The local value keeps its alpha.
-            expect(store.value().own_bubble_color).toBe('#3b82f680');
+            expect(sent.own_bubble_color).toBe('#3b82f680');
+            expect(sent.other_bubble_color).toBe('#10b98140');
             expect(JSON.parse(localStorage.getItem(APPEARANCE_CACHE_KEY)!).own_bubble_color).toBe('#3b82f680');
         }));
 
-        it('keeps the alpha after the server answers with the opaque colour', fakeAsync(() => {
+        it('keeps the alpha the server echoes back', fakeAsync(() => {
             const store = create();
             api.put.and.callFake((a) => of(a));
             store.update({ own_bubble_color: '#3b82f680' });
@@ -242,22 +240,14 @@ describe('AppearanceStore', () => {
             expect(store.value().own_bubble_color).toBe('#3b82f680');
         }));
 
-        it('restores the cached alpha onto the server copy on load, while the colour matches', async () => {
-            localStorage.setItem(
-                APPEARANCE_CACHE_KEY,
-                JSON.stringify({ ...DEFAULT_APPEARANCE, own_bubble_color: '#3b82f680' })
-            );
+        it('takes the server colour, alpha included, on load', async () => {
             const store = create();
-            api.get.and.returnValue(of({ ...DEFAULT_APPEARANCE, own_bubble_color: '#3b82f6' }));
+            api.get.and.returnValue(of({ ...DEFAULT_APPEARANCE, own_bubble_color: '#ef444440' }));
             await store.load();
-            expect(store.value().own_bubble_color).toBe('#3b82f680');
+            expect(store.value().own_bubble_color).toBe('#ef444440');
         });
 
-        it('takes the server colour when it differs from the cached one', async () => {
-            localStorage.setItem(
-                APPEARANCE_CACHE_KEY,
-                JSON.stringify({ ...DEFAULT_APPEARANCE, own_bubble_color: '#3b82f680' })
-            );
+        it('reads an old six-digit colour from the server as opaque', async () => {
             const store = create();
             api.get.and.returnValue(of({ ...DEFAULT_APPEARANCE, own_bubble_color: '#ef4444' }));
             await store.load();

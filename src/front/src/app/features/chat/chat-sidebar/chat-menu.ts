@@ -1,13 +1,9 @@
 import {
     Archive,
     ArchiveRestore,
-    ArrowDown,
-    ArrowUp,
-    ArrowUpToLine,
     Bell,
     BellOff,
     Eraser,
-    Folder as FolderIcon,
     FolderPlus,
     LogOut,
     Mail,
@@ -18,9 +14,9 @@ import {
 } from 'lucide-angular';
 
 import { Chat, ParticipantRole } from '../../../core/models/chat.model';
-import { PinnedMove } from '../../../core/services/chat-order';
 import { Folder } from '../../../core/services/folder-api.service';
 import { ContextMenuEntry } from '../../../shared/ui/context-menu/context-menu.model';
+import { folderIconFor } from '../folder-icons';
 
 const HOUR_MS = 3_600_000;
 
@@ -31,11 +27,12 @@ export interface ChatMenuActions {
     pin(chat: Chat, pinned: boolean): void;
     /** Archive, or (`false`) move back out of the archive. */
     archive(chat: Chat, archived: boolean): void;
-    movePinned(chat: Chat, move: PinnedMove): void;
     markUnread(chat: Chat, marked: boolean): void;
     /** `null` unmutes. */
     mute(chat: Chat, until: string | null): void;
     toggleFolder(folder: Folder, chat: Chat): void;
+    /** Open the folder dialog to make a new folder that already holds this chat. */
+    createFolder(chat: Chat): void;
     clearHistory(chat: Chat): void;
     leave(chat: Chat): void;
     remove(chat: Chat): void;
@@ -48,11 +45,6 @@ export interface ChatMenuContext {
     role: ParticipantRole | null;
     /** This chat is open right now, so it is being read and cannot sensibly be flagged unread. */
     isActive?: boolean;
-    /**
-     * Where this chat sits among the pinned chats on screen, when they can be reordered right now
-     * (not while searching, not in the archive). Absent means no Move entries are offered.
-     */
-    pinSlot?: { index: number; count: number };
     actions: ChatMenuActions;
     now?: () => number;
 }
@@ -77,19 +69,6 @@ export function buildChatMenu(context: ChatMenuContext): ContextMenuEntry[] {
             ? { icon: PinOff, label: 'Unpin', action: () => actions.pin(chat, false) }
             : { icon: Pin, label: 'Pin', action: () => actions.pin(chat, true) }
     );
-
-    // The keyboard and touch way to reorder: dragging is a mouse gesture, so every move it can make
-    // is also a menu entry. Only the moves that would change something are offered.
-    const slot = pinned ? context.pinSlot : undefined;
-    if (slot && slot.count > 1) {
-        if (slot.index > 0) {
-            entries.push({ icon: ArrowUpToLine, label: 'Move to top', action: () => actions.movePinned(chat, 'top') });
-            entries.push({ icon: ArrowUp, label: 'Move up', action: () => actions.movePinned(chat, 'up') });
-        }
-        if (slot.index < slot.count - 1) {
-            entries.push({ icon: ArrowDown, label: 'Move down', action: () => actions.movePinned(chat, 'down') });
-        }
-    }
 
     const muteFor = (hours: number): string => new Date(now() + hours * HOUR_MS).toISOString();
     const forever = new Date(now());
@@ -126,25 +105,21 @@ export function buildChatMenu(context: ChatMenuContext): ContextMenuEntry[] {
         });
     }
 
-    entries.push(
-        folders.length > 0
-            ? {
-                  icon: FolderPlus,
-                  label: 'Add to folder',
-                  children: folders.map((folder) => ({
-                      icon: FolderIcon,
-                      label: folder.title,
-                      checked: folder.items.some((item) => item.chat_id === chat.id),
-                      action: () => actions.toggleFolder(folder, chat),
-                  })),
-              }
-            : {
-                  icon: FolderPlus,
-                  label: 'Add to folder',
-                  disabled: true,
-                  disabledReason: 'You have no folders yet. Create one from the + button.',
-              }
-    );
+    // Always enabled: with no folders yet, the submenu is just "Create new folder".
+    entries.push({
+        icon: FolderPlus,
+        label: 'Add to folder',
+        children: [
+            ...folders.map((folder) => ({
+                icon: folderIconFor(folder.icon),
+                label: folder.title,
+                checked: folder.items.some((item) => item.chat_id === chat.id),
+                action: () => actions.toggleFolder(folder, chat),
+            })),
+            ...(folders.length > 0 ? [{ separator: true as const }] : []),
+            { icon: FolderPlus, label: 'Create new folder', action: () => actions.createFolder(chat) },
+        ],
+    });
 
     entries.push(
         chat.is_archived

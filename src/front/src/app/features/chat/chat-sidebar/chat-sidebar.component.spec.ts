@@ -8,9 +8,12 @@ import { ChatApiService } from '../../../core/services/chat-api.service';
 import { ChatStoreService } from '../../../core/services/chat-store.service';
 import { DirectoryService } from '../../../core/services/directory.service';
 import { Folder, FolderApiService } from '../../../core/services/folder-api.service';
+import { FolderStoreService } from '../../../core/services/folder-store.service';
 import { ConfirmService } from '../../../shared/ui/confirm-dialog/confirm.service';
 import { ContextMenuItem } from '../../../shared/ui/context-menu/context-menu.model';
+import { ContextMenuService } from '../../../shared/ui/context-menu/context-menu.service';
 import { ChatViewKey, unreadTotal } from '../chat-views';
+import { FolderDialogService } from '../folder-dialog.service';
 import { ChatSidebarComponent } from './chat-sidebar.component';
 
 function chat(overrides: Partial<Chat>): Chat {
@@ -95,6 +98,28 @@ describe('ChatSidebarComponent menus', () => {
 
         expect(confirm.ask.calls.mostRecent().args[0].message).not.toContain('rotates');
         expect(store.leaveChat).toHaveBeenCalledWith('c1');
+    });
+
+    it('opens the folder dialog with this chat preselected from Create new folder', () => {
+        const dialog = TestBed.inject(FolderDialogService);
+        const folder = menuItem(chat({ id: 'c9' }), 'Add to folder')!;
+        expect(folder.disabled).toBeFalsy();
+
+        (folder.children as ContextMenuItem[]).find((c) => c.label === 'Create new folder')!.action!();
+
+        expect(dialog.request()).toEqual({ folder: null, focus: 'name', preselected: ['c9'] });
+    });
+
+    it('toggles a chat in a folder through the folder store, which sends the full list', () => {
+        const folders = TestBed.inject(FolderStoreService);
+        folders.folders.set([{ id: 'f1', title: 'Work', items: [{ chat_id: 'other' }, { chat_id: 'c1' }] }]);
+        const toggle = spyOn(folders, 'toggleChat').and.resolveTo(true);
+
+        const item = (menuItem(chat({}), 'Add to folder')!.children as ContextMenuItem[])[0];
+        expect(item.checked).toBeTrue();
+        item.action!();
+
+        expect(toggle).toHaveBeenCalledOnceWith('f1', 'c1');
     });
 
     it('offers neither leave nor delete when the role is unknown', () => {
@@ -461,33 +486,25 @@ describe('ChatSidebarComponent archive and pinned block', () => {
             ]);
         });
 
-        it('lists pinned chats first, labelled, in pin_position order, whatever their activity', () => {
+        it('lists pinned chats first in pin_position order, whatever their activity, with no label or rule', () => {
             const fixture = render();
 
             expect(titles(fixture)).toEqual(['P1', 'P2', 'P3', 'Newest']);
-            expect(root(fixture).querySelector('.pinned-label')?.textContent).toContain('Pinned');
-            expect(root(fixture).querySelector('.pinned-end')).not.toBeNull();
-        });
-
-        it('shows no label when nothing is pinned', () => {
-            chats.set([chat({ id: 'x' })]);
-            const fixture = render();
-
             expect(root(fixture).querySelector('.pinned-label')).toBeNull();
+            expect(root(fixture).querySelector('.pinned-end, [role="separator"]')).toBeNull();
+            expect(root(fixture).textContent).not.toContain('Pinned');
+            // Told apart by the pin beside the name only.
+            expect(rows(fixture).map((r) => !!r.querySelector('.pin-icon'))).toEqual([true, true, true, false]);
         });
 
-        it('offers Move entries in the menu of a pinned chat and moves through the store', () => {
+        it('has no Move entries in the menu of a pinned chat', () => {
             const fixture = render();
             const entries = fixture.componentInstance
                 .chatMenu(chats().find((c) => c.id === 'p2')!)()
                 .filter((e): e is ContextMenuItem => 'label' in e);
 
-            expect(entries.map((e) => e.label)).toEqual(
-                jasmine.arrayContaining(['Move to top', 'Move up', 'Move down'])
-            );
-            entries.find((e) => e.label === 'Move down')!.action!();
-
-            expect(store.reorderPinned).toHaveBeenCalledOnceWith(['p1', 'p3', 'p2']);
+            expect(entries.some((e) => e.label.startsWith('Move'))).toBeFalse();
+            expect(entries[0].label).toBe('Unpin');
         });
 
         describe('keyboard', () => {
@@ -590,13 +607,10 @@ describe('ChatSidebarComponent archive and pinned block', () => {
                 expect(first.classList).not.toContain('is-dragging');
             });
 
-            it('does not start from a touch pointer or the secondary button', () => {
+            it('does not start from the secondary button', () => {
                 const fixture = render();
                 const first = rows(fixture)[0];
 
-                first.dispatchEvent(
-                    new PointerEvent('pointerdown', { clientY: 10, button: 0, pointerType: 'touch', bubbles: true })
-                );
                 first.dispatchEvent(
                     new PointerEvent('pointerdown', { clientY: 10, button: 2, pointerType: 'mouse', bubbles: true })
                 );
@@ -604,6 +618,76 @@ describe('ChatSidebarComponent archive and pinned block', () => {
                 pointer('pointerup', document, 400);
 
                 expect(store.reorderPinned).not.toHaveBeenCalled();
+            });
+
+            describe('by touch (long press)', () => {
+                const touch = (type: string, target: EventTarget, clientY: number) =>
+                    target.dispatchEvent(
+                        new PointerEvent(type, {
+                            clientX: 20,
+                            clientY,
+                            button: 0,
+                            pointerType: 'touch',
+                            bubbles: true,
+                            cancelable: true,
+                        })
+                    );
+
+                beforeEach(() => jasmine.clock().install());
+                afterEach(() => jasmine.clock().uninstall());
+
+                it('picks the row up after the hold, shows the indicator and reorders on lift', () => {
+                    const fixture = render();
+                    const [first, , third] = rows(fixture);
+                    const end = third.getBoundingClientRect();
+
+                    touch('pointerdown', first, first.getBoundingClientRect().top + 5);
+                    jasmine.clock().tick(350);
+                    fixture.detectChanges();
+                    expect(first.classList).toContain('is-dragging');
+
+                    touch('pointermove', document, first.getBoundingClientRect().top + 40);
+                    touch('pointermove', document, end.bottom - 2);
+                    fixture.detectChanges();
+                    expect(third.classList).toContain('drop-after');
+
+                    touch('pointerup', document, end.bottom - 2);
+                    fixture.detectChanges();
+                    first.click();
+
+                    expect(store.reorderPinned).toHaveBeenCalledOnceWith(['p2', 'p3', 'p1']);
+                    expect(router.navigate).not.toHaveBeenCalled();
+                });
+
+                it('treats a swipe before the hold as scrolling, not as a pick-up', () => {
+                    const fixture = render();
+                    const first = rows(fixture)[0];
+                    const top = first.getBoundingClientRect().top;
+
+                    touch('pointerdown', first, top + 5);
+                    touch('pointermove', document, top + 60);
+                    jasmine.clock().tick(400);
+                    fixture.detectChanges();
+
+                    expect(first.classList).not.toContain('is-dragging');
+                    touch('pointerup', document, top + 60);
+                    expect(store.reorderPinned).not.toHaveBeenCalled();
+                });
+
+                it('opens the row menu when a held row is lifted without moving, and not the chat', () => {
+                    const fixture = render();
+                    const first = rows(fixture)[0];
+                    const menus = TestBed.inject(ContextMenuService);
+
+                    touch('pointerdown', first, 100);
+                    jasmine.clock().tick(350);
+                    touch('pointerup', document, 100);
+                    first.click();
+
+                    expect(menus.current()?.items.length).toBeGreaterThan(0);
+                    expect(router.navigate).not.toHaveBeenCalled();
+                    expect(store.reorderPinned).not.toHaveBeenCalled();
+                });
             });
 
             it('removes its document listeners when it ends', () => {

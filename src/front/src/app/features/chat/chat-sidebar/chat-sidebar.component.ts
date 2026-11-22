@@ -42,6 +42,7 @@ import { AvatarComponent } from '../../../shared/ui/avatar/avatar.component';
 import { BrandMarkComponent } from '../../../shared/ui/brand-mark/brand-mark.component';
 import { ConfirmService } from '../../../shared/ui/confirm-dialog/confirm.service';
 import { ContextMenuDirective, ContextMenuProvider } from '../../../shared/ui/context-menu/context-menu.directive';
+import { ContextMenuService } from '../../../shared/ui/context-menu/context-menu.service';
 import { DismissOnEscapeDirective } from '../../../shared/ui/dismiss/dismiss-on-escape.directive';
 import { SkeletonComponent } from '../../../shared/ui/skeleton/skeleton.component';
 import { SkeletonRegionComponent } from '../../../shared/ui/skeleton/skeleton-region.component';
@@ -49,10 +50,17 @@ import { avatarKindFor, chatListTime, chatTitle } from '../../../shared/utils/di
 import { AccountMenuComponent } from '../account-menu/account-menu.component';
 import { chatsInView, ChatViewKey, isFolderKey, SYSTEM_VIEWS } from '../chat-views';
 import { CreateDialogService } from '../create-dialog.service';
+import { FolderDialogService } from '../folder-dialog.service';
 import { buildChatMenu } from './chat-menu';
 
 /** Pointer travel before a press on a pinned row becomes a drag instead of a click. */
 const DRAG_THRESHOLD_PX = 5;
+
+/** Finger travel during the press that still counts as holding still. */
+const TOUCH_SLOP_PX = 8;
+
+/** A touch must rest this long on a pinned row before it picks the row up; moving earlier is a scroll. */
+const TOUCH_ARM_MS = 300;
 
 /** A click this soon after a drag ended is the drag's own release, not a request to open the chat. */
 const DRAG_CLICK_GUARD_MS = 300;
@@ -81,6 +89,8 @@ export class ChatSidebarComponent {
     private readonly router = inject(Router);
     private readonly confirm = inject(ConfirmService);
     private readonly createDialogs = inject(CreateDialogService);
+    private readonly folderDialog = inject(FolderDialogService);
+    private readonly contextMenu = inject(ContextMenuService);
     private readonly document = inject(DOCUMENT);
     private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
     private readonly injector = inject(Injector);
@@ -315,23 +325,18 @@ export class ChatSidebarComponent {
     /** The right-click / long-press / Menu-key menu of one row. */
     chatMenu(chat: Chat): ContextMenuProvider {
         return () => {
-            const ids = this.pinnedRows().map((row) => row.id);
             return buildChatMenu({
                 chat,
                 folders: this.folders(),
                 role: chat.my_role ?? null,
                 isActive: this.activeChatId() === chat.id,
-                pinSlot:
-                    this.reorderable() && ids.includes(chat.id)
-                        ? { index: ids.indexOf(chat.id), count: ids.length }
-                        : undefined,
                 actions: {
                     pin: (target, pinned) => void this.store.setPinned(target.id, pinned),
                     archive: (target, archived) => void this.store.setArchived(target.id, archived),
-                    movePinned: (target, move) => this.movePinned(target, move),
                     markUnread: (target, marked) => void this.store.setMarkedUnread(target.id, marked),
                     mute: (target, until) => void this.mute(target, until),
                     toggleFolder: (folder, target) => void this.toggleChatInFolder(folder, target.id),
+                    createFolder: (target) => this.folderDialog.open({ preselected: [target.id] }),
                     clearHistory: (target) => void this.clearHistory(target),
                     leave: (target) => void this.leave(target),
                     remove: (target) => void this.remove(target),
@@ -415,29 +420,60 @@ export class ChatSidebarComponent {
     readonly dragId = signal<string | null>(null);
     readonly dropIndex = signal<number | null>(null);
 
-    private drag: { id: string; startY: number; started: boolean } | null = null;
+    private drag: {
+        id: string;
+        chat: Chat;
+        startX: number;
+        startY: number;
+        started: boolean;
+        touch: boolean;
+        /** Touch only: the finger travelled since the row was picked up (otherwise lifting it opens the menu). */
+        moved: boolean;
+    } | null = null;
     private dragCleanup: (() => void) | null = null;
     private lastDragEnd = 0;
 
     /**
-     * Start of a possible drag. Only the mouse and a pen: on touch a drag would fight the list's own
-     * scrolling and its long-press menu, which is where touch gets Move up / Move down instead.
+     * Start of a possible drag. A mouse or pen drags after a few pixels of travel. A finger has to rest
+     * on the row first (long press): moving before that is the list scrolling, and a long press that
+     * never moves falls back to the row's menu on lift, so touch keeps both.
      */
     onRowPointerDown(event: PointerEvent, chat: Chat): void {
-        if (!this.reorderable() || chat.is_pinned !== true || event.button !== 0 || event.pointerType === 'touch') {
+        if (!this.reorderable() || chat.is_pinned !== true || event.button !== 0) {
             return;
         }
         this.endDrag(false);
-        this.drag = { id: chat.id, startY: event.clientY, started: false };
+        const touch = event.pointerType === 'touch';
+        this.drag = {
+            id: chat.id,
+            chat,
+            startX: event.clientX,
+            startY: event.clientY,
+            started: false,
+            touch,
+            moved: false,
+        };
 
         const doc = this.document;
         const stop = (e: Event) => e.preventDefault();
         const move = (e: PointerEvent) => this.onDragMove(e);
-        const up = () => this.endDrag(true);
+        const up = (e: PointerEvent) => {
+            const lifted = this.drag?.touch && this.drag.started && !this.drag.moved ? this.drag.chat : null;
+            this.endDrag(true);
+            if (lifted) {
+                this.openRowMenu(lifted, e);
+            }
+        };
         const cancel = () => this.endDrag(false);
         const key = (e: KeyboardEvent) => {
             if (e.key === 'Escape') {
                 this.endDrag(false);
+            }
+        };
+        // Once a finger has picked the row up, the page must not scroll under it.
+        const block = (e: TouchEvent) => {
+            if (this.drag?.started && e.cancelable) {
+                e.preventDefault();
             }
         };
         doc.addEventListener('pointermove', move);
@@ -447,14 +483,46 @@ export class ChatSidebarComponent {
         // No text selection and no native image drag while a row is being carried.
         doc.addEventListener('selectstart', stop);
         doc.addEventListener('dragstart', stop);
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        if (touch) {
+            doc.addEventListener('touchmove', block, { passive: false });
+            timer = setTimeout(() => {
+                timer = null;
+                if (this.drag?.id === chat.id) {
+                    this.drag.started = true;
+                    this.dragId.set(chat.id);
+                    this.document.defaultView?.navigator.vibrate?.(10);
+                }
+            }, TOUCH_ARM_MS);
+        }
         this.dragCleanup = () => {
+            if (timer) {
+                clearTimeout(timer);
+            }
             doc.removeEventListener('pointermove', move);
             doc.removeEventListener('pointerup', up);
             doc.removeEventListener('pointercancel', cancel);
             doc.removeEventListener('keydown', key);
             doc.removeEventListener('selectstart', stop);
             doc.removeEventListener('dragstart', stop);
+            doc.removeEventListener('touchmove', block);
         };
+    }
+
+    /** The browser's own long-press menu must not appear over a row that is being (or was just) picked up. */
+    onRowContextMenu(event: Event): void {
+        if (this.drag?.touch) {
+            event.preventDefault();
+        }
+    }
+
+    private openRowMenu(chat: Chat, event: PointerEvent): void {
+        const row = this.host.nativeElement.querySelector<HTMLElement>(`[data-chat-id="${CSS.escape(chat.id)}"]`);
+        this.contextMenu.open(
+            this.chatMenu(chat)(),
+            { x: event.clientX, y: event.clientY },
+            { source: 'touch', trigger: row }
+        );
     }
 
     private onDragMove(event: PointerEvent): void {
@@ -462,7 +530,22 @@ export class ChatSidebarComponent {
         if (!drag) {
             return;
         }
-        if (!drag.started) {
+        if (drag.touch) {
+            const travelled = Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY);
+            if (!drag.started) {
+                // Moved before the press was long enough: that is a scroll, not a pick-up.
+                if (travelled > TOUCH_SLOP_PX) {
+                    this.endDrag(false);
+                }
+                return;
+            }
+            if (!drag.moved) {
+                if (travelled < DRAG_THRESHOLD_PX) {
+                    return;
+                }
+                drag.moved = true;
+            }
+        } else if (!drag.started) {
             if (Math.abs(event.clientY - drag.startY) < DRAG_THRESHOLD_PX) {
                 return;
             }
@@ -504,7 +587,7 @@ export class ChatSidebarComponent {
         }
     }
 
-    /** Alt+ArrowUp / Alt+ArrowDown on a focused pinned row. */
+    /** Alt+ArrowUp / Alt+ArrowDown on a focused pinned row: the silent keyboard alternative to dragging. */
     onRowKeydown(event: KeyboardEvent, chat: Chat): void {
         if (!event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) {
             return;

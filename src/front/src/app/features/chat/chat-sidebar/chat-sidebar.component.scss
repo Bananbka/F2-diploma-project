@@ -398,20 +398,18 @@
 
 /* ---- Pinned block -------------------------------------------------------------------------- */
 
-.pinned-label {
-    margin-top: 0.5rem;
-}
-
-.pinned-end {
-    height: 1px;
-    margin: 0.25rem 1rem;
-    background: var(--border);
-}
-
 /* The insertion indicator while a pinned row is carried; drawn inside the row so nothing shifts. */
 .row {
     &.is-dragging {
         opacity: 0.5;
+    }
+
+    /* A finger has picked the row up: it must read as lifted, not as a dead press. */
+    @media (pointer: coarse) {
+        &.is-dragging {
+            background: rgb(163 88 249 / 12%);
+            opacity: 0.85;
+        }
     }
 
     &.drop-before {

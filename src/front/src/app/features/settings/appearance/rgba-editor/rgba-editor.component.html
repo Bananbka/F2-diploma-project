@@ -1,7 +1,7 @@
 <div
     class="editor"
     role="group"
-    [attr.aria-label]="label() + ' colour: red, green, blue and opacity'"
+    [attr.aria-label]="label() + ' colour and opacity'"
 >
     <div class="top">
         <div
@@ -48,39 +48,82 @@
         </button>
     </div>
 
-    <div class="channels">
-        @for (c of channels(); track c.key) {
-            <div class="channel">
-                <label
-                    class="channel-label"
-                    [for]="uid + '-' + c.key"
-                    >{{ c.label }}<span class="sr-only"> ({{ c.name }})</span></label
-                >
-                <input
-                    [id]="uid + '-' + c.key"
-                    type="range"
-                    class="slider"
-                    min="0"
-                    [max]="c.max"
-                    step="1"
-                    [value]="c.value"
-                    [style.--track]="c.track"
-                    [attr.aria-valuetext]="c.value + (c.unit ? ' percent' : '')"
-                    (input)="setChannel(c.key, $any($event.target).value)"
-                />
-                <input
-                    type="number"
-                    class="num"
-                    min="0"
-                    [max]="c.max"
-                    step="1"
-                    inputmode="numeric"
-                    [value]="c.value"
-                    [attr.aria-label]="label() + ' ' + c.name.toLowerCase() + (c.unit ? ' percent' : '')"
-                    (change)="setChannel(c.key, $any($event.target).value)"
-                />
-            </div>
-        }
+    <div
+        class="square"
+        role="slider"
+        tabindex="0"
+        [attr.aria-label]="label() + ' saturation and brightness'"
+        [attr.aria-valuetext]="'Saturation ' + pct(hsv().s) + '%, brightness ' + pct(hsv().v) + '%'"
+        [style.background-color]="hueColor()"
+        (pointerdown)="startDrag($event, 'square')"
+        (pointermove)="dragTo($event)"
+        (pointerup)="endDrag()"
+        (pointercancel)="endDrag()"
+        (lostpointercapture)="endDrag()"
+        (keydown)="squareKey($event)"
+    >
+        <span
+            class="thumb"
+            [style.left.%]="hsv().s * 100"
+            [style.top.%]="(1 - hsv().v) * 100"
+            [style.background]="opaque()"
+        ></span>
+    </div>
+
+    <div
+        class="hue"
+        role="slider"
+        tabindex="0"
+        aria-valuemin="0"
+        aria-valuemax="360"
+        [attr.aria-label]="label() + ' hue'"
+        [attr.aria-valuenow]="hueDeg()"
+        (pointerdown)="startDrag($event, 'hue')"
+        (pointermove)="dragTo($event)"
+        (pointerup)="endDrag()"
+        (pointercancel)="endDrag()"
+        (lostpointercapture)="endDrag()"
+        (keydown)="hueKey($event)"
+    >
+        <span
+            class="thumb"
+            [style.left.%]="(hsv().h / 360) * 100"
+            [style.background]="hueColor()"
+        ></span>
+    </div>
+
+    <div class="opacity">
+        <label
+            class="opacity-label"
+            [for]="uid + '-a'"
+            >Opacity</label
+        >
+        <input
+            [id]="uid + '-a'"
+            type="range"
+            class="slider"
+            min="0"
+            max="100"
+            step="1"
+            [value]="percent()"
+            [style.--track]="alphaTrack()"
+            [attr.aria-valuetext]="percent() + ' percent'"
+            (input)="setOpacity($any($event.target).value)"
+        />
+        <span class="num-wrap">
+            <input
+                type="number"
+                class="num"
+                min="0"
+                max="100"
+                step="1"
+                inputmode="numeric"
+                [value]="percent()"
+                [attr.aria-label]="label() + ' opacity percent'"
+                (change)="setOpacity($any($event.target).value)"
+            />
+            <span aria-hidden="true">%</span>
+        </span>
     </div>
 
     <!-- Always rendered and given its height, so a warning appearing does not move what is below it. -->

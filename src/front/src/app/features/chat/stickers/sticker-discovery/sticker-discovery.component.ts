@@ -172,21 +172,17 @@ export class StickerDiscoveryComponent {
         }
     }
 
-    /**
-     * One page, with empty packs dropped. The server still lists packs with no stickers, so they are
-     * filtered here; `raw` is the unfiltered size, which is what decides whether another page exists.
-     */
+    /** One page. The server lists only packs that have stickers, so nothing is filtered here. */
     private async fetchPage(): Promise<{ packs: StickerPackSummary[]; raw: number }> {
         const term = this.query().trim();
         const page = await firstValueFrom(
             this.stickerApi.getPublicPacks(term || undefined, PAGE_SIZE, this.nextOffset)
         );
-        return { packs: page.filter((pack) => pack.sticker_count > 0), raw: page.length };
+        return { packs: page, raw: page.length };
     }
 
-    /** Authors' names and the first few stickers of each pack, fetched a few at a time. */
+    /** The first few stickers of each pack, fetched a few at a time. */
     private async hydrate(packs: StickerPackSummary[]): Promise<void> {
-        void this.directory.resolveMissing(packs.map((pack) => pack.owner_id));
         const queue = packs.filter((pack) => !this.thumbs().has(pack.id));
         const worker = async (): Promise<void> => {
             for (let pack = queue.shift(); pack; pack = queue.shift()) {
@@ -215,7 +211,7 @@ export class StickerDiscoveryComponent {
     }
 
     authorOf(pack: StickerPackSummary): string {
-        return this.directory.isMe(pack.owner_id) ? 'You' : this.directory.lookup(pack.owner_id).name;
+        return this.directory.isMe(pack.owner_id) ? 'You' : pack.owner_name;
     }
 
     isOwn(pack: StickerPackSummary): boolean {

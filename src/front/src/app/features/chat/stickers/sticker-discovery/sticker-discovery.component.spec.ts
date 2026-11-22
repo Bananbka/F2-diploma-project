@@ -6,12 +6,13 @@ import { StickerPack, StickerPackSummary } from '../../../../core/models/sticker
 import { DirectoryService } from '../../../../core/services/directory.service';
 import { StickerApiService } from '../../../../core/services/sticker-api.service';
 import { StickerDiscoveryComponent } from './sticker-discovery.component';
-import { stickerDiscoveryDeepLinkGuard,StickerDiscoveryService } from './sticker-discovery.service';
+import { stickerDiscoveryDeepLinkGuard, StickerDiscoveryService } from './sticker-discovery.service';
 
 function summary(id: string, over: Partial<StickerPackSummary> = {}): StickerPackSummary {
     return {
         id,
         owner_id: 'author',
+        owner_name: 'Ada',
         title: `Pack ${id}`,
         is_public: true,
         sticker_count: 3,
@@ -90,14 +91,27 @@ describe('StickerDiscoveryComponent', () => {
         expect(cards[0].querySelectorAll('img.tile').length).toBe(4);
     });
 
-    it('hides packs with no stickers', async () => {
-        api.getPublicPacks.and.returnValue(of([summary('a'), summary('empty', { sticker_count: 0 })]));
+    it('shows every pack the server returns: it no longer lists empty ones, so nothing is filtered', async () => {
+        api.getPublicPacks.and.returnValue(of([summary('a'), summary('b', { sticker_count: 1 })]));
         const root = await render();
-        expect(root.querySelectorAll('.pack').length).toBe(1);
-        expect(root.textContent).not.toContain('Pack empty');
+        expect(root.querySelectorAll('.pack').length).toBe(2);
     });
 
-    it('shows skeleton tiles until a pack\'s stickers arrive', async () => {
+    it("names the author from the server's owner_name, with no directory lookup", async () => {
+        api.getPublicPacks.and.returnValue(of([summary('a', { owner_name: 'Grace' })]));
+        const root = await render();
+        expect(root.querySelector('.pack')!.textContent).toContain('by Grace');
+        expect(directory.lookup).not.toHaveBeenCalled();
+        expect(directory.resolveMissing).not.toHaveBeenCalled();
+    });
+
+    it("says You for the user's own packs", async () => {
+        api.getPublicPacks.and.returnValue(of([summary('mine', { owner_id: 'me', owner_name: 'Ignored' })]));
+        const root = await render();
+        expect(root.querySelector('.pack')!.textContent).toContain('by You');
+    });
+
+    it("shows skeleton tiles until a pack's stickers arrive", async () => {
         api.getPack.and.returnValue(NEVER);
         const root = await render();
         expect(root.querySelectorAll('.pack app-skeleton').length).toBeGreaterThan(0);

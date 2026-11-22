@@ -118,6 +118,18 @@ export class ChatApiService {
             .pipe(map((r) => r.data));
     }
 
+    /**
+     * A window of history around one message: newest first, always containing it, with up to
+     * `limit / 2` newer messages and the rest older. 404 `MESSAGE_NOT_FOUND` when it is gone.
+     */
+    getMessagesAround(chatId: string, messageId: string, limit = 50): Observable<MessageResponse[]> {
+        return this.http
+            .get<SuccessResponse<MessageResponse[]>>(`${this.chatsUrl}${chatId}/messages/around/${messageId}`, {
+                params: new HttpParams().set('limit', limit),
+            })
+            .pipe(map((r) => r.data));
+    }
+
     /** Send a sealed message into an encrypted chat. */
     sendEnvelope(
         chatId: string,

@@ -110,14 +110,6 @@
             >Your messages</span
         >
         <div class="swatches">
-            <app-color-picker
-                [label]="'Your bubble colour'"
-                [color]="ownOpaque()"
-                [fallback]="ownPicker()"
-                [swatches]="bubbleSwatches"
-                (colorChange)="pickBubble('own', $event)"
-                (cleared)="setBubble('own', null)"
-            />
             @for (c of bubbleSwatches; track c) {
                 <button
                     type="button"
@@ -158,14 +150,6 @@
             >Their messages</span
         >
         <div class="swatches">
-            <app-color-picker
-                [label]="'Their bubble colour'"
-                [color]="otherOpaque()"
-                [fallback]="otherPicker()"
-                [swatches]="bubbleSwatches"
-                (colorChange)="pickBubble('other', $event)"
-                (cleared)="setBubble('other', null)"
-            />
             @for (c of bubbleSwatches; track c) {
                 <button
                     type="button"

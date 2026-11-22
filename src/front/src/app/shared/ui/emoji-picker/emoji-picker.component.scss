@@ -153,7 +153,7 @@
     flex-shrink: 0;
     gap: 0.125rem;
     padding: 0.375rem 0.5rem;
-    overflow-x: auto;
+    @include ui.carousel;
     border-top: 1px solid var(--border);
 }
 
@@ -191,8 +191,9 @@
 .tabs {
     display: flex;
     gap: 0.25rem;
-    overflow-x: auto;
-    padding-bottom: 0.5rem;
+    margin-inline: -0.5rem;
+    padding: 0 0.5rem 0.5rem;
+    @include ui.carousel;
 }
 
 .tab {

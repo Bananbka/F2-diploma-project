@@ -145,27 +145,71 @@
         (drop)="onDrop($event)"
     >
         @if (richContent()) {
-            <button
-                type="button"
-                class="side"
-                title="Attach a file"
-                [disabled]="!canSend() || uploading()"
-                (click)="openFilePicker()"
-            >
-                <lucide-icon [img]="paperclipIcon" />
+            <!-- On a phone the paperclip is the one attachment menu (file, poll, location) instead of two
+                 icons side by side; on a wide screen it opens the file picker directly. -->
+            <span class="attach-wrap">
+                <button
+                    type="button"
+                    class="side attach-trigger"
+                    title="Attach a file"
+                    [attr.aria-haspopup]="compact() ? 'menu' : null"
+                    [attr.aria-expanded]="compact() ? attachOpen() : null"
+                    [disabled]="!canSend() || uploading()"
+                    (click)="onAttachClick()"
+                >
+                    <lucide-icon [img]="paperclipIcon" />
+                    <span class="sr-only">Attach a file</span>
+                </button>
                 <input
                     #fileInput
                     type="file"
                     multiple
                     class="sr-only"
+                    tabindex="-1"
                     [disabled]="!canSend() || uploading()"
                     (change)="onFilePicked($event)"
                 />
-                <span class="sr-only">Attach a file</span>
-            </button>
+                @if (compact() && attachOpen()) {
+                    <div
+                        class="more-menu attach-menu"
+                        role="menu"
+                    >
+                        <button
+                            type="button"
+                            role="menuitem"
+                            class="more-item file-item"
+                            [disabled]="!canSend() || uploading()"
+                            (click)="pickFile()"
+                        >
+                            <lucide-icon [img]="fileIcon" />
+                            File
+                        </button>
+                        <button
+                            type="button"
+                            role="menuitem"
+                            class="more-item poll-item"
+                            [disabled]="unavailableReason() !== null"
+                            (click)="openDialog('poll')"
+                        >
+                            <lucide-icon [img]="pollIcon" />
+                            Poll
+                        </button>
+                        <button
+                            type="button"
+                            role="menuitem"
+                            class="more-item location-item"
+                            [disabled]="unavailableReason() !== null"
+                            (click)="openDialog('location')"
+                        >
+                            <lucide-icon [img]="mapPinIcon" />
+                            Location
+                        </button>
+                    </div>
+                }
+            </span>
         }
 
-        @if (richContent()) {
+        @if (richContent() && !compact()) {
             <span class="more-wrap">
                 <button
                     type="button"
@@ -218,7 +262,7 @@
                     aria-label="Emoji suggestions"
                     (mousedown)="$event.preventDefault()"
                 >
-                    @for (item of suggestions(); track item.emoji; let i = $index) {
+                    @for (item of shownSuggestions(); track item.emoji; let i = $index) {
                         <div
                             class="emoji-option"
                             role="option"
@@ -236,7 +280,7 @@
                 <span
                     class="sr-only"
                     aria-live="polite"
-                    >{{ suggestions().length }} emoji suggestions</span
+                    >{{ shownSuggestions().length }} emoji suggestions</span
                 >
             }
             <textarea

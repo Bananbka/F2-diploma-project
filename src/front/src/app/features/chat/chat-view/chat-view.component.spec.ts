@@ -68,6 +68,10 @@ function fakeStore() {
         activeChat: signal<Chat | null>(CHAT),
         conversation: signal<ConversationItem[]>([]),
         messagesLoading: signal(false),
+        jumpLoading: signal(false),
+        detachedFromLatest: signal(false),
+        revealMessage: jasmine.createSpy('revealMessage').and.resolveTo(true),
+        returnToLatest: jasmine.createSpy('returnToLatest').and.resolveTo(undefined),
         hasMoreHistory: signal(false),
         // Called from `onScroll()` whenever `hasMoreHistory()` is true and the user has scrolled
         // near the top. No current test flips `hasMoreHistory` and drives a scroll, but omitting
@@ -199,11 +203,44 @@ describe('ChatViewComponent', () => {
             expect(host.querySelector('.scroll app-skeleton-region')).toBeNull();
         });
 
+        it('covers the whole pane from the bottom up, with the shapes alternating sides', async () => {
+            store.messagesLoading.set(true);
+            fixture = TestBed.createComponent(ChatViewComponent);
+            fixture.componentRef.setInput('chatId', CHAT_ID);
+            const host = fixture.nativeElement as HTMLElement;
+            host.style.cssText =
+                'display:flex;flex-direction:column;position:fixed;top:0;left:0;width:500px;height:1100px';
+            document.body.appendChild(host);
+            fixture.detectChanges();
+            await fixture.whenStable();
+            fixture.detectChanges();
+
+            const scroll = host.querySelector<HTMLElement>('.scroll')!;
+            const bubbles = Array.from(scroll.querySelectorAll<HTMLElement>('app-skeleton.shape-bubble'));
+            const rect = scroll.getBoundingClientRect();
+            const first = bubbles[0].getBoundingClientRect();
+            const last = bubbles[bubbles.length - 1].getBoundingClientRect();
+            try {
+                expect(bubbles.length).withContext('more than the fixed pattern').toBeGreaterThan(6);
+                expect(first.top)
+                    .withContext('reaches the top of the pane')
+                    .toBeLessThanOrEqual(rect.top + 40);
+                expect(rect.bottom - last.bottom)
+                    .withContext('sits on the composer')
+                    .toBeLessThan(40);
+                expect(scroll.scrollHeight)
+                    .withContext('no scrollbar from the skeleton')
+                    .toBeLessThanOrEqual(scroll.clientHeight);
+                const sides = new Set(bubbles.slice(0, 4).map((b) => b.getBoundingClientRect().left > rect.left + 20));
+                expect(sides.size).toBe(2);
+            } finally {
+                host.remove();
+            }
+        });
+
         it('shows skeleton bubbles above the history while older messages load', () => {
             store.hasMoreHistory.set(true);
-            store.conversation.set([
-                { kind: 'history-floor', key: 'floor' } as unknown as ConversationItem,
-            ]);
+            store.conversation.set([{ kind: 'history-floor', key: 'floor' } as unknown as ConversationItem]);
             store.messagesLoading.set(true);
             const host = create();
             expect(host.querySelector('.scroll app-skeleton-region')).not.toBeNull();
@@ -261,6 +298,8 @@ describe('ChatViewComponent', () => {
             kind: 'pending',
             pending: {
                 localId: 'local-9',
+                afterId: null,
+                seq: 0,
                 text: 'draft',
                 createdAt: '2024-01-01T00:00:00Z',
                 status,
@@ -554,6 +593,8 @@ describe('ChatViewComponent', () => {
                     kind: 'pending',
                     pending: {
                         localId: 'local-2',
+                        afterId: null,
+                        seq: 0,
                         text: 'draft',
                         createdAt: '2024-01-01T00:00:00Z',
                         status: 'failed',
@@ -595,6 +636,8 @@ describe('ChatViewComponent', () => {
                     kind: 'pending',
                     pending: {
                         localId: 'local-1',
+                        afterId: null,
+                        seq: 0,
                         text: 'draft',
                         createdAt: '2024-01-01T00:00:00Z',
                         status: 'failed',
@@ -824,6 +867,8 @@ describe('ChatViewComponent', () => {
             create();
             const pending: PendingMessage = {
                 localId: 'local-1',
+                afterId: null,
+                seq: 0,
                 text: 'draft',
                 createdAt: '2024-01-01T00:00:00Z',
                 status: 'sending',
@@ -850,6 +895,8 @@ describe('ChatViewComponent', () => {
             } as PendingMessage['attachments'] extends (infer A)[] | undefined ? A : never;
             const asMessage = fixture.componentInstance.pendingAsMessage({
                 localId: 'local-2',
+                afterId: null,
+                seq: 0,
                 text: '',
                 createdAt: '2024-01-01T00:00:00Z',
                 status: 'sending',
@@ -861,6 +908,48 @@ describe('ChatViewComponent', () => {
 
             expect(asMessage.attachments).toEqual([sticker]);
             expect(asMessage.replyToId).toBe('orig');
+        });
+    });
+
+    describe('jumping to a message outside the loaded history', () => {
+        it('fetches the window, then scrolls to and highlights the target', async () => {
+            const host = create();
+            store.revealMessage.and.callFake(async (id: string) => {
+                const row = document.createElement('div');
+                row.id = `msg-${id}`;
+                row.scrollIntoView = jasmine.createSpy('scrollIntoView');
+                host.querySelector('.scroll')!.appendChild(row);
+                return true;
+            });
+
+            await fixture.componentInstance.jumpToMessage('old-1');
+
+            expect(store.revealMessage).toHaveBeenCalledWith('old-1');
+            const target = host.querySelector<HTMLElement>('#msg-old-1')!;
+            expect(target.scrollIntoView).toHaveBeenCalled();
+            expect(target.classList).toContain('is-highlighted');
+        });
+
+        it('does nothing more when the message no longer exists', async () => {
+            const host = create();
+            store.revealMessage.and.resolveTo(false);
+
+            await fixture.componentInstance.jumpToMessage('gone');
+
+            expect(host.querySelector('.is-highlighted')).toBeNull();
+        });
+
+        it('does not fetch for a message already on screen', async () => {
+            const host = create();
+            const row = document.createElement('div');
+            row.id = 'msg-here';
+            row.scrollIntoView = jasmine.createSpy('scrollIntoView');
+            host.querySelector('.scroll')!.appendChild(row);
+
+            await fixture.componentInstance.jumpToMessage('here');
+
+            expect(store.revealMessage).not.toHaveBeenCalled();
+            expect(row.scrollIntoView).toHaveBeenCalled();
         });
     });
 

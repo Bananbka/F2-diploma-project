@@ -173,6 +173,13 @@
                                                 <div class="media-error">
                                                     <lucide-icon [img]="alertIcon" />
                                                     Could not decrypt this image
+                                                    <button
+                                                        type="button"
+                                                        class="media-retry"
+                                                        (click)="retryMedia(file, $event)"
+                                                    >
+                                                        Retry
+                                                    </button>
                                                 </div>
                                             }
                                             @default {
@@ -216,6 +223,13 @@
                                                 <div class="media-error">
                                                     <lucide-icon [img]="alertIcon" />
                                                     Could not decrypt this GIF
+                                                    <button
+                                                        type="button"
+                                                        class="media-retry"
+                                                        (click)="retryMedia(file, $event)"
+                                                    >
+                                                        Retry
+                                                    </button>
                                                 </div>
                                             }
                                             @default {
@@ -249,6 +263,13 @@
                                                 <div class="media-error">
                                                     <lucide-icon [img]="alertIcon" />
                                                     Could not decrypt this video
+                                                    <button
+                                                        type="button"
+                                                        class="media-retry"
+                                                        (click)="retryMedia(file, $event)"
+                                                    >
+                                                        Retry
+                                                    </button>
                                                 </div>
                                             }
                                             @default {
@@ -299,6 +320,13 @@
                                                 class="audio-error"
                                                 title="Could not decrypt this voice message"
                                             />
+                                            <button
+                                                type="button"
+                                                class="media-retry"
+                                                (click)="retryMedia(file, $event)"
+                                            >
+                                                Retry
+                                            </button>
                                         }
                                     </li>
                                 }

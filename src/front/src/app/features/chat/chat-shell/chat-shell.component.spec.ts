@@ -18,6 +18,8 @@ import { ContactsListComponent } from '../contacts-list/contacts-list.component'
 import { CreateChannelComponent } from '../create-channel/create-channel.component';
 import { CreateDialogService } from '../create-dialog.service';
 import { CreateGroupComponent } from '../create-group/create-group.component';
+import { FolderDialogService } from '../folder-dialog.service';
+import { FolderEditDialogComponent } from '../folder-edit-dialog/folder-edit-dialog.component';
 import { InfoDialogComponent } from '../info-dialog/info-dialog.component';
 import { InfoDialogService } from '../info-dialog/info-dialog.service';
 import { MediaViewerComponent } from '../media-viewer/media-viewer.component';
@@ -38,6 +40,7 @@ const StubGroup = stub('app-create-group');
 const StubChannel = stub('app-create-channel');
 const StubInfo = stub('app-info-dialog');
 const StubViewer = stub('app-media-viewer');
+const StubFolderDialog = stub('app-folder-edit-dialog');
 
 describe('ChatShellComponent (phone and tablet layout)', () => {
     let fixture: ComponentFixture<ChatShellComponent>;
@@ -81,6 +84,7 @@ describe('ChatShellComponent (phone and tablet layout)', () => {
                     useValue: {
                         isOnline: signal(true),
                         activeChatId,
+                        chats: signal([]),
                         bindRealtime: () => undefined,
                         loadChats: () => Promise.resolve(),
                     },
@@ -111,11 +115,22 @@ describe('ChatShellComponent (phone and tablet layout)', () => {
                     CreateChannelComponent,
                     InfoDialogComponent,
                     MediaViewerComponent,
+                    FolderEditDialogComponent,
                 ],
             },
             add: {
                 schemas: [NO_ERRORS_SCHEMA],
-                imports: [StubRail, StubSidebar, StubPanel, StubContacts, StubGroup, StubChannel, StubInfo, StubViewer],
+                imports: [
+                    StubRail,
+                    StubSidebar,
+                    StubPanel,
+                    StubContacts,
+                    StubGroup,
+                    StubChannel,
+                    StubInfo,
+                    StubViewer,
+                    StubFolderDialog,
+                ],
             },
         });
         await TestBed.compileComponents();
@@ -123,6 +138,21 @@ describe('ChatShellComponent (phone and tablet layout)', () => {
 
     afterEach(() => {
         frame?.dispose();
+    });
+
+    it('renders the folder dialog itself, so it opens even when the rail is not shown', () => {
+        appearance.set({
+            ...DEFAULT_APPEARANCE,
+            hidden_views: ['unread', 'direct', 'groups', 'channels', 'contacts'],
+        });
+        const host = shell(1024);
+        expect(q(host, '.rail')).toBeNull();
+        expect(q(host, 'app-folder-edit-dialog')).toBeNull();
+
+        TestBed.inject(FolderDialogService).open({ preselected: ['c1'] });
+        fixture.detectChanges();
+
+        expect(q(host, 'app-folder-edit-dialog')).not.toBeNull();
     });
 
     describe('on a phone (390px)', () => {

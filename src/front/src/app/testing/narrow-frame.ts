@@ -59,3 +59,56 @@ export function mountInFrame(element: HTMLElement, width: number, height = 700):
 export function isShown(element: Element | null): boolean {
     return !!element && (element as HTMLElement).getClientRects().length > 0;
 }
+
+/** The phone widths the layout is checked at: the narrowest supported, two common ones, and a large phone. */
+export const PHONE_WIDTHS = [320, 360, 390, 412] as const;
+
+function describeElement(element: Element): string {
+    const classes = element.classList.length ? `.${Array.from(element.classList).join('.')}` : '';
+    return `${element.tagName.toLowerCase()}${classes}`;
+}
+
+/**
+ * What makes a frame scroll or clip sideways, as a list of readable culprits (empty means none).
+ * Flags the page itself, any element that has become a horizontal scroller and actually scrolls, and any
+ * element that sticks out of the viewport without an ancestor that clips it. Truncated text
+ * (`overflow: hidden` + ellipsis) is deliberately not a finding.
+ */
+export function horizontalOverflow(frame: NarrowFrame, root: ParentNode = frame.document.body): string[] {
+    const doc = frame.document;
+    const view = frame.window;
+    const found: string[] = [];
+    const page = doc.documentElement;
+    if (page.scrollWidth > page.clientWidth) {
+        found.push(`page scrollWidth ${page.scrollWidth} > ${page.clientWidth}`);
+    }
+    const clipped = (element: Element): boolean => {
+        for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+            const overflow = view.getComputedStyle(parent).overflowX;
+            if (overflow !== 'visible') {
+                return true;
+            }
+        }
+        return false;
+    };
+    for (const element of Array.from(root.querySelectorAll<HTMLElement>('*'))) {
+        if (!isShown(element)) {
+            continue;
+        }
+        const style = view.getComputedStyle(element);
+        if (style.position === 'fixed' && style.visibility === 'hidden') {
+            continue;
+        }
+        if ((style.overflowX === 'auto' || style.overflowX === 'scroll') && element.scrollWidth > element.clientWidth) {
+            found.push(
+                `${describeElement(element)} scrolls sideways (${element.scrollWidth} > ${element.clientWidth})`
+            );
+            continue;
+        }
+        const box = element.getBoundingClientRect();
+        if (box.width > 0 && (box.right > view.innerWidth + 1 || box.left < -1) && !clipped(element)) {
+            found.push(`${describeElement(element)} spans ${Math.round(box.left)}..${Math.round(box.right)}`);
+        }
+    }
+    return found;
+}

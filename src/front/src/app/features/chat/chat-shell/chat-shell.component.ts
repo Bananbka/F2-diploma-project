@@ -29,6 +29,8 @@ import { CreateChannelComponent } from '../create-channel/create-channel.compone
 import { CreateDialogService } from '../create-dialog.service';
 import { CreateGroupComponent } from '../create-group/create-group.component';
 import { firstVisibleChatView, hasSwitchableViews, isHiddenSelection } from '../default-views';
+import { FolderDialogService } from '../folder-dialog.service';
+import { FolderEditDialogComponent } from '../folder-edit-dialog/folder-edit-dialog.component';
 import { InfoDialogComponent } from '../info-dialog/info-dialog.component';
 import { InfoDialogService } from '../info-dialog/info-dialog.service';
 import { MediaViewerComponent } from '../media-viewer/media-viewer.component';
@@ -51,6 +53,7 @@ const NARROW_QUERY = '(width < 48rem)';
         CreateChannelComponent,
         InfoDialogComponent,
         MediaViewerComponent,
+        FolderEditDialogComponent,
     ],
     templateUrl: './chat-shell.component.html',
     styleUrl: './chat-shell.component.scss',
@@ -86,6 +89,9 @@ export class ChatShellComponent {
     /** The Contacts view takes the chat list's place in the sidebar column while it is on. */
     readonly contactsOpen = signal(false);
     readonly createDialog = inject(CreateDialogService).open;
+    readonly folderDialog = inject(FolderDialogService);
+    /** Every chat, archived included: a folder may hold one. */
+    readonly allChats = this.store.chats;
 
     /**
      * The rail earns its width only when there is something to switch between: a built-in view

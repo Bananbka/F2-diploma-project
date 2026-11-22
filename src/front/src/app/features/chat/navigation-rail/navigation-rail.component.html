@@ -146,12 +146,3 @@
         }
     </div>
 </div>
-
-@if (folderDialog(); as dialog) {
-    <app-folder-edit-dialog
-        [folder]="dialog.folder"
-        [focus]="dialog.focus"
-        [chats]="allChats()"
-        (closed)="folderDialog.set(null)"
-    />
-}

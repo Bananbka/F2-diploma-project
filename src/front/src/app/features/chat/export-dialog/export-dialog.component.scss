@@ -44,6 +44,7 @@
 .warning {
     display: flex;
     gap: 0.625rem;
+    margin: 0 0 0.75rem;
     padding: 0.75rem;
     background: var(--warn-surface);
     border: 1px solid var(--warn-border);

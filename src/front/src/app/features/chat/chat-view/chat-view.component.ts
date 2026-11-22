@@ -106,6 +106,18 @@ export class ChatViewComponent {
         { end: false, width: '30%', height: '2.25rem' },
         { end: true, width: '60%', height: '3.5rem' },
     ];
+    /**
+     * How many placeholder bubbles fill the message area while the first page loads, measured from
+     * the pane's height so a tall monitor and a phone are both covered from the bottom up.
+     */
+    protected readonly skeletonCount = signal(this.historyBubbles.length);
+
+    /** The first `count` placeholders, repeating the pattern when more are wanted than it holds. */
+    protected bubblesFor(count: number | null | undefined): readonly { end: boolean; width: string; height: string }[] {
+        const total = count ?? this.historyBubbles.length;
+        return Array.from({ length: total }, (_, i) => this.historyBubbles[i % this.historyBubbles.length]);
+    }
+
     private readonly store = inject(ChatStoreService);
     private readonly directory = inject(DirectoryService);
     private readonly contextMenu = inject(ContextMenuService);
@@ -127,6 +139,10 @@ export class ChatViewComponent {
     readonly chat = this.store.activeChat;
     readonly conversation = this.store.conversation;
     readonly loading = this.store.messagesLoading;
+    /** A jump to a message outside the loaded history is fetching it. */
+    readonly jumpLoading = this.store.jumpLoading;
+    /** Showing a window around a jumped-to message rather than the newest messages. */
+    readonly detached = this.store.detachedFromLatest;
     readonly hasMoreHistory = this.store.hasMoreHistory;
     readonly isRekeying = this.store.isRekeying;
     readonly canSend = this.store.canSend;
@@ -328,6 +344,24 @@ export class ChatViewComponent {
             this.pinnedPanelOpen.set(false);
             this.stick?.reset();
             this.atNewest = false;
+        });
+
+        // Size the opening skeleton to the pane: enough placeholders to cover it, so the shapes sit
+        // where the messages will and nothing jumps when they arrive.
+        effect(() => {
+            const element = this.scroller()?.nativeElement;
+            if (!element || !this.loading()) {
+                return;
+            }
+            untracked(() => {
+                const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+                const average =
+                    this.historyBubbles.reduce((sum, bubble) => sum + parseFloat(bubble.height), 0) /
+                    this.historyBubbles.length;
+                // + 0.75rem gap per row, +1 so the top edge is never left bare.
+                const rows = Math.ceil(element.clientHeight / ((average + 0.75) * rem)) + 1;
+                this.skeletonCount.set(Math.max(this.historyBubbles.length, rows));
+            });
         });
 
         // Attach once the scroll pane exists (it sits inside an @if on the loaded chat).
@@ -685,10 +719,22 @@ export class ChatViewComponent {
      * target is highlighted briefly. Jumping also unpins the view — arriving at an older message and
      * then being dragged back to the newest one would undo the navigation.
      */
-    jumpToMessage(messageId: string): void {
-        const target = this.scroller()?.nativeElement.querySelector<HTMLElement>(`#msg-${CSS.escape(messageId)}`);
+    async jumpToMessage(messageId: string): Promise<void> {
+        const find = () => this.scroller()?.nativeElement.querySelector<HTMLElement>(`#msg-${CSS.escape(messageId)}`);
+        let target = find();
         if (!target) {
-            return;
+            // Outside the loaded history: fetch the window around it. Unpinned first, so landing in
+            // the new window is not undone by the follow-the-newest scroll.
+            this.stick?.unpin();
+            if (!(await this.store.revealMessage(messageId))) {
+                return;
+            }
+            // Two frames: the rows are rendered, then laid out.
+            await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+            target = find();
+            if (!target) {
+                return;
+            }
         }
 
         this.stick?.unpin();
@@ -835,7 +881,12 @@ export class ChatViewComponent {
 
     jumpToPinned(messageId: string): void {
         this.pinnedPanelOpen.set(false);
-        this.jumpToMessage(messageId);
+        void this.jumpToMessage(messageId);
+    }
+
+    /** Leave a window opened by a jump and show the newest messages again. */
+    backToLatest(): void {
+        void this.store.returnToLatest();
     }
 
     async unpinFromPanel(messageId: string): Promise<void> {

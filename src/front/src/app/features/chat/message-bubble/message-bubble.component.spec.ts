@@ -7,6 +7,7 @@ import { ChatApiService } from '../../../core/services/chat-api.service';
 import { DirectoryService } from '../../../core/services/directory.service';
 import { DecryptedMessage, DecryptStatus } from '../../../core/services/message.service';
 import { SessionService } from '../../../core/services/session.service';
+import { mountInFrame, NarrowFrame } from '../../../testing/narrow-frame';
 import { MediaViewerService } from '../media-viewer/media-viewer.service';
 import { MessageBubbleComponent } from './message-bubble.component';
 
@@ -514,6 +515,172 @@ describe('MessageBubbleComponent', () => {
                     host.remove();
                 }
             }
+        });
+    });
+
+    describe('a voice message through its life (backlog 40)', () => {
+        const VOICE_URL = 'https://files.test/voice.webm';
+
+        function batch(): jasmine.SpyObj<AttachmentBatchService> {
+            return TestBed.inject(AttachmentBatchService) as jasmine.SpyObj<AttachmentBatchService>;
+        }
+
+        async function settle(): Promise<void> {
+            for (let i = 0; i < 10; i += 1) {
+                await new Promise((resolve) => setTimeout(resolve));
+            }
+            fixture.detectChanges();
+        }
+
+        function voice(key: Uint8Array): DecryptedMessage {
+            return buildMessage({
+                text: '',
+                attachments: [
+                    buildAttachment({
+                        kind: 'audio',
+                        url: VOICE_URL,
+                        name: 'voice-message.webm',
+                        content_type: 'audio/webm',
+                        duration_ms: 2000,
+                        decryptionKey: key,
+                    }),
+                ],
+            });
+        }
+
+        function createWithDelivery(message: DecryptedMessage, delivery: 'sent' | 'sending' | 'failed'): HTMLElement {
+            fixture = TestBed.createComponent(MessageBubbleComponent);
+            fixture.componentRef.setInput('message', message);
+            fixture.componentRef.setInput('delivery', delivery);
+            fixture.detectChanges();
+            return fixture.nativeElement as HTMLElement;
+        }
+
+        it('does not ask the server for a voice note it has not accepted, and shows no error', async () => {
+            const host = createWithDelivery(voice(crypto.getRandomValues(new Uint8Array(32))), 'sending');
+            await settle();
+
+            expect(batch().fetch).not.toHaveBeenCalled();
+            expect(host.querySelector('.audio-error')).toBeNull();
+            expect(host.querySelector('.audio-row')).not.toBeNull();
+            expect(host.querySelector<HTMLButtonElement>('.audio-play')!.disabled).toBeTrue();
+        });
+
+        it('becomes playable once the server accepts it, on the same bubble', async () => {
+            const { blob, key } = await encryptAttachment(new TextEncoder().encode('opus bytes'));
+            batch().fetch.and.resolveTo(blob.slice().buffer);
+
+            const host = createWithDelivery(voice(key), 'sending');
+            await settle();
+            fixture.componentRef.setInput('delivery', 'sent');
+            fixture.detectChanges();
+            await settle();
+
+            expect(batch().fetch).toHaveBeenCalledOnceWith(CHAT_ID, VOICE_URL);
+            expect(host.querySelector('.audio-error')).toBeNull();
+            expect(host.querySelector('audio')).not.toBeNull();
+            expect(host.querySelector<HTMLButtonElement>('.audio-play')!.disabled).toBeFalse();
+        });
+
+        it('shows the error, with a Retry that recovers, only for a real decrypt failure', async () => {
+            const { blob, key } = await encryptAttachment(new TextEncoder().encode('opus bytes'));
+            batch().fetch.and.rejectWith(new Error('403'));
+
+            const host = createWithDelivery(voice(key), 'sent');
+            await settle();
+
+            expect(host.querySelector('.audio-error')).not.toBeNull();
+            const retry = host.querySelector<HTMLButtonElement>('.media-retry');
+            expect(retry).not.toBeNull();
+
+            batch().fetch.and.resolveTo(blob.slice().buffer);
+            retry!.click();
+            await settle();
+
+            expect(host.querySelector('.audio-error')).toBeNull();
+            expect(host.querySelector('audio')).not.toBeNull();
+        });
+
+        it('defers a picture that scrolled into view while sending, and opens it after acceptance', async () => {
+            const { blob, key } = await encryptAttachment(new TextEncoder().encode('png bytes'));
+            batch().fetch.and.resolveTo(blob.slice().buffer);
+            const host = createWithDelivery(
+                buildMessage({ text: '', attachments: [buildAttachment({ decryptionKey: key })] }),
+                'sending'
+            );
+            fixture.componentInstance.onMediaVisible(fixture.componentInstance.message().attachments[0]);
+            await settle();
+            expect(batch().fetch).not.toHaveBeenCalled();
+            expect(host.querySelector('.media-error')).toBeNull();
+
+            fixture.componentRef.setInput('delivery', 'sent');
+            fixture.detectChanges();
+            await settle();
+
+            expect(batch().fetch).toHaveBeenCalledTimes(1);
+            expect(host.querySelector('.media-error')).toBeNull();
+        });
+    });
+
+    describe('stickers on a phone (backlog 39)', () => {
+        let frame: NarrowFrame | null = null;
+        afterEach(() => frame?.dispose());
+
+        // A real sticker file is far wider than the tile (512 px); an image that never loads hides
+        // exactly the case that broke.
+        const BIG_IMAGE =
+            "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='512' height='512'><rect width='512' height='512' fill='red'/></svg>";
+
+        async function mount(width: number, own: boolean, delivery: 'sent' | 'sending'): Promise<HTMLElement> {
+            (TestBed.inject(DirectoryService).isMe as jasmine.Spy).and.returnValue(own);
+            fixture = TestBed.createComponent(MessageBubbleComponent);
+            fixture.componentRef.setInput(
+                'message',
+                buildMessage({
+                    text: '',
+                    attachments: [buildAttachment({ kind: 'sticker', url: 'https://files.test/s.webp' })],
+                })
+            );
+            fixture.componentRef.setInput('delivery', delivery);
+            fixture.detectChanges();
+            const image = (fixture.nativeElement as HTMLElement).querySelector<HTMLImageElement>('.sticker-image')!;
+            image.src = BIG_IMAGE;
+            await image.decode();
+            frame = mountInFrame(fixture.nativeElement as HTMLElement, width, 600);
+            return fixture.nativeElement as HTMLElement;
+        }
+
+        for (const width of [320, 390, 412, 768]) {
+            for (const delivery of ['sent', 'sending'] as const) {
+                it(`${width}px, ${delivery}: an own sticker sits at the right edge, a received one at the left`, async () => {
+                    const own = await mount(width, true, delivery);
+                    const mine = own.querySelector('.sticker-tile')!.getBoundingClientRect();
+                    expect(width - mine.right)
+                        .withContext('own sticker right gap')
+                        .toBeLessThan(24);
+                    expect(mine.left)
+                        .withContext('own sticker is not at the left edge')
+                        .toBeGreaterThan(width / 2 - 1);
+                    expect(mine.width)
+                        .withContext('scaled to the screen')
+                        .toBeLessThanOrEqual(width * 0.7 + 1);
+                    frame?.dispose();
+
+                    const theirs = await mount(width, false, delivery);
+                    const other = theirs.querySelector('.sticker-tile')!.getBoundingClientRect();
+                    expect(other.left)
+                        .withContext('received sticker left gap')
+                        .toBeLessThan(width / 2);
+                });
+            }
+        }
+
+        it('keeps the time under the sticker, on the sticker side', async () => {
+            const host = await mount(320, true, 'sent');
+            const sticker = host.querySelector('.sticker-tile')!.getBoundingClientRect();
+            const meta = host.querySelector('.meta')!.getBoundingClientRect();
+            expect(Math.abs(meta.right - sticker.right)).toBeLessThanOrEqual(12);
+            expect(meta.top).toBeGreaterThanOrEqual(sticker.bottom - 1);
         });
     });
 

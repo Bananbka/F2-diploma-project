@@ -1,4 +1,4 @@
-import { DEFAULT_APPEARANCE, normalizeAppearance, restoreBubbleAlpha, toWireAppearance } from './appearance.model';
+import { DEFAULT_APPEARANCE, normalizeAppearance } from './appearance.model';
 import {
     alphaOf,
     compositeOver,
@@ -123,24 +123,10 @@ describe('rgba-color', () => {
             expect(a.other_bubble_color).toBeNull();
         });
 
-        it('keeps eight digits locally but sends six', () => {
-            const a = normalizeAppearance({ ...DEFAULT_APPEARANCE, own_bubble_color: '#3b82f680' });
+        it('keeps eight digits as they are, so the whole colour is sent to the server', () => {
+            const a = normalizeAppearance({ ...DEFAULT_APPEARANCE, own_bubble_color: '#3B82F680' });
             expect(a.own_bubble_color).toBe('#3b82f680');
-            expect(toWireAppearance(a).own_bubble_color).toBe('#3b82f6');
-            expect(a.own_bubble_color).toBe('#3b82f680');
-        });
-
-        it('restores local alpha onto a server copy only while the colour still matches', () => {
-            const local = { ...DEFAULT_APPEARANCE, own_bubble_color: '#3b82f680', other_bubble_color: '#10b98140' };
-            const remote = { ...DEFAULT_APPEARANCE, own_bubble_color: '#3b82f6', other_bubble_color: '#ef4444' };
-            const merged = restoreBubbleAlpha(remote, local);
-            expect(merged.own_bubble_color).toBe('#3b82f680');
-            expect(merged.other_bubble_color).toBe('#ef4444');
-        });
-
-        it('does not invent a colour the server does not have', () => {
-            const local = { ...DEFAULT_APPEARANCE, own_bubble_color: '#3b82f680' };
-            expect(restoreBubbleAlpha(DEFAULT_APPEARANCE, local).own_bubble_color).toBeNull();
+            expect(alphaOf(a.own_bubble_color)).toBe(128);
         });
     });
 });

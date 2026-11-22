@@ -94,7 +94,7 @@
 }
 
 .notice {
-    margin-bottom: 1.5rem;
+    /* Vertical rhythm comes from the shared `.notice` (margin 1rem 0); this only sets its own look. */
     padding: 1rem;
     border-radius: var(--radius-2xl);
     font-size: 0.8125rem;
