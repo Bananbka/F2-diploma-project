@@ -22,6 +22,7 @@ import httpx
 from app.core.config import settings
 from app.domains.crypto.reference.ratchet import SenderChain
 
+from tests.crypto.images import avatar_png, make_image
 from tests.crypto.sealing import edit_sealed, send_sealed
 from tests.crypto.test_channel_api import _channel_with, _post
 from tests.crypto.test_epoch_api import _group_with, _publish_identity
@@ -32,12 +33,8 @@ from tests.crypto.test_rotation_api import _seal
 
 BASE = "http://localhost:8000"
 
-# A one-pixel PNG. Avatars are magic-number checked, so a plausible header is required.
-PNG = bytes.fromhex(
-    "89504e470d0a1a0a0000000d494844520000000100000001080600000"
-    "01f15c4890000000a49444154789c6300010000050001"
-    "0d0a2db40000000049454e44ae426082"
-)
+# A valid, opaque 64x64 PNG: avatars are decoded server-side (size and blankness).
+PNG = avatar_png()
 
 
 async def _upload(
@@ -990,3 +987,75 @@ async def test_batch_budget_does_not_loosen_authorisation():
         await alice.aclose()
         await bob.aclose()
         await mallory.aclose()
+
+
+async def _upload_avatar_raw(data: bytes, ctype: str = "image/png", name: str = "a.png"):
+    client, _ = await _register_user()
+    try:
+        return await client.post(
+            "/files/upload",
+            files={"file": (name, data, ctype)},
+            data={"category": "avatar"},
+        )
+    finally:
+        await client.aclose()
+
+
+async def test_avatar_below_minimum_side_is_rejected():
+    for w, h in [(1, 1), (31, 200), (200, 31)]:
+        r = await _upload_avatar_raw(make_image(w, h))
+        assert r.status_code == 422, r.text
+        assert r.json()["error_code"] == "AVATAR_IMAGE_TOO_SMALL"
+
+
+async def test_fully_transparent_avatar_is_rejected():
+    r = await _upload_avatar_raw(make_image(64, 64, color=(0, 0, 0, 0)))
+    assert r.status_code == 422, r.text
+    assert r.json()["error_code"] == "AVATAR_IMAGE_EMPTY"
+
+
+async def test_almost_transparent_avatar_is_rejected_but_visible_one_passes():
+    from PIL import Image
+    import io
+
+    img = Image.new("RGBA", (100, 100), (0, 0, 0, 0))
+    for x in range(100):  # 1% of pixels visible
+        img.putpixel((x, 0), (255, 0, 0, 255))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    r = await _upload_avatar_raw(buf.getvalue())
+    assert r.status_code == 422, r.text
+    assert r.json()["error_code"] == "AVATAR_IMAGE_EMPTY"
+
+    for x in range(100):  # 10% visible
+        for y in range(1, 10):
+            img.putpixel((x, y), (255, 0, 0, 255))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    r = await _upload_avatar_raw(buf.getvalue())
+    assert r.status_code == 200, r.text
+
+
+async def test_jpeg_png_webp_gif_avatars_still_upload():
+    cases = [
+        ("PNG", "RGBA", "image/png", "a.png"),
+        ("JPEG", "RGB", "image/jpeg", "a.jpg"),
+        ("WEBP", "RGB", "image/webp", "a.webp"),
+        ("GIF", "P", "image/gif", "a.gif"),
+    ]
+    for fmt, mode, ctype, name in cases:
+        color = (200, 40, 40, 255) if mode == "RGBA" else (200, 40, 40) if mode == "RGB" else 1
+        r = await _upload_avatar_raw(make_image(48, 48, fmt=fmt, mode=mode, color=color), ctype, name)
+        assert r.status_code == 200, (fmt, r.text)
+
+
+async def test_truncated_image_with_valid_magic_is_rejected():
+    r = await _upload_avatar_raw(b"\x89PNG\r\n\x1a\n" + b"garbage" * 10)
+    assert r.status_code == 415, r.text
+
+
+async def test_decompression_bomb_avatar_is_rejected_before_decoding():
+    # 20000x20000 declared canvas, compresses to a few tens of KB.
+    r = await _upload_avatar_raw(make_image(20000, 20000, mode="L", color=0))
+    assert r.status_code == 413, r.text
+    assert r.json()["error_code"] == "AVATAR_IMAGE_TOO_LARGE"
