@@ -613,6 +613,7 @@ Binding `E_pub` into both the AAD and the HKDF info blocks reuse of a captured e
 | Member added, history `SHARED` | No — existing members backfill grants |
 | Device revoked | Yes |
 | Periodic | Yes |
+| Signed prekey rotated | Yes (reason `manual`) — not a confidentiality boundary, but §5's member-set hash covers `signed_prekey_public`, so the commitment must be refreshed |
 | **Role changed** | **No** — roles are authorization, not a confidentiality boundary |
 
 A removed member retains everything they already held. This is unavoidable and MUST be stated in

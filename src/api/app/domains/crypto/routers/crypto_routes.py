@@ -54,12 +54,12 @@ IDENTITY_PUBLISH_LIMIT = 5
 SENDER_KEY_PUBLISH_WINDOW = 300
 SENDER_KEY_PUBLISH_LIMIT = 60
 
-# Rotation does not re-key any chat (§5.2 of the spec: role and prekey changes are not
-# confidentiality boundaries), so it cannot amplify against other members the way identity
-# publication does. Still bounded, because it rewrites the stored private bundle: a limit here
-# keeps a compromised session from being used to hammer that write.
+# Rotation opens a new epoch per chat only to refresh the member-set commitment (no member loses
+# access), so it amplifies less than identity publication does. Still bounded: each rotation
+# rewrites the stored private bundle and opens an epoch in every encrypted chat of the caller, so a
+# compromised session must not be able to use it to churn epochs. Honest clients rotate rarely.
 PREKEY_ROTATE_WINDOW = 3600
-PREKEY_ROTATE_LIMIT = 10
+PREKEY_ROTATE_LIMIT = 3
 
 
 @router.post("/identity", response_model=SuccessResponse[PublicKeyResponse])
@@ -144,6 +144,7 @@ async def rotate_prekey(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
+    publisher: EventPublisher = Depends(get_event_publisher),
     mongo_db=Depends(get_mongo_db),
 ):
     """Rotate this device's medium-term signed prekey.
@@ -158,12 +159,26 @@ async def rotate_prekey(
     The fix is atomicity, not just storage: the client re-seals its *entire* bundle (now including
     the freshly generated prekey's private half) under the still-in-memory session key and submits
     the new public prekey, its binding signature, and the re-sealed bundle together.
-    `identity_service.rotate_prekey` writes both in one transaction, so there is no window in which
-    the public prekey has rotated but the stored bundle does not yet match it.
+    The router commits both, together with the epoch rotation, in one transaction, so there is no
+    window in which the public prekey has rotated but the stored bundle (or any chat's epoch) does
+    not yet match it. Resubmitting the stored prekey is an idempotent no-op.
 
     Does not touch the identity keypair, its version, or any existing grant — role and key-medium
-    changes are not confidentiality boundaries (§5.2), so nothing here forces a chat re-key.
+    changes are not confidentiality boundaries (§5.2), so no member loses access — but the
+    member-set hash covers the prekey, so each of the caller's encrypted chats opens a new epoch
+    (reason `manual`) to commit to the rotated roster.
     """
+    # Validate first, count second: a request for an unknown device or with a bad signature changes
+    # nothing, so it must not burn one of the few slots honest rotations need. (Other scopes count
+    # first because they guard guessable secrets; here validation is a cheap authenticated
+    # signature check with nothing to brute-force.)
+    key = await identity_service.load_key_for_prekey_rotation(db, user.id, data)
+
+    # Resubmitting the prekey already stored is a retry, not a rotation: no write, no epoch churn,
+    # and no rate-limit slot.
+    if key.signed_prekey_public == data.signed_prekey_public:
+        return SuccessResponse(data=key)
+
     await enforce_rate_limit(
         redis,
         scope="rotate-prekey",
@@ -173,7 +188,35 @@ async def rotate_prekey(
         message="The signed prekey was rotated very recently. Please wait before rotating again.",
     )
 
-    key = await identity_service.rotate_prekey(db, user.id, data)
+    # One transaction: the new prekey and the epochs committing to it land together or not at all.
+    # The member-set commitment (§5) hashes `signed_prekey_public`, so every open epoch of the
+    # caller's chats would otherwise commit to a roster that no longer exists and clients would
+    # refuse to wrap or send ("Epoch Mismatch"). Re-opening the epoch commits to the rotated key.
+    # This is not a confidentiality boundary - nobody loses access - it only keeps the commitment
+    # true.
+    try:
+        key = identity_service.rotate_prekey(key, data)
+        epochs = await epoch_service.rotate_chats_for_member_change(
+            db, user.id, EpochReason.MANUAL, mongo_db=mongo_db
+        )
+        await db.commit()
+    except BaseException:
+        await db.rollback()
+        raise
+    await db.refresh(key)
+
+    for chat_id, epoch in epochs:
+        participant_ids = await chat_services.get_chat_participants_ids(db, chat_id)
+        await redis_service.send_key_epoch_started(
+            publisher,
+            chat_id=chat_id,
+            epoch=epoch.epoch,
+            member_set_hash=epoch.member_set_hash,
+            reason=epoch.reason.value
+            if hasattr(epoch.reason, "value")
+            else str(epoch.reason),
+            recipient_ids=list(participant_ids),
+        )
 
     # A rotated prekey is a routine key-lifecycle event, not an incident, but it still changes what
     # future grants to this device are wrapped under — worth being able to reconstruct later.

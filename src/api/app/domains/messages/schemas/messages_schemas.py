@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
 from app.core.config import settings
+from app.core.timeutil import UtcDatetime
 
 
 class Attachment(BaseModel):
@@ -139,7 +140,7 @@ class Reaction(BaseModel):
     """
     user_id: uuid.UUID
     emoji: str
-    created_at: datetime.datetime
+    created_at: UtcDatetime
 
 
 # Longest sequence the validator accepts, in code points. The longest RGI emoji (a two-person ZWJ
@@ -221,7 +222,7 @@ class ForwardOrigin(BaseModel):
     only they could do.
     """
     user_id: uuid.UUID
-    created_at: datetime.datetime
+    created_at: UtcDatetime
 
 
 class MessageDocument(BaseModel):
@@ -248,17 +249,17 @@ class MessageDocument(BaseModel):
     # `ChatParticipant` (see `GET /chats/{id}/read-state`). Old documents may still carry an
     # `is_read` key; it is ignored on load.
     is_pinned: bool = False
-    pinned_at: datetime.datetime | None = None
+    pinned_at: UtcDatetime | None = None
     pinned_by: uuid.UUID | None = None
     is_edited: bool = False
-    edited_at: datetime.datetime | None = None
+    edited_at: UtcDatetime | None = None
 
     # Poll control message (vote / close). The payload stays sealed; only the fact that this is a
     # control message and which poll it belongs to are visible to the server. See crypto-spec-v1.
     is_control: bool = False
     poll_message_id: str | None = None
 
-    created_at: datetime.datetime
+    created_at: UtcDatetime
 
 
 class MessageResponse(BaseModel):
@@ -273,7 +274,7 @@ class MessageResponse(BaseModel):
 
     reply_to_message_id: str | None = None
     forwarded_from: ForwardOrigin | None = None
-    created_at: datetime.datetime
+    created_at: UtcDatetime
 
     attachments: list[Attachment] | None = None
     client_message_id: uuid.UUID | None = None
@@ -281,23 +282,15 @@ class MessageResponse(BaseModel):
     reactions: list[Reaction] = Field(default_factory=list)
 
     is_pinned: bool = False
-    pinned_at: datetime.datetime | None = None
+    pinned_at: UtcDatetime | None = None
     pinned_by: uuid.UUID | None = None
     is_edited: bool = False
-    edited_at: datetime.datetime | None = None
+    edited_at: UtcDatetime | None = None
 
     is_control: bool = False
     poll_message_id: str | None = None
 
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
-
-    @field_validator("edited_at")
-    @classmethod
-    def _edited_at_is_utc(cls, v: datetime.datetime | None) -> datetime.datetime | None:
-        """Mongo returns naive datetimes; they are UTC, so say so on the wire."""
-        if v is not None and v.tzinfo is None:
-            return v.replace(tzinfo=datetime.timezone.utc)
-        return v
 
     @computed_field
     @property
