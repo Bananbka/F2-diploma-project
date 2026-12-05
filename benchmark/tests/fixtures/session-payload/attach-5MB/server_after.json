@@ -1,0 +1,33 @@
+{
+  "phase": "after",
+  "mongo_opcounters": {
+    "insert": 1160,
+    "query": 860,
+    "command": 9000
+  },
+  "pg_database": {
+    "xact_commit": 10480,
+    "blks_hit": 500000,
+    "tup_returned": 80000
+  },
+  "redis": {
+    "total_commands_processed": 21200,
+    "used_memory": 2000000
+  },
+  "redis_events": {
+    "total_commands_processed": 5800,
+    "used_memory": 1500000
+  },
+  "mongo_slow_ops_count": 2,
+  "mongo_slow_ops": [
+    {
+      "op": "query",
+      "ns": "messenger_db.messages",
+      "millis": 140,
+      "plan": "IXSCAN { chat_id: 1, _id: -1 }",
+      "docs_examined": 100,
+      "nreturned": 100,
+      "command": "{\"find\": \"messages\"}"
+    }
+  ]
+}

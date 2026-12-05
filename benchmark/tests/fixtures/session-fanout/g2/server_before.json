@@ -1,0 +1,21 @@
+{
+  "phase": "before",
+  "mongo_opcounters": {
+    "insert": 1000,
+    "query": 500,
+    "command": 9000
+  },
+  "pg_database": {
+    "xact_commit": 10000,
+    "blks_hit": 500000,
+    "tup_returned": 80000
+  },
+  "redis": {
+    "total_commands_processed": 20000,
+    "used_memory": 2000000
+  },
+  "redis_events": {
+    "total_commands_processed": 5000,
+    "used_memory": 1500000
+  }
+}

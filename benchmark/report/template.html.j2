@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }}</title>
+<style>
+  body { font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; color: #1d1d1f; background: #fafafa; }
+  header { background: #20232a; color: #fff; padding: 18px 28px; }
+  header h1 { margin: 0 0 4px; font-size: 22px; }
+  header p { margin: 0; opacity: .75; }
+  main { padding: 20px 28px 60px; max-width: 1280px; }
+  h2 { margin-top: 36px; border-bottom: 2px solid #ddd; padding-bottom: 4px; }
+  h3 { margin-top: 26px; }
+  table { border-collapse: collapse; margin: 10px 0 18px; background: #fff; font-size: 12.5px; }
+  th, td { border: 1px solid #ddd; padding: 4px 8px; text-align: right; white-space: nowrap; }
+  th { background: #f0f0f3; }
+  td.l, th.l { text-align: left; }
+  .pass { color: #137333; font-weight: 600; }
+  .fail { color: #c5221f; font-weight: 600; }
+  figure { margin: 14px 0 26px; background: #fff; border: 1px solid #e3e3e3; padding: 10px; }
+  figure img { max-width: 100%; height: auto; display: block; }
+  figcaption { color: #555; font-size: 12.5px; margin-top: 6px; }
+  .note { background: #fff8e1; border-left: 4px solid #f2b600; padding: 8px 12px; margin: 12px 0; }
+  details { margin: 8px 0; }
+  code { background: #eee; padding: 1px 4px; border-radius: 3px; }
+  nav a { margin-right: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>{{ title }}</h1>
+  <p>Згенеровано {{ generated }} · прогонів: {{ rows|length }} · <code>benchmark/report/build.py</code></p>
+</header>
+<main>
+<div class="note">
+  Генератор навантаження і система працюють на одній машині й ділять CPU, тож числа <b>відносні</b>:
+  порівнюйте прогони між собою (до/після, ліміти ввімкнено/вимкнено), а не з продакшн-SLA.
+  "Доставка" - час від <code>POST /messages/</code> відправника до моменту, коли подія прийшла на WebSocket
+  отримувача (мітка часу запечатана всередині зашифрованого повідомлення, отримувач її розшифровує).
+</div>
+
+<h2>Зведення</h2>
+<table>
+  <tr><th class="l">прогін</th><th class="l">сценарій</th><th>користувачі</th><th class="l">ліміти</th><th>с</th>
+      <th>повідомл./с</th><th>доставок</th><th>p50, мс</th><th>p95, мс</th><th>p99, мс</th><th>таймаути</th>
+      <th>помилки, %</th><th>HTTP помилки, %</th><th>api CPU сер., %</th><th>api RAM макс., МБ</th><th>рядків ERROR у api</th><th>SLO</th></tr>
+  {% for r in rows %}
+  <tr><td class="l"><a href="#{{ r.run|replace('/', '__') }}">{{ r.run }}</a>{% if r.label %} <small>({{ r.label }})</small>{% endif %}</td>
+      <td class="l">{{ r.scenario }}</td><td>{{ r.users }}</td><td class="l">{{ r.limits }}</td><td>{{ r.seconds }}</td>
+      <td>{{ r.msg_per_s|fmt(1) }}</td><td>{{ r.deliveries }}</td><td>{{ r.deliver_p50|fmt }}</td><td>{{ r.deliver_p95|fmt }}</td>
+      <td>{{ r.deliver_p99|fmt }}</td><td>{{ r.timeouts }}</td><td>{{ r.error_pct|fmt(2) }}</td><td>{{ r.http_error_pct|fmt(2) }}</td>
+      <td>{{ r.api_cpu_avg|fmt }}</td><td>{{ r.api_mem_max_mb|fmt }}</td><td>{{ r.api_error_lines|fmt }}</td>
+      <td class="{{ 'pass' if r.slo_pass else 'fail' }}">{{ r.slo_pass|fmt }}</td></tr>
+  {% endfor %}
+</table>
+<p>SLO: p95 доставки &lt; {{ runs[0].params.get('slo_p95_ms', 200) }} мс і частка помилок &lt; {{ (runs[0].params.get('slo_error_ratio', 0.01) * 100)|round(2) }} %.
+  Для сценаріїв без доставок (idle, history) оцінюються лише помилки.</p>
+
+{% if comparison %}
+<h2>Порівняння прогонів</h2>
+{% for c in comparison %}
+<figure><img src="data:image/png;base64,{{ c.b64 }}" alt="{{ c.title }}"><figcaption><b>{{ c.title }}.</b> {{ c.caption }} <small>({{ c.file }})</small></figcaption></figure>
+{% endfor %}
+{% endif %}
+
+{% for run in runs %}
+<h2 id="{{ run.anchor }}">{{ run.id }} <small style="font-weight:normal">{{ run.label }}</small></h2>
+<details><summary>Параметри прогону</summary>
+<table>
+  {% for k in ['scenario','variant','label','users','duration_s','spawn_rate','shape','limits','workers','api_workers','started_at_iso','wall_seconds','locust_exit_code'] %}
+  {% if run.params.get(k) is not none %}<tr><th class="l">{{ k }}</th><td class="l">{{ run.params.get(k) }}</td></tr>{% endif %}
+  {% endfor %}
+  {% if run.params.topology %}<tr><th class="l">topology</th><td class="l">{{ run.params.topology }}</td></tr>{% endif %}
+  {% for k, v in run.params.get('env', {}).items() %}<tr><th class="l">{{ k }}</th><td class="l">{{ v }}</td></tr>{% endfor %}
+  {% for k, v in run.params.get('machine', {}).items() %}<tr><th class="l">machine.{{ k }}</th><td class="l">{{ v }}</td></tr>{% endfor %}
+</table>
+</details>
+
+{% if run.breaking %}
+<p class="fail">SLO вперше порушено на {{ run.breaking.users }} користувачах (p95 {{ run.breaking.deliver_p95|fmt }} мс, помилки {{ (run.breaking.error_ratio*100)|fmt(2) }} %).</p>
+{% elif run.steps %}
+<p class="pass">SLO витримано на всіх кроках.</p>
+{% endif %}
+
+{% for c in run.charts %}
+<figure><img src="data:image/png;base64,{{ c.b64 }}" alt="{{ c.title }}"><figcaption><b>{{ c.title }}.</b> {{ c.caption }} <small>({{ c.file }})</small></figcaption></figure>
+{% endfor %}
+
+{% if run.steps %}
+<h3>Кроки навантаження</h3>
+<table><tr><th>користувачі</th><th>с</th><th>повідомл./с</th><th>p50</th><th>p95</th><th>p99</th><th>помилки, %</th><th>SLO</th></tr>
+{% for s in run.steps %}<tr><td>{{ s.users }}</td><td>{{ s.seconds|fmt }}</td><td>{{ s.msg_per_s|fmt(1) }}</td><td>{{ s.deliver_p50|fmt }}</td>
+<td>{{ s.deliver_p95|fmt }}</td><td>{{ s.deliver_p99|fmt }}</td><td>{{ (s.error_ratio*100)|fmt(2) }}</td>
+<td class="{{ 'fail' if s.breach else 'pass' }}">{{ 'FAIL' if s.breach else 'PASS' }}</td></tr>{% endfor %}
+</table>
+{% endif %}
+
+<h3>Ендпоінти і спеціальні метрики (Locust)</h3>
+<table><tr><th class="l">тип</th><th class="l">назва</th><th>к-сть</th><th>помилки</th><th>%</th><th>p50</th><th>p95</th><th>p99</th><th>сер.</th><th>макс.</th><th>/с</th></tr>
+{% for e in run.endpoints %}<tr><td class="l">{{ e.type }}</td><td class="l">{{ e.name }}</td><td>{{ e.count }}</td><td>{{ e.failures }}</td>
+<td>{{ e.fail_pct|fmt(2) }}</td><td>{{ e.p50|fmt }}</td><td>{{ e.p95|fmt }}</td><td>{{ e.p99|fmt }}</td><td>{{ e.avg|fmt }}</td><td>{{ e.max|fmt }}</td><td>{{ e.rps|fmt(2) }}</td></tr>{% endfor %}
+</table>
+
+{% if run.failures %}
+<h3>Помилки</h3>
+<table><tr><th class="l">метод</th><th class="l">назва</th><th class="l">помилка</th><th>разів</th></tr>
+{% for f in run.failures %}<tr><td class="l">{{ f.get('Method') }}</td><td class="l">{{ f.get('Name') }}</td><td class="l">{{ f.get('Error')|truncate(160) }}</td><td>{{ f.get('Occurrences') }}</td></tr>{% endfor %}
+</table>
+{% endif %}
+
+{% if run.docker %}
+<h3>Контейнери</h3>
+<table><tr><th class="l">сервіс</th><th>CPU сер., %</th><th>CPU макс., %</th><th>RAM сер., МБ</th><th>RAM макс., МБ</th><th>приріст RAM, МБ</th></tr>
+{% for d in run.docker %}<tr><td class="l">{{ d.service }}</td><td>{{ d.cpu_avg|fmt(1) }}</td><td>{{ d.cpu_max|fmt(1) }}</td><td>{{ d.mem_avg_mb|fmt }}</td><td>{{ d.mem_max_mb|fmt }}</td><td>{{ d.mem_growth_mb|fmt(1) }}</td></tr>{% endfor %}
+</table>
+{% endif %}
+
+{% if run.server %}
+<h3>Лічильники сервера за прогін</h3>
+<table>{% for k, v in run.server.items() %}<tr><th class="l">{{ k }}</th><td>{{ v }}</td></tr>{% endfor %}</table>
+{% endif %}
+{% if run.slow_ops %}
+<details><summary>Найповільніші операції MongoDB (профайлер)</summary>
+<table><tr><th>мс</th><th class="l">op</th><th class="l">ns</th><th class="l">план</th><th>переглянуто</th><th>повернуто</th><th class="l">команда</th></tr>
+{% for o in run.slow_ops %}<tr><td>{{ o.millis }}</td><td class="l">{{ o.op }}</td><td class="l">{{ o.ns }}</td><td class="l">{{ o.plan }}</td><td>{{ o.docs_examined }}</td><td>{{ o.nreturned }}</td><td class="l"><code>{{ o.command|truncate(140) }}</code></td></tr>{% endfor %}
+</table></details>
+{% endif %}
+{% endfor %}
+</main>
+</body>
+</html>

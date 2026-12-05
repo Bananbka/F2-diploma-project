@@ -1,0 +1,73 @@
+# Isolated benchmark stack. Override for src/docker-compose.yml, always used with its own project
+# name so it gets its own containers, network and named volumes (messgags-bench_postgres_data, ...)
+# and never touches the dev stack (project "mess_and_gags") or its data:
+#
+#   cd src
+#   docker compose -p messgags-bench -f docker-compose.yml -f ../benchmark/docker-compose.bench.yml up -d --build
+#   docker compose -p messgags-bench -f docker-compose.yml -f ../benchmark/docker-compose.bench.yml down -v
+#
+# benchmark/run.py does exactly this and exports the BENCH_* variables below; run by hand, export
+# them yourself (see benchmark/README.md). Relative paths are resolved from src/ (the directory of
+# the first -f file), hence ../benchmark.
+#
+# Host ports are moved so the bench stack can run next to the dev stack, and everything,
+# including the gateway, is bound to 127.0.0.1 only:
+#   gateway 4300, api 8100, postgres 5434, mongo 27019, rustfs 9100/9101 (redis is never published)
+#
+# SECURITY: RATE_LIMIT_TEST_BYPASS_TOKEN is set here, for this project only, and never in
+# src/api/.env. Anyone who knows it skips registration/login/OTP rate limiting, so it must never be
+# set on a deployment a real client can reach. run.py generates a fresh random value per stack.
+
+x-bench-api-env: &bench-api-env
+  RATE_LIMIT_TEST_BYPASS_TOKEN: ${BENCH_BYPASS_TOKEN:?BENCH_BYPASS_TOKEN must be set (benchmark/run.py does it)}
+  # "false" = raw capacity profile, "true" = limits-on profile (benchmark/run.py --limits on|off).
+  RATE_LIMIT_ENABLED: ${BENCH_RATE_LIMIT_ENABLED:-false}
+  # Own signing key: a dev session cookie is never valid here and vice versa.
+  SECRET_KEY: ${BENCH_SECRET_KEY:?BENCH_SECRET_KEY must be set (benchmark/run.py does it)}
+  # Plain HTTP on loopback; with Secure cookies the load generator would never send them back.
+  COOKIE_SECURE: "false"
+  ALLOWED_ORIGINS: '["http://localhost:4300","http://127.0.0.1:4300"]'
+  MINIO_PUBLIC_URL: http://localhost:4300/objects
+  # The seeder registers hundreds of accounts. Empty SMTP credentials make the e-mail task log a
+  # simulated send instead of mailing @example.com addresses through the dev SMTP account.
+  SMTP_USER: ""
+  SMTP_PASSWORD: ""
+  SQL_ECHO: "false"
+  EXPOSE_API_DOCS: "false"
+  DB_POOL_SIZE: ${BENCH_DB_POOL_SIZE:-10}
+  DB_MAX_OVERFLOW: ${BENCH_DB_MAX_OVERFLOW:-20}
+
+services:
+  postgres:
+    ports: !override
+      - "127.0.0.1:5434:5432"
+
+  mongodb:
+    ports: !override
+      - "127.0.0.1:27019:27017"
+
+  rustfs:
+    ports: !override
+      - "127.0.0.1:9100:9000"
+      - "127.0.0.1:9101:9001"
+
+  api:
+    ports: !override
+      - "127.0.0.1:8100:8000"
+    # The seeder runs in this container (it needs the app's Redis to plant OTPs) and writes its
+    # state and server snapshots back to the host through this mount.
+    volumes:
+      - ../benchmark:/benchmark
+    environment: *bench-api-env
+    # No --reload: a file watcher has no place in a measurement. Worker count is a run parameter.
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --no-access-log --workers ${BENCH_API_WORKERS:-1}
+
+  celery-worker:
+    environment: *bench-api-env
+
+  celery-beat:
+    environment: *bench-api-env
+
+  gateway:
+    ports: !override
+      - "127.0.0.1:4300:80"

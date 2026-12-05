@@ -1,0 +1,12 @@
+# Seeder state: throwaway bench accounts WITH their private keys, and the bench stack's bypass
+# token / secret key. Never commit, never reuse against another deployment.
+.state/
+
+# Raw results of real runs (large, machine-specific) and the regenerable sample report (~6 MB):
+#   python benchmark/report/build.py benchmark/tests/fixtures --out benchmark/results/sample
+results/*
+!results/README.md
+
+.venv/
+__pycache__/
+.pytest_cache/
