@@ -109,7 +109,15 @@ module.exports = function (config) {
             ChromeHeadlessCI: {
                 base: 'ChromeHeadless',
                 // --no-sandbox is needed inside containers; harmless outside one.
-                flags: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage'],
+                //
+                // --window-size pins the viewport. Specs run in Karma's context iframe, so every
+                // `@media (width < 48rem)` in a component stylesheet (and every `matchMedia` a component
+                // reads, e.g. the settings modal's `narrow()`) answers to the runner's window. The
+                // default headless window differs by browser build and platform: a Playwright Chromium
+                // on Windows came out wide, Chrome on the Linux CI runner came out under 768px, and the
+                // desktop-layout specs (navigation rail strip, settings tabs) failed there only. Phone
+                // layouts are tested explicitly at their own width through `testing/narrow-frame`.
+                flags: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--window-size=1280,800'],
             },
         },
         // Generous limits for slow shared CI runners: a long synchronous spec (or a busy runner) can
