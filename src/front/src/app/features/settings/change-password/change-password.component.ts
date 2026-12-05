@@ -6,13 +6,14 @@ import { Eye, EyeOff, LucideAngularModule, ShieldCheck } from 'lucide-angular';
 import { SessionService } from '../../../core/services/session.service';
 import { formSnapshot } from '../../../shared/forms/form-signal';
 import { applyServerErrors, errorTextFor } from '../../../shared/forms/server-errors';
+import { HelpTipComponent } from '../../../shared/ui/help-tip/help-tip.component';
 import { SettingsService } from '../settings.service';
 
 type Phase = 'input' | 'rewrapping' | 'done';
 
 @Component({
     selector: 'app-change-password',
-    imports: [ReactiveFormsModule, LucideAngularModule],
+    imports: [HelpTipComponent, ReactiveFormsModule, LucideAngularModule],
     templateUrl: './change-password.component.html',
     styleUrl: './change-password.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,

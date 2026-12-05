@@ -2,22 +2,60 @@
     display: block;
 }
 
+/* Every colour is a `--bubble-*` token, so the card reads on whatever the bubble's colour is: text in
+   the bubble's own text colour, secondary lines in its muted tone (>= 4.5:1), the link in the accent.
+   Fixed width capped by the bubble: a bubble sizes itself to its content, and a thumbnail that is a
+   percentage of that would have nothing to be a percentage of. */
 .card {
     display: flex;
-    align-items: flex-start;
+    flex-direction: column;
+    gap: 0.5rem;
+    width: 16rem;
+    max-width: 100%;
+    color: var(--bubble-fg, inherit);
+}
+
+.thumb {
+    display: block;
+    width: 100%;
+    padding: 0;
+    overflow: hidden;
+    background: none;
+    border: 1px solid var(--bubble-border, var(--border));
+    border-radius: var(--radius-lg);
+    color: inherit;
+    cursor: pointer;
+
+    &:focus-visible {
+        outline: 2px solid var(--bubble-accent, var(--primary));
+        outline-offset: 2px;
+    }
+}
+
+div.thumb {
+    cursor: default;
+}
+
+.details {
+    display: flex;
     gap: 0.625rem;
-    min-width: 12rem;
+    align-items: flex-start;
+    min-width: 0;
 }
 
 .pin {
     flex-shrink: 0;
     width: 1.5rem;
     height: 1.5rem;
-    color: var(--primary);
+    color: var(--bubble-accent, var(--primary));
 }
 
-.info p {
-    margin: 0;
+.info {
+    min-width: 0;
+
+    p {
+        margin: 0;
+    }
 }
 
 .label {
@@ -32,21 +70,33 @@
 }
 
 .accuracy {
-    color: var(--muted-foreground);
+    color: var(--bubble-muted, var(--muted-foreground));
     font-size: 0.6875rem;
 }
 
 .open {
     display: inline-flex;
-    align-items: center;
     gap: 0.25rem;
+    align-items: center;
     margin-top: 0.375rem;
-    color: var(--primary);
+    color: var(--bubble-accent, var(--primary));
     font-size: 0.75rem;
     font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+
+    &:focus-visible {
+        outline: 2px solid var(--bubble-accent, var(--primary));
+        outline-offset: 2px;
+    }
 
     lucide-icon {
         width: 0.75rem;
         height: 0.75rem;
+    }
+
+    @media (pointer: coarse) {
+        min-height: var(--tap-target);
+        margin-top: 0;
     }
 }

@@ -2,7 +2,18 @@
     <p class="section">Your devices</p>
 
     @if (devicesLoading()) {
-        <p class="muted small">Loading…</p>
+        <app-skeleton-region label="Loading devices…">
+            <ul class="devices">
+                @for (n of [0, 1]; track n) {
+                    <li class="device">
+                        <span class="device-text">
+                            <app-skeleton width="40%" />
+                            <app-skeleton width="75%" />
+                        </span>
+                    </li>
+                }
+            </ul>
+        </app-skeleton-region>
     } @else if (devices().length === 0) {
         <p class="muted small">No devices have published keys for this account yet.</p>
     } @else {
@@ -108,15 +119,9 @@
         </p>
     }
 
-    <p class="muted small">
-        Revoke a device you no longer have. Your encrypted chats re-key immediately, so nothing sent afterwards can be
-        read with the keys it holds — but it keeps whatever it already received, which no server can take back.
-    </p>
-
-    <p class="muted small">
-        Rotating your signed prekey gives forward secrecy to future messages: after one further rotation, someone who
-        steals this device's keys can no longer use them to open messages sent under an older prekey. (The most recently
-        retired prekey is kept for one extra rotation, so a message already in flight when you rotate still arrives.) It
-        does not change your identity key or re-key any chat.
+    <p class="muted small hint-row">
+        Revoke a device you no longer have.
+        <app-help-tip key="devices" />
+        <app-help-tip key="prekey" />
     </p>
 </section>

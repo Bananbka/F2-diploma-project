@@ -7,6 +7,7 @@ import { ChatApiService } from '../../../core/services/chat-api.service';
 import { DirectoryService } from '../../../core/services/directory.service';
 import { DecryptedMessage, DecryptStatus } from '../../../core/services/message.service';
 import { SessionService } from '../../../core/services/session.service';
+import { mountInFrame, NarrowFrame } from '../../../testing/narrow-frame';
 import { MediaViewerService } from '../media-viewer/media-viewer.service';
 import { MessageBubbleComponent } from './message-bubble.component';
 
@@ -84,6 +85,14 @@ describe('MessageBubbleComponent', () => {
         }).compileComponents();
     });
 
+    // TestBed hosts each fixture in a `<div id="rootN">` and, at teardown, removes only elements whose id
+    // still starts with "root". The bubble's `[attr.id]` host binding renames that div to `msg-<id>`, so
+    // without this every fixture would stay in <body> for the rest of the run, pushing anything a later
+    // spec lays out in normal flow thousands of pixels below the viewport.
+    afterEach(() => {
+        document.querySelectorAll('body > app-message-bubble, body > div[id^="msg-"]').forEach((el) => el.remove());
+    });
+
     describe('appearance custom properties', () => {
         it('uses --bubble-own-bg on an outgoing bubble', () => {
             (TestBed.inject(DirectoryService).isMe as jasmine.Spy).and.returnValue(true);
@@ -155,7 +164,7 @@ describe('MessageBubbleComponent', () => {
             fixture.detectChanges();
 
             expect(host.querySelector('.is-placeholder')?.textContent).toContain('Decrypting…');
-            expect(host.textContent).not.toContain('Waiting for this sender');
+            expect(host.textContent).not.toContain('Not readable on this device yet');
         }));
 
         it('no_key: explains itself only once the grace period elapses, and never shows it as an error', fakeAsync(() => {
@@ -163,8 +172,9 @@ describe('MessageBubbleComponent', () => {
             tick(NO_KEY_GRACE_MS);
             fixture.detectChanges();
 
-            expect(host.textContent).toContain('Waiting for this sender');
-            expect(host.textContent).toContain('usually resolves on its own');
+            expect(host.textContent).toContain('Not readable on this device yet');
+            expect(host.textContent).toContain('may no longer be available');
+            expect(host.textContent).not.toContain('usually resolves on its own');
             expect(fixture.componentInstance.view().tone).toBe('pending');
         }));
 
@@ -196,6 +206,31 @@ describe('MessageBubbleComponent', () => {
             expect(host.querySelector('.is-placeholder')?.textContent).toContain('Permanently unreadable');
             expect(host.textContent).not.toContain('Decrypting');
             expect(fixture.componentInstance.view().tone).toBe('inert');
+        });
+    });
+
+    describe('forwarded-from attribution', () => {
+        const origin = { user_id: 'orig-user-1', created_at: '2024-01-01T00:00:00Z' };
+        const label = (host: HTMLElement) => host.querySelector('.forwarded strong, p strong')?.textContent?.trim();
+
+        it('names the original author when this client can resolve them', () => {
+            const host = create(buildMessage({ forwardedFrom: origin }));
+            expect(host.textContent).toContain('Forwarded from');
+            expect(label(host)).toBe('Alice');
+        });
+
+        it('says "a member" for an author nobody here can name, never a raw id', () => {
+            (TestBed.inject(DirectoryService).lookup as jasmine.Spy).and.returnValue({
+                userId: origin.user_id,
+                name: 'Member orig-use',
+                username: null,
+                avatarUrl: null,
+                resolved: false,
+            });
+            const host = create(buildMessage({ forwardedFrom: origin }));
+
+            expect(label(host)).toBe('a member');
+            expect(host.querySelector('.forwarded')?.textContent).not.toContain('Member orig-use');
         });
     });
 
@@ -491,6 +526,172 @@ describe('MessageBubbleComponent', () => {
         });
     });
 
+    describe('a voice message through its life (backlog 40)', () => {
+        const VOICE_URL = 'https://files.test/voice.webm';
+
+        function batch(): jasmine.SpyObj<AttachmentBatchService> {
+            return TestBed.inject(AttachmentBatchService) as jasmine.SpyObj<AttachmentBatchService>;
+        }
+
+        async function settle(): Promise<void> {
+            for (let i = 0; i < 10; i += 1) {
+                await new Promise((resolve) => setTimeout(resolve));
+            }
+            fixture.detectChanges();
+        }
+
+        function voice(key: Uint8Array): DecryptedMessage {
+            return buildMessage({
+                text: '',
+                attachments: [
+                    buildAttachment({
+                        kind: 'audio',
+                        url: VOICE_URL,
+                        name: 'voice-message.webm',
+                        content_type: 'audio/webm',
+                        duration_ms: 2000,
+                        decryptionKey: key,
+                    }),
+                ],
+            });
+        }
+
+        function createWithDelivery(message: DecryptedMessage, delivery: 'sent' | 'sending' | 'failed'): HTMLElement {
+            fixture = TestBed.createComponent(MessageBubbleComponent);
+            fixture.componentRef.setInput('message', message);
+            fixture.componentRef.setInput('delivery', delivery);
+            fixture.detectChanges();
+            return fixture.nativeElement as HTMLElement;
+        }
+
+        it('does not ask the server for a voice note it has not accepted, and shows no error', async () => {
+            const host = createWithDelivery(voice(crypto.getRandomValues(new Uint8Array(32))), 'sending');
+            await settle();
+
+            expect(batch().fetch).not.toHaveBeenCalled();
+            expect(host.querySelector('.audio-error')).toBeNull();
+            expect(host.querySelector('.audio-row')).not.toBeNull();
+            expect(host.querySelector<HTMLButtonElement>('.audio-play')!.disabled).toBeTrue();
+        });
+
+        it('becomes playable once the server accepts it, on the same bubble', async () => {
+            const { blob, key } = await encryptAttachment(new TextEncoder().encode('opus bytes'));
+            batch().fetch.and.resolveTo(blob.slice().buffer);
+
+            const host = createWithDelivery(voice(key), 'sending');
+            await settle();
+            fixture.componentRef.setInput('delivery', 'sent');
+            fixture.detectChanges();
+            await settle();
+
+            expect(batch().fetch).toHaveBeenCalledOnceWith(CHAT_ID, VOICE_URL);
+            expect(host.querySelector('.audio-error')).toBeNull();
+            expect(host.querySelector('audio')).not.toBeNull();
+            expect(host.querySelector<HTMLButtonElement>('.audio-play')!.disabled).toBeFalse();
+        });
+
+        it('shows the error, with a Retry that recovers, only for a real decrypt failure', async () => {
+            const { blob, key } = await encryptAttachment(new TextEncoder().encode('opus bytes'));
+            batch().fetch.and.rejectWith(new Error('403'));
+
+            const host = createWithDelivery(voice(key), 'sent');
+            await settle();
+
+            expect(host.querySelector('.audio-error')).not.toBeNull();
+            const retry = host.querySelector<HTMLButtonElement>('.media-retry');
+            expect(retry).not.toBeNull();
+
+            batch().fetch.and.resolveTo(blob.slice().buffer);
+            retry!.click();
+            await settle();
+
+            expect(host.querySelector('.audio-error')).toBeNull();
+            expect(host.querySelector('audio')).not.toBeNull();
+        });
+
+        it('defers a picture that scrolled into view while sending, and opens it after acceptance', async () => {
+            const { blob, key } = await encryptAttachment(new TextEncoder().encode('png bytes'));
+            batch().fetch.and.resolveTo(blob.slice().buffer);
+            const host = createWithDelivery(
+                buildMessage({ text: '', attachments: [buildAttachment({ decryptionKey: key })] }),
+                'sending'
+            );
+            fixture.componentInstance.onMediaVisible(fixture.componentInstance.message().attachments[0]);
+            await settle();
+            expect(batch().fetch).not.toHaveBeenCalled();
+            expect(host.querySelector('.media-error')).toBeNull();
+
+            fixture.componentRef.setInput('delivery', 'sent');
+            fixture.detectChanges();
+            await settle();
+
+            expect(batch().fetch).toHaveBeenCalledTimes(1);
+            expect(host.querySelector('.media-error')).toBeNull();
+        });
+    });
+
+    describe('stickers on a phone (backlog 39)', () => {
+        let frame: NarrowFrame | null = null;
+        afterEach(() => frame?.dispose());
+
+        // A real sticker file is far wider than the tile (512 px); an image that never loads hides
+        // exactly the case that broke.
+        const BIG_IMAGE =
+            "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='512' height='512'><rect width='512' height='512' fill='red'/></svg>";
+
+        async function mount(width: number, own: boolean, delivery: 'sent' | 'sending'): Promise<HTMLElement> {
+            (TestBed.inject(DirectoryService).isMe as jasmine.Spy).and.returnValue(own);
+            fixture = TestBed.createComponent(MessageBubbleComponent);
+            fixture.componentRef.setInput(
+                'message',
+                buildMessage({
+                    text: '',
+                    attachments: [buildAttachment({ kind: 'sticker', url: 'https://files.test/s.webp' })],
+                })
+            );
+            fixture.componentRef.setInput('delivery', delivery);
+            fixture.detectChanges();
+            const image = (fixture.nativeElement as HTMLElement).querySelector<HTMLImageElement>('.sticker-image')!;
+            image.src = BIG_IMAGE;
+            await image.decode();
+            frame = mountInFrame(fixture.nativeElement as HTMLElement, width, 600);
+            return fixture.nativeElement as HTMLElement;
+        }
+
+        for (const width of [320, 390, 412, 768]) {
+            for (const delivery of ['sent', 'sending'] as const) {
+                it(`${width}px, ${delivery}: an own sticker sits at the right edge, a received one at the left`, async () => {
+                    const own = await mount(width, true, delivery);
+                    const mine = own.querySelector('.sticker-tile')!.getBoundingClientRect();
+                    expect(width - mine.right)
+                        .withContext('own sticker right gap')
+                        .toBeLessThan(24);
+                    expect(mine.left)
+                        .withContext('own sticker is not at the left edge')
+                        .toBeGreaterThan(width / 2 - 1);
+                    expect(mine.width)
+                        .withContext('scaled to the screen')
+                        .toBeLessThanOrEqual(width * 0.7 + 1);
+                    frame?.dispose();
+
+                    const theirs = await mount(width, false, delivery);
+                    const other = theirs.querySelector('.sticker-tile')!.getBoundingClientRect();
+                    expect(other.left)
+                        .withContext('received sticker left gap')
+                        .toBeLessThan(width / 2);
+                });
+            }
+        }
+
+        it('keeps the time under the sticker, on the sticker side', async () => {
+            const host = await mount(320, true, 'sent');
+            const sticker = host.querySelector('.sticker-tile')!.getBoundingClientRect();
+            const meta = host.querySelector('.meta')!.getBoundingClientRect();
+            expect(Math.abs(meta.right - sticker.right)).toBeLessThanOrEqual(12);
+            expect(meta.top).toBeGreaterThanOrEqual(sticker.bottom - 1);
+        });
+    });
+
     describe('canRenderMedia gating', () => {
         const statuses: DecryptStatus[] = ['no_key', 'unverified', 'failed', 'legacy'];
 
@@ -561,6 +762,51 @@ describe('MessageBubbleComponent', () => {
             );
 
             expect(fixture.componentInstance.isStickerOnly()).toBe(false);
+        });
+    });
+
+    describe('a sticker still being sent', () => {
+        it('renders the sticker at once and never the empty-post placeholder', () => {
+            fixture = TestBed.createComponent(MessageBubbleComponent);
+            fixture.componentRef.setInput(
+                'message',
+                buildMessage({
+                    status: 'ok',
+                    text: '',
+                    attachments: [buildAttachment({ kind: 'sticker', url: 'https://files.test/s.webp' })],
+                })
+            );
+            fixture.componentRef.setInput('delivery', 'sending');
+            fixture.detectChanges();
+            const host = fixture.nativeElement as HTMLElement;
+
+            expect(host.querySelector('.sticker-image')).not.toBeNull();
+            expect(host.querySelector('.empty-post')).toBeNull();
+            expect(host.querySelector('.bubble')?.classList).toContain('is-sticker-only');
+        });
+
+        it('never shows the empty-post placeholder for an own message that is sending', () => {
+            fixture = TestBed.createComponent(MessageBubbleComponent);
+            fixture.componentRef.setInput('message', buildMessage({ status: 'ok', text: '', attachments: [] }));
+            fixture.componentRef.setInput('delivery', 'sending');
+            fixture.detectChanges();
+
+            expect((fixture.nativeElement as HTMLElement).querySelector('.empty-post')).toBeNull();
+        });
+    });
+
+    describe('read count', () => {
+        it('is not shown next to the time, even for a partly read group message', () => {
+            (TestBed.inject(DirectoryService).isMe as jasmine.Spy).and.returnValue(true);
+            fixture = TestBed.createComponent(MessageBubbleComponent);
+            fixture.componentRef.setInput('message', buildMessage());
+            fixture.componentRef.setInput('readReceipt', { readCount: 0, total: 2 });
+            fixture.detectChanges();
+            const host = fixture.nativeElement as HTMLElement;
+
+            expect(host.querySelector('.receipt')).not.toBeNull();
+            expect(host.querySelector('.receipt-count')).toBeNull();
+            expect(host.querySelector('.receipt')?.textContent).not.toContain('0/2');
         });
     });
 
@@ -999,6 +1245,122 @@ describe('MessageBubbleComponent', () => {
 
             expect(host.querySelector('.react-trigger')?.getAttribute('aria-label')).toBe('Add a reaction');
             expect(host.querySelector('button.action')?.getAttribute('aria-label')).toBe('Actions for this message');
+        });
+    });
+
+    describe('bubble tokens', () => {
+        const TOKENS = ['bg', 'fg', 'muted', 'accent', 'accent-fg', 'surface', 'border', 'warn', 'danger'];
+        const token = (el: Element, name: string): string =>
+            getComputedStyle(el).getPropertyValue(`--bubble-${name}`).trim();
+
+        it('exposes one token set on every bubble, defaulting to the stock look', () => {
+            const host = create(buildMessage());
+            const bubble = host.querySelector('.bubble')!;
+            for (const name of TOKENS) {
+                expect(token(bubble, name)).withContext(name).not.toBe('');
+            }
+        });
+
+        it('maps the incoming kind from --bubble-other-* and ignores the own set', () => {
+            const host = create(buildMessage());
+            host.style.setProperty('--bubble-other-fg', 'rgb(1, 2, 3)');
+            host.style.setProperty('--bubble-other-surface', 'rgb(4, 5, 6)');
+            host.style.setProperty('--bubble-own-fg', 'rgb(9, 9, 9)');
+            const bubble = host.querySelector('.bubble') as HTMLElement;
+            expect(token(bubble, 'fg')).toBe('rgb(1, 2, 3)');
+            expect(token(bubble, 'surface')).toBe('rgb(4, 5, 6)');
+            expect(getComputedStyle(bubble).color).toBe('rgb(1, 2, 3)');
+        });
+
+        it('maps the outgoing kind from --bubble-own-*', () => {
+            (TestBed.inject(DirectoryService).isMe as jasmine.Spy).and.returnValue(true);
+            const host = create(buildMessage());
+            host.style.setProperty('--bubble-own-fg', 'rgb(7, 8, 9)');
+            host.style.setProperty('--bubble-own-accent', 'rgb(10, 11, 12)');
+            host.style.setProperty('--bubble-own-border', 'rgb(13, 14, 15)');
+            const bubble = host.querySelector('.bubble') as HTMLElement;
+            expect(getComputedStyle(bubble).color).toBe('rgb(7, 8, 9)');
+            expect(token(bubble, 'accent')).toBe('rgb(10, 11, 12)');
+            expect(token(bubble, 'border')).toBe('rgb(13, 14, 15)');
+        });
+
+        it('paints a translucent custom colour as it is, so the chat background shows through', () => {
+            const host = create(buildMessage());
+            host.style.setProperty('--bubble-other-bg', '#ffffff4d');
+            const bg = getComputedStyle(host.querySelector('.bubble') as HTMLElement).backgroundColor;
+            expect(bg).toMatch(/^rgba\(255, 255, 255, 0\.3/);
+        });
+
+        it('draws attachment rows and secondary notes from the tokens', () => {
+            const host = create(
+                buildMessage({
+                    attachments: [
+                        buildAttachment({
+                            kind: 'file',
+                            name: 'doc.pdf',
+                            content_type: 'application/pdf',
+                            decryptionKey: new Uint8Array(32),
+                        }),
+                    ],
+                })
+            );
+            host.style.setProperty('--bubble-other-surface', 'rgb(20, 30, 40)');
+            host.style.setProperty('--bubble-other-border', 'rgb(50, 60, 70)');
+            const row = host.querySelector('.attachment') as HTMLElement;
+            expect(getComputedStyle(row).backgroundColor).toBe('rgb(20, 30, 40)');
+            expect(getComputedStyle(row).borderTopColor).toBe('rgb(50, 60, 70)');
+        });
+
+        describe('status tones keep their meaning on any theme', () => {
+            const themed = (status: DecryptStatus, text: string | null): { host: HTMLElement; bubble: HTMLElement } => {
+                const host = create(buildMessage({ status, text }));
+                host.style.setProperty('--bubble-other-bg', '#f5f5f5');
+                host.style.setProperty('--bubble-other-fg', 'rgb(17, 17, 17)');
+                host.style.setProperty('--bubble-other-warn', 'rgb(120, 80, 0)');
+                host.style.setProperty('--bubble-other-danger', 'rgb(160, 20, 20)');
+                host.style.setProperty('--bubble-other-border', 'rgb(0, 0, 0)');
+                return { host, bubble: host.querySelector('.bubble') as HTMLElement };
+            };
+
+            it('unverified: a warn border and icon over the bubble colour, never a fixed fill', () => {
+                const { host, bubble } = themed('unverified', 'x');
+                const style = getComputedStyle(bubble);
+                expect(style.borderTopColor).toBe('rgb(120, 80, 0)');
+                expect(style.backgroundColor).toBe('rgb(245, 245, 245)');
+                expect(style.backgroundImage).toContain('gradient');
+                expect(getComputedStyle(host.querySelector('.status-icon')!).color).toBe('rgb(120, 80, 0)');
+            });
+
+            it('failed: a danger border and icon over the bubble colour', () => {
+                const { host, bubble } = themed('failed', null);
+                const style = getComputedStyle(bubble);
+                expect(style.borderTopColor).toBe('rgb(160, 20, 20)');
+                expect(style.backgroundColor).toBe('rgb(245, 245, 245)');
+                expect(getComputedStyle(host.querySelector('.status-icon')!).color).toBe('rgb(160, 20, 20)');
+            });
+
+            it('legacy: a dotted outline in the bubble border colour, with no opacity', () => {
+                const { bubble } = themed('legacy', null);
+                const style = getComputedStyle(bubble);
+                expect(style.borderTopStyle).toBe('dotted');
+                expect(style.opacity).toBe('1');
+                expect(style.backgroundColor).toBe('rgb(245, 245, 245)');
+            });
+
+            it('no_key: a dashed outline', () => {
+                const { bubble } = themed('no_key', null);
+                expect(getComputedStyle(bubble).borderTopStyle).toBe('dashed');
+            });
+
+            it('keeps the four tones distinct from one another by border style or colour', () => {
+                const seen = new Set<string>();
+                for (const status of ['no_key', 'unverified', 'failed', 'legacy'] as DecryptStatus[]) {
+                    const style = getComputedStyle(themed(status, null).bubble);
+                    seen.add(`${style.borderTopStyle} ${style.borderTopColor}`);
+                    fixture.destroy();
+                }
+                expect(seen.size).toBe(4);
+            });
         });
     });
 });

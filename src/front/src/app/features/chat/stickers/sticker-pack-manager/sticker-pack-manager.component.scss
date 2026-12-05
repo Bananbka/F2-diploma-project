@@ -234,7 +234,7 @@
     cursor: pointer;
 
     &:hover {
-        border-color: rgb(163 88 249 / 50%);
+        border-color: color-mix(in srgb, var(--accent-tint) 50%, transparent);
     }
 
     lucide-icon {

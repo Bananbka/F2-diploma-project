@@ -1,8 +1,10 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { AvatarCropperComponent } from './avatar-cropper.component';
+import { CropState } from './avatar-cropper.geometry';
 import {
     assertPixelBudget,
+    AvatarImageError,
     clampOutputSize,
     decodeImage,
     MAX_DECODE_SIDE,
@@ -10,6 +12,7 @@ import {
     MAX_SOURCE_PIXELS,
     MIN_OUTPUT_SIZE,
     OUTPUT_SIZE,
+    renderAvatarFile,
 } from './avatar-image';
 
 async function pngFile(width: number, height: number, name = 'photo.png'): Promise<File> {
@@ -23,6 +26,14 @@ async function pngFile(width: number, height: number, name = 'photo.png'): Promi
     ctx.fillRect(0, 0, width / 2, height / 2);
     const blob = await new Promise<Blob>((resolve) => canvas.toBlob((b) => resolve(b!), 'image/png'));
     return new File([blob], name, { type: 'image/png' });
+}
+
+async function blankPngFile(width: number, height: number): Promise<File> {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const blob = await new Promise<Blob>((resolve) => canvas.toBlob((b) => resolve(b!), 'image/png'));
+    return new File([blob], 'blank.png', { type: 'image/png' });
 }
 
 async function until(condition: () => boolean, label = 'condition'): Promise<void> {
@@ -242,6 +253,11 @@ describe('decodeImage', () => {
         bitmap.close();
     });
 
+    it('rejects a source smaller than the minimum with a clear message', async () => {
+        await expectAsync(decodeImage(await pngFile(1, 1))).toBeRejectedWithError(AvatarImageError, /too small/);
+        await expectAsync(decodeImage(await pngFile(400, 20))).toBeRejectedWithError(AvatarImageError, /too small/);
+    });
+
     it('rejects an empty file', async () => {
         await expectAsync(decodeImage(new File([], 'a.png', { type: 'image/png' }))).toBeRejectedWithError(/empty/);
     });
@@ -284,5 +300,25 @@ describe('decodeImage', () => {
         expect(clampOutputSize(5000)).toBe(MAX_OUTPUT_SIZE);
         expect(clampOutputSize(300.4)).toBe(300);
         expect(clampOutputSize(NaN)).toBe(OUTPUT_SIZE);
+    });
+});
+
+describe('renderAvatarFile', () => {
+    const state: CropState = { zoom: 1, cx: 100, cy: 100, rotation: 0 };
+
+    it('refuses a fully transparent image', async () => {
+        const bitmap = await decodeImage(await blankPngFile(200, 200));
+        await expectAsync(renderAvatarFile(bitmap, state, 200, 128)).toBeRejectedWithError(
+            AvatarImageError,
+            'That image is empty or fully transparent. Choose a different one.'
+        );
+        bitmap.close();
+    });
+
+    it('accepts an opaque image', async () => {
+        const bitmap = await decodeImage(await pngFile(200, 200));
+        const file = await renderAvatarFile(bitmap, state, 200, 128);
+        expect(file.size).toBeGreaterThan(0);
+        bitmap.close();
     });
 });

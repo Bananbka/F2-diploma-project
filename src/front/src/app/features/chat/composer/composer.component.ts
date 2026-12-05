@@ -15,10 +15,12 @@ import {
 import {
     ChartBar,
     Check,
+    FileText,
     Film,
     LucideAngularModule,
     MapPin,
     Mic,
+    MicOff,
     Paperclip,
     Plus,
     RefreshCw,
@@ -37,9 +39,23 @@ import { AttachmentKind, MessageAttachment } from '../../../core/models/crypto.m
 import { LocationPayload, PollPayload } from '../../../core/models/message-payload';
 import { Sticker as StickerModel } from '../../../core/models/sticker.model';
 import { ChatPanelStoreService, ComposerBridge } from '../../../core/services/chat-panel-store.service';
+import { PickerRecentsService } from '../../../core/services/picker-recents.service';
 import { ProfileApiService } from '../../../core/services/profile-api.service';
 import { VoiceRecorderService } from '../../../core/services/voice-recorder.service';
+import {
+    applyEmoji,
+    EmojiQuery,
+    EmojiSuggestion,
+    exactShortcode,
+    findEmojiQuery,
+    loadEmojiSearchData,
+    MAX_SUGGESTIONS,
+    searchEmoji,
+} from '../../../shared/emoji/emoji-autocomplete';
+import type { EmojiSearchRow } from '../../../shared/emoji/emoji-search-data';
+import { TwemojiPipe } from '../../../shared/emoji/twemoji.pipe';
 import { readMediaSize } from '../../../shared/utils/image-meta';
+import { isTouchPrimary } from '../../../shared/utils/touch';
 import { LocationDialogComponent } from '../location-dialog/location-dialog.component';
 import { PollDialogComponent } from '../poll-dialog/poll-dialog.component';
 
@@ -48,6 +64,22 @@ export interface ComposedMessage {
     text: string;
     attachments: MessageAttachment[];
 }
+
+/** Why a channel composer has no attach, voice or sticker controls. */
+export const CHANNEL_ATTACHMENT_NOTICE = 'Channels cannot carry attachments yet.';
+
+/** Shown next to the mic when the browser will no longer ask: only the user can lift the block. */
+export const MIC_SETTINGS_HINT =
+    "Allow the microphone for this site in your browser's site settings, then click again.";
+export const MIC_NOT_FOUND_HINT = 'No microphone found.';
+export const MIC_BUSY_HINT = 'Microphone is busy. Close the other app using it, then click again.';
+/** How long the anchored hint stays before dismissing itself. */
+const MIC_HINT_MS = 7000;
+
+/** Below this width the composer is the phone layout: one rounded field, one action button. */
+const COMPACT_QUERY = '(width < 48rem)';
+
+const NAVIGATION_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']);
 
 /** A staged attachment plus the local-only preview url, kept apart from the wire shape. */
 interface StagedAttachment {
@@ -72,19 +104,32 @@ function inferKind(mimeType: string): AttachmentKind {
     return 'file';
 }
 
+/** Strip geometry, in px: a finger-sized option, the gap, the strip's own padding plus border, and its
+ *  inset from the composer's edges on the phone layout. */
+const OPTION_SIZE = 44;
+const OPTION_GAP = 2;
+const STRIP_CHROME = 10;
+const STRIP_INSET = 16;
+const MIN_SUGGESTIONS = 4;
+
 @Component({
     selector: 'app-composer',
-    imports: [LucideAngularModule, PollDialogComponent, LocationDialogComponent],
+    imports: [LucideAngularModule, PollDialogComponent, LocationDialogComponent, TwemojiPipe],
     templateUrl: './composer.component.html',
     styleUrl: './composer.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,
-    host: { '(document:mousedown)': 'onDocumentMouseDown($event)' },
+    host: {
+        '(document:mousedown)': 'onDocumentMouseDown($event)',
+        '(document:keydown.escape)': 'onDocumentEscape()',
+        '[class.is-compact]': 'compact()',
+    },
 })
 export class ComposerComponent {
     private readonly profileApi = inject(ProfileApiService);
     private readonly destroyRef = inject(DestroyRef);
     private readonly voiceRecorder = inject(VoiceRecorderService);
     private readonly panel = inject(ChatPanelStoreService);
+    private readonly recents = inject(PickerRecentsService);
 
     /** False while the member set cannot be verified — sending is refused, not merely discouraged. */
     readonly canSend = input(true);
@@ -116,6 +161,10 @@ export class ComposerComponent {
 
     /** The poll/location menu, and which dialog (if any) it opened. */
     readonly moreOpen = signal(false);
+    /** The phone's single attachment menu (file, poll, location) behind the paperclip. */
+    readonly attachOpen = signal(false);
+    /** The phone layout. Follows the viewport; writable so a spec can pin it either way. */
+    readonly compact = signal(typeof matchMedia === 'function' && matchMedia(COMPACT_QUERY).matches);
     readonly dialog = signal<'poll' | 'location' | null>(null);
 
     readonly text = signal('');
@@ -125,6 +174,38 @@ export class ComposerComponent {
     readonly dragOver = signal(false);
 
     readonly micError = signal<string | null>(null);
+    /** The browser's own word on the microphone permission; null while unknown or unsupported. */
+    readonly micPermission = signal<PermissionState | null>(null);
+    /** The last attempt was refused. Covers browsers without the Permissions API, and a dismissed prompt. */
+    private readonly micRefused = signal(false);
+    /** The short anchored hint beside the mic; never a banner. */
+    readonly micHint = signal<string | null>(null);
+    readonly micBlocked = computed(() => {
+        const state = this.micPermission();
+        return state === 'denied' || (state !== 'granted' && this.micRefused());
+    });
+    readonly micLabel = computed(() =>
+        this.micBlocked() ? 'Microphone blocked. Click to try again' : 'Record a voice message'
+    );
+
+    /** The `:name` strip. Empty while closed. */
+    readonly suggestions = signal<EmojiSuggestion[]>([]);
+    readonly activeSuggestion = signal(0);
+    readonly suggestionsOpen = computed(() => this.suggestions().length > 0);
+    /** The composer's own width, kept current by a ResizeObserver; the strip is laid out against it. */
+    private readonly hostWidth = signal(0);
+    /** How many options fit in the strip's room without sideways scrolling: at least 4, at most 8. */
+    readonly suggestionSlots = computed(() => {
+        const width = this.hostWidth();
+        if (width <= 0) {
+            return MAX_SUGGESTIONS;
+        }
+        const room = width - STRIP_INSET - STRIP_CHROME;
+        const fit = Math.floor((room + OPTION_GAP) / (OPTION_SIZE + OPTION_GAP));
+        return Math.max(MIN_SUGGESTIONS, Math.min(MAX_SUGGESTIONS, fit));
+    });
+    /** The ranked suggestions that are actually drawn, in ranking order. */
+    readonly shownSuggestions = computed(() => this.suggestions().slice(0, this.suggestionSlots()));
     readonly recordingElapsedMs = signal(0);
     readonly confirmingRecording = signal(false);
     /** True from the tap on the mic through to `voiceRecorder.start()` resolving (or failing) —
@@ -179,8 +260,28 @@ export class ComposerComponent {
     private typingTimer: ReturnType<typeof setTimeout> | null = null;
     private recordingTimer: ReturnType<typeof setInterval> | null = null;
     private recordingStartedAt = 0;
+    private permissionStatus: PermissionStatus | null = null;
+    private hintTimer: ReturnType<typeof setTimeout> | null = null;
+    private disposed = false;
+    private readonly onPermissionChange = (): void => {
+        if (this.permissionStatus) {
+            this.applyMicPermission(this.permissionStatus.state);
+        }
+    };
+
+    private searchRows: readonly EmojiSearchRow[] | null = null;
+    private suggestionRange: EmojiQuery | null = null;
+    /** `start:query` of a strip closed with Esc, so it does not reopen until the text changes. */
+    private dismissedKey: string | null = null;
+    private suggestionToken = 0;
 
     constructor() {
+        const host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+        if (typeof ResizeObserver !== 'undefined') {
+            const observer = new ResizeObserver(() => this.hostWidth.set(host.clientWidth));
+            observer.observe(host);
+            this.destroyRef.onDestroy(() => observer.disconnect());
+        }
         // Only when it actually changes: writing on every render would fight the user's typing.
         effect(() => {
             const text = this.initialText();
@@ -205,10 +306,9 @@ export class ComposerComponent {
         // The recorder is a root-scoped service, so it outlives this component — if the chat is
         // switched away from mid-recording, this instance is destroyed with no `stop()`/`cancel()`
         // ever called, and the mic would otherwise stay captured.
-        this.destroyRef.onDestroy(() => {
-            this.stopElapsedTimer();
-            this.voiceRecorder.forceRelease();
-        });
+        this.destroyRef.onDestroy(() => this.cleanup('all'));
+        this.watchMicPermission();
+        this.watchCompact();
 
         // The recorder can also be cancelled from outside this component's own buttons — e.g.
         // `ChatViewComponent.startEdit()` cancels an in-progress recording before switching the
@@ -231,9 +331,11 @@ export class ComposerComponent {
     readonly closeIcon = X;
     readonly smileIcon = Smile;
     readonly micIcon = Mic;
+    readonly micOffIcon = MicOff;
     readonly trashIcon = Trash2;
     readonly checkIcon = Check;
     readonly plusIcon = Plus;
+    readonly fileIcon = FileText;
     readonly pollIcon = ChartBar;
     readonly mapPinIcon = MapPin;
 
@@ -241,9 +343,21 @@ export class ComposerComponent {
         this.text.set(value);
         this.autoGrow();
         this.pingTyping();
+        void this.refreshSuggestions(true);
+    }
+
+    /** The caret moved without typing (click, Home/End, ...): the query under it may have changed. */
+    onCaretMoved(event?: KeyboardEvent): void {
+        if (event && this.suggestionsOpen() && NAVIGATION_KEYS.has(event.key)) {
+            return;
+        }
+        void this.refreshSuggestions(false);
     }
 
     onKeydown(event: KeyboardEvent): void {
+        if (this.suggestionsOpen() && !event.isComposing && this.handleSuggestionKey(event)) {
+            return;
+        }
         if (event.key === 'Enter' && !event.shiftKey) {
             event.preventDefault();
             this.send();
@@ -287,6 +401,11 @@ export class ComposerComponent {
      */
     async stageFiles(files: FileList | File[] | null): Promise<void> {
         if (!files || files.length === 0) {
+            return;
+        }
+        // Dropped or pasted files reach here without going through the (absent) attach button.
+        if (!this.richContent()) {
+            this.uploadError.set(CHANNEL_ATTACHMENT_NOTICE);
             return;
         }
 
@@ -352,12 +471,19 @@ export class ComposerComponent {
         if ((!value && attachments.length === 0) || !this.canSend()) {
             return;
         }
+        // A channel's signed post has no envelope to carry an attachment key; refuse here as well as
+        // by not offering the controls, so a drop or paste that slipped past cannot send a bare post.
+        if (attachments.length > 0 && !this.richContent()) {
+            this.uploadError.set(CHANNEL_ATTACHMENT_NOTICE);
+            return;
+        }
 
         this.submitted.emit({ text: value, attachments });
         this.text.set('');
         this.revokeStaged(this.staged());
         this.staged.set([]);
         this.stopTyping();
+        this.closeSuggestions(false);
 
         const element = this.area()?.nativeElement;
         if (element) {
@@ -377,7 +503,48 @@ export class ComposerComponent {
     }
 
     openFilePicker(): void {
+        if (!this.richContent()) {
+            return;
+        }
         this.fileInput()?.nativeElement.click();
+    }
+
+    /** The paperclip: a menu on a phone, the file picker itself on a wide screen. */
+    onAttachClick(): void {
+        if (!this.richContent() || !this.canSend() || this.uploading()) {
+            this.attachOpen.set(false);
+            return;
+        }
+        if (this.compact()) {
+            this.moreOpen.set(false);
+            this.attachOpen.update((open) => !open);
+            return;
+        }
+        this.openFilePicker();
+    }
+
+    /** The menu's File entry. Allowed while editing, like the desktop paperclip: an edit may carry attachments. */
+    pickFile(): void {
+        this.attachOpen.set(false);
+        if (!this.canSend() || this.uploading()) {
+            return;
+        }
+        this.openFilePicker();
+    }
+
+    private watchCompact(): void {
+        if (typeof matchMedia !== 'function') {
+            return;
+        }
+        const media = matchMedia(COMPACT_QUERY);
+        const onChange = (event: MediaQueryListEvent): void => {
+            this.compact.set(event.matches);
+            if (!event.matches) {
+                this.attachOpen.set(false);
+            }
+        };
+        media.addEventListener('change', onChange);
+        this.destroyRef.onDestroy(() => media.removeEventListener('change', onChange));
     }
 
     /** The "+" menu. Refused for the same reasons as the smiley: one guard, `unavailableReason`. */
@@ -391,6 +558,7 @@ export class ComposerComponent {
 
     openDialog(kind: 'poll' | 'location'): void {
         this.moreOpen.set(false);
+        this.attachOpen.set(false);
         if (this.unavailableReason() !== null || !this.richContent()) {
             return;
         }
@@ -421,15 +589,35 @@ export class ComposerComponent {
     }
 
     onDocumentMouseDown(event: MouseEvent): void {
-        if (this.moreOpen() && !(event.target as HTMLElement).closest('.more-wrap')) {
+        const target = event.target as HTMLElement;
+        if (this.micHint() && !target.closest('.mic-trigger, .mic-hint')) {
+            this.dismissMicHint();
+        }
+        if (this.suggestionsOpen() && !target.closest('.emoji-strip, textarea')) {
+            this.closeSuggestions(true);
+        }
+        if (this.moreOpen() && !target.closest('.more-wrap')) {
             this.moreOpen.set(false);
         }
+        if (this.attachOpen() && !target.closest('.attach-wrap')) {
+            this.attachOpen.set(false);
+        }
+    }
+
+    onDocumentEscape(): void {
+        this.dismissMicHint();
+        this.attachOpen.set(false);
     }
 
     /** The smiley: toggles the side panel on the emoji/sticker picker. Refused when composing is not possible. */
     togglePicker(): void {
         if (this.unavailableReason() !== null) {
             return;
+        }
+        // Opening the picker on a touch screen swaps the keyboard for it, as every messenger does: both
+        // at once would leave the picker behind the keyboard or the message list squeezed to nothing.
+        if (!this.pickerOpen() && isTouchPrimary()) {
+            this.area()?.nativeElement.blur();
         }
         this.panel.togglePicker();
     }
@@ -445,6 +633,11 @@ export class ComposerComponent {
         // without one. The smiley is disabled while editing, but guard here too: nothing
         // should route a sticker into an edit and lose the user's in-progress draft.
         if (this.unavailableReason() !== null) {
+            return false;
+        }
+        // A sticker is an attachment, which a channel post cannot carry.
+        if (!this.richContent()) {
+            this.uploadError.set(CHANNEL_ATTACHMENT_NOTICE);
             return false;
         }
 
@@ -489,7 +682,11 @@ export class ComposerComponent {
         if (element) {
             element.value = next;
             element.setSelectionRange(caret, caret);
-            element.focus();
+            // With the picker docked under the composer on a phone, focusing the field would raise the
+            // keyboard on top of the very picker being tapped; the caret is kept without it.
+            if (!(this.pickerOpen() && isTouchPrimary())) {
+                element.focus();
+            }
         }
 
         this.autoGrow();
@@ -497,29 +694,122 @@ export class ComposerComponent {
         return true;
     }
 
-    /** Tapping the mic button — morphs the composer row into the recording UI on success. */
+    /**
+     * Tapping the mic button — morphs the composer row into the recording UI on success.
+     *
+     * After a refusal the icon carries the state and a tap simply asks again. When the browser will
+     * no longer show its prompt, `getUserMedia` rejects at once and the short hint says where to
+     * lift the block; a dismissed prompt (state `prompt`) needs no hint, the next tap just re-asks.
+     */
     async startRecording(): Promise<void> {
-        if (!this.canSend() || this.editing() || this.startingRecording()) {
+        if (!this.canSend() || this.editing() || this.startingRecording() || !this.richContent()) {
             return;
         }
 
         this.startingRecording.set(true);
         this.micError.set(null);
+        this.dismissMicHint();
         try {
             await this.voiceRecorder.start();
+            this.micRefused.set(false);
             this.startElapsedTimer();
         } catch {
-            // Defense in depth: the service itself now cleans up after a failed start, but a
-            // caller-side release too means this path stays safe even if that guarantee ever
-            // regresses.
-            this.voiceRecorder.forceRelease();
-            this.micError.set(
-                this.voiceRecorder.permission() === 'denied'
-                    ? 'Microphone access was denied.'
-                    : 'Could not start recording on this device.'
-            );
+            // The service cleans up after a failed start; releasing here too keeps this path safe
+            // even if that guarantee ever regresses.
+            this.cleanup('recording');
+            this.explainMicFailure();
         } finally {
             this.startingRecording.set(false);
+        }
+    }
+
+    private explainMicFailure(): void {
+        switch (this.voiceRecorder.lastFailure()) {
+            case 'denied':
+                this.micRefused.set(true);
+                if (this.micPermission() !== 'prompt') {
+                    this.showMicHint(MIC_SETTINGS_HINT);
+                }
+                break;
+            case 'not-found':
+                this.showMicHint(MIC_NOT_FOUND_HINT);
+                break;
+            case 'busy':
+                this.showMicHint(MIC_BUSY_HINT);
+                break;
+            default:
+                this.micError.set('Could not start recording on this device.');
+        }
+    }
+
+    private showMicHint(message: string): void {
+        this.clearHintTimer();
+        this.micHint.set(message);
+        this.hintTimer = setTimeout(() => this.dismissMicHint(), MIC_HINT_MS);
+    }
+
+    dismissMicHint(): void {
+        this.clearHintTimer();
+        if (this.micHint() !== null) {
+            this.micHint.set(null);
+        }
+    }
+
+    private clearHintTimer(): void {
+        if (this.hintTimer) {
+            clearTimeout(this.hintTimer);
+            this.hintTimer = null;
+        }
+    }
+
+    /**
+     * Follow the browser's microphone permission, so the icon reflects a block (or its lifting in
+     * the site settings) without a failed attempt. Browsers without the Permissions API, or without
+     * the `microphone` name, throw or reject: the last `getUserMedia` error stands in for it.
+     */
+    private watchMicPermission(): void {
+        try {
+            const query = navigator.permissions?.query({ name: 'microphone' as PermissionName });
+            void query?.then(
+                (status) => {
+                    if (this.disposed) {
+                        return;
+                    }
+                    this.permissionStatus = status;
+                    status.addEventListener('change', this.onPermissionChange);
+                    this.applyMicPermission(status.state);
+                },
+                () => undefined
+            );
+        } catch {
+            // Unsupported: fall back to the last getUserMedia error.
+        }
+    }
+
+    private applyMicPermission(state: PermissionState): void {
+        this.micPermission.set(state);
+        if (state !== 'denied') {
+            this.micRefused.set(false);
+        }
+        if (state === 'granted') {
+            this.dismissMicHint();
+        }
+    }
+
+    /**
+     * The one release path for everything this component acquires: the elapsed timer, the recorder
+     * and its stream (through the service), and, on destroy, the permission subscription and the
+     * hint timer. Called on a failed start and on destroy alike, so no exit path has its own copy.
+     */
+    private cleanup(scope: 'recording' | 'all'): void {
+        this.stopElapsedTimer();
+        this.voiceRecorder.forceRelease();
+        if (scope === 'all') {
+            this.disposed = true;
+            this.permissionStatus?.removeEventListener('change', this.onPermissionChange);
+            this.permissionStatus = null;
+            this.clearHintTimer();
+            this.suggestionToken += 1;
         }
     }
 
@@ -534,6 +824,11 @@ export class ComposerComponent {
      * way a sticker sends immediately on pick.
      */
     async confirmRecording(): Promise<void> {
+        if (!this.richContent()) {
+            this.voiceRecorder.cancel();
+            this.stopElapsedTimer();
+            return;
+        }
         // Mirrors the guard in `sendSticker()`: the mic button is disabled while `editing()` is
         // already true, but the reverse ordering — start recording, then start editing a different
         // message while it's still in flight — is not blocked at the point where editing begins, so
@@ -624,6 +919,131 @@ export class ComposerComponent {
         this.recordingElapsedMs.set(0);
     }
 
+    private handleSuggestionKey(event: KeyboardEvent): boolean {
+        const count = this.shownSuggestions().length;
+        switch (event.key) {
+            case 'ArrowRight':
+            case 'ArrowDown':
+                this.activeSuggestion.update((index) => (index + 1) % count);
+                break;
+            case 'ArrowLeft':
+            case 'ArrowUp':
+                this.activeSuggestion.update((index) => (index - 1 + count) % count);
+                break;
+            case 'Tab':
+            case 'Enter':
+                // Shift+Tab keeps its meaning (leave the field); Shift+Enter keeps inserting a newline.
+                if (event.shiftKey) {
+                    return false;
+                }
+                this.pickSuggestion(this.activeSuggestion());
+                break;
+            case 'Escape':
+                this.closeSuggestions(true);
+                break;
+            default:
+                return false;
+        }
+        event.preventDefault();
+        return true;
+    }
+
+    /** Insert the chosen emoji over `:text` / `:text:`, caret right after it. Click, tap, Tab and Enter all land here. */
+    pickSuggestion(index: number): void {
+        const choice = this.suggestions()[index];
+        const range = this.suggestionRange;
+        if (!choice || !range || this.suggestionsBlocked()) {
+            return;
+        }
+        this.replaceRange(range, choice.emoji);
+    }
+
+    private replaceRange(range: Pick<EmojiQuery, 'start' | 'end'>, emoji: string): void {
+        const { text, caret } = applyEmoji(this.text(), range, emoji);
+        this.closeSuggestions(false);
+        this.text.set(text);
+        this.recents.addEmoji(emoji);
+        this.pingTyping();
+
+        const element = this.area()?.nativeElement;
+        if (element) {
+            element.value = text;
+            element.setSelectionRange(caret, caret);
+            element.focus();
+        }
+        this.autoGrow();
+    }
+
+    private closeSuggestions(dismiss: boolean): void {
+        this.suggestionToken += 1;
+        if (dismiss && this.suggestionRange) {
+            this.dismissedKey = `${this.suggestionRange.start}:${this.suggestionRange.query}`;
+        }
+        this.suggestionRange = null;
+        if (this.suggestions().length > 0) {
+            this.suggestions.set([]);
+        }
+        this.activeSuggestion.set(0);
+    }
+
+    /** Not while sending is blocked or the recording row replaces the box. Editing is allowed. */
+    private suggestionsBlocked(): boolean {
+        return !this.canSend() || this.showRecordingRow();
+    }
+
+    /**
+     * Recompute the strip for the text and caret as they are now. The dictionary loads on the first
+     * `:name` only; until it arrives nothing is shown, and a result for text that has since changed
+     * is dropped (the token). `typed` is true for real input, the only time a completed `:heart:`
+     * is swapped on the spot.
+     */
+    private async refreshSuggestions(typed: boolean): Promise<void> {
+        const element = this.area()?.nativeElement;
+        const range =
+            element && !this.suggestionsBlocked() ? findEmojiQuery(this.text(), element.selectionStart) : null;
+        if (!range) {
+            this.dismissedKey = null;
+            this.closeSuggestions(false);
+            return;
+        }
+
+        const key = `${range.start}:${range.query}`;
+        if (key === this.dismissedKey) {
+            return;
+        }
+        this.dismissedKey = null;
+
+        const token = ++this.suggestionToken;
+        let rows = this.searchRows;
+        if (!rows) {
+            try {
+                rows = await loadEmojiSearchData();
+            } catch {
+                return;
+            }
+            this.searchRows = rows;
+            if (token !== this.suggestionToken || this.disposed) {
+                return;
+            }
+        }
+
+        if (typed && range.closed) {
+            const exact = exactShortcode(rows, range.query);
+            if (exact) {
+                this.replaceRange(range, exact.emoji);
+                return;
+            }
+        }
+
+        const found = searchEmoji(rows, range.query, this.recents.emoji());
+        const sameQuery = this.suggestionRange?.query === range.query && this.suggestionRange.start === range.start;
+        this.suggestionRange = found.length > 0 ? range : null;
+        this.suggestions.set(found);
+        if (!sameQuery) {
+            this.activeSuggestion.set(0);
+        }
+    }
+
     private revokeStaged(entries: StagedAttachment[]): void {
         for (const entry of entries) {
             if (entry.previewUrl) {
@@ -638,8 +1058,11 @@ export class ComposerComponent {
             return;
         }
 
+        // The cap is the stylesheet's `max-height` (about five lines on a desktop, six on a phone), so the
+        // two cannot disagree; past it the box stops growing and scrolls.
+        const cap = parseFloat(getComputedStyle(element).maxHeight);
         element.style.height = 'auto';
-        element.style.height = `${Math.min(element.scrollHeight, 160)}px`;
+        element.style.height = `${Math.min(element.scrollHeight, Number.isFinite(cap) ? cap : 160)}px`;
     }
 
     /** Debounced so a fast typist emits one start and one stop, not one event per keystroke. */

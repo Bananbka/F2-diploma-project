@@ -75,12 +75,12 @@ describe('JoinInviteComponent', () => {
         fixture = TestBed.createComponent(JoinInviteComponent);
     });
 
-    it('shows a loading state before the preview resolves', () => {
+    it('shows a skeleton before the preview resolves', () => {
         chatApi.previewInviteLink.and.returnValue(of(preview()));
         fixture.componentRef.setInput('token', TOKEN);
         fixture.detectChanges();
 
-        expect(fixture.nativeElement.textContent).toContain('Loading invite');
+        expect(fixture.nativeElement.querySelector('app-skeleton-region[aria-busy="true"]')).not.toBeNull();
     });
 
     it('renders the chat preview and a Join button for a valid, not-yet-joined link', async () => {

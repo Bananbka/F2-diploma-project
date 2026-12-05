@@ -27,7 +27,8 @@
                     [class.is-mine]="isMine(emoji)"
                     [attr.aria-pressed]="isMine(emoji)"
                     [attr.aria-label]="label(emoji)"
-                    [title]="label(emoji)"
+                    [title]="blockedReason(emoji) ?? label(emoji)"
+                    [disabled]="blockedReason(emoji) !== null"
                     (click)="pick(emoji)"
                     [innerHTML]="emoji | twemoji"
                 ></button>
@@ -47,6 +48,15 @@
             }
         </div>
 
+        @if (limitHint(); as hint) {
+            <p
+                class="limit-hint"
+                role="status"
+            >
+                {{ hint }}
+            </p>
+        }
+
         @if (mode() === 'grid') {
             <div class="more">
                 <div
@@ -62,7 +72,8 @@
                             [class.is-mine]="isMine(emoji)"
                             [attr.aria-pressed]="isMine(emoji)"
                             [attr.aria-label]="label(emoji)"
-                            [title]="label(emoji)"
+                            [title]="blockedReason(emoji) ?? label(emoji)"
+                            [disabled]="blockedReason(emoji) !== null"
                             (click)="pick(emoji)"
                             [innerHTML]="emoji | twemoji"
                         ></button>

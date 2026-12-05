@@ -1,5 +1,4 @@
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, signal } from '@angular/core';
-import { Router } from '@angular/router';
 import { ArrowDown, ArrowUp, Globe, Lock, LucideAngularModule, Plus, Trash2, Upload } from 'lucide-angular';
 import { firstValueFrom } from 'rxjs';
 
@@ -11,7 +10,11 @@ import { TwemojiPipe } from '../../../../shared/emoji/twemoji.pipe';
 import { ContextMenuDirective, ContextMenuProvider } from '../../../../shared/ui/context-menu/context-menu.directive';
 import { EmojiButtonComponent } from '../../../../shared/ui/emoji-field/emoji-button.component';
 import { EmojiPickerComponent } from '../../../../shared/ui/emoji-picker/emoji-picker.component';
+import { SkeletonComponent } from '../../../../shared/ui/skeleton/skeleton.component';
+import { SkeletonRegionComponent } from '../../../../shared/ui/skeleton/skeleton-region.component';
+import { PublicObjectUrlPipe } from '../../../../shared/utils/public-object-url';
 import { SettingsService } from '../../../settings/settings.service';
+import { StickerDiscoveryService } from '../sticker-discovery/sticker-discovery.service';
 
 /** Server-enforced caps, mirrored here only for UX — the backend is the real enforcer. */
 const MAX_PACKS = 50;
@@ -27,7 +30,7 @@ const MAX_STICKERS_PER_PACK = 120;
  */
 @Component({
     selector: 'app-sticker-pack-manager',
-    imports: [LucideAngularModule, EmojiButtonComponent, EmojiPickerComponent, TwemojiPipe, ContextMenuDirective],
+    imports: [SkeletonComponent, SkeletonRegionComponent, LucideAngularModule, EmojiButtonComponent, EmojiPickerComponent, TwemojiPipe, ContextMenuDirective, PublicObjectUrlPipe],
     templateUrl: './sticker-pack-manager.component.html',
     styleUrl: './sticker-pack-manager.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -36,7 +39,7 @@ export class StickerPackManagerComponent {
     private readonly stickerApi = inject(StickerApiService);
     private readonly profileApi = inject(ProfileApiService);
     private readonly session = inject(SessionService);
-    private readonly router = inject(Router);
+    private readonly discovery = inject(StickerDiscoveryService);
     private readonly settings = inject(SettingsService);
 
     readonly packs = signal<StickerPackSummary[]>([]);
@@ -347,10 +350,10 @@ export class StickerPackManagerComponent {
         }
     }
 
-    /** Discovery is a full page of its own, so the settings dialog gets out of its way first. */
+    /** Discovery is a dialog of its own, so the settings dialog gets out of its way first. */
     async goToDiscovery(): Promise<void> {
         if (await this.settings.requestClose()) {
-            await this.router.navigate(['/stickers/discover']);
+            this.discovery.open();
         }
     }
 }

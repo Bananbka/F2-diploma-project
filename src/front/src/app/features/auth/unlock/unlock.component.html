@@ -1,7 +1,8 @@
 <div class="card">
-    <span class="badge">
-        <lucide-icon [img]="keyIcon" />
-    </span>
+    <app-brand-mark
+        class="brand"
+        [size]="48"
+    />
 
     <h1>Unlock</h1>
     <p class="subtitle">Enter your password to decrypt your keys.</p>
@@ -41,6 +42,24 @@
                     role="alert"
                 >
                     {{ error() }}
+                </p>
+            }
+
+            @if (showForgotHint()) {
+                <p
+                    class="forgot"
+                    data-testid="forgot-hint"
+                >
+                    Cannot remember it?
+                    <button
+                        type="button"
+                        class="forgot-link"
+                        (click)="forgotPassword()"
+                    >
+                        Forgot your password?
+                    </button>
+                    Resetting it makes your past messages unreadable.
+                    <app-help-tip key="unlockReset" />
                 </p>
             }
 
@@ -87,4 +106,6 @@
             </p>
         }
     }
+
+    <app-sign-out-action />
 </div>

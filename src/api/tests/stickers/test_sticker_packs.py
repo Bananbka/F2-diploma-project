@@ -303,6 +303,7 @@ async def test_public_pack_listing_and_search():
     alice, _ = await _register_user()
     try:
         pack_id = await _create_pack(alice, title="Searchable Unique Title", is_public=True)
+        await _add_sticker(alice, pack_id)
 
         r = await alice.get("/stickers/packs/public", params={"search": "Unique"})
         assert r.status_code == 200, r.text
@@ -728,3 +729,43 @@ async def test_by_url_rejects_overlong_url_with_422():
         assert r.status_code == 422, r.text
     finally:
         await alice.aclose()
+
+
+async def test_public_listing_excludes_empty_packs_pages_consistently_and_names_owner():
+    alice, _ = await _register_user()
+    bob, _ = await _register_user()
+    try:
+        tag = uuid.uuid4().hex[:10]
+        empty = await _create_pack(alice, title=f"{tag} empty", is_public=True)
+        full = []
+        for i in range(3):
+            pid = await _create_pack(alice, title=f"{tag} full {i}", is_public=True)
+            await _add_sticker(alice, pid)
+            full.append(pid)
+
+        r = await bob.get("/stickers/packs/public", params={"search": tag})
+        assert r.status_code == 200, r.text
+        rows = r.json()["data"]
+        ids = [p["id"] for p in rows]
+        assert empty not in ids
+        assert sorted(ids) == sorted(full)
+        assert all(p["sticker_count"] >= 1 for p in rows)
+
+        # Paging: two pages of 2 must cover exactly the 3 non-empty packs, no gaps or repeats.
+        page1 = (await bob.get("/stickers/packs/public", params={"search": tag, "limit": 2})).json()["data"]
+        page2 = (
+            await bob.get("/stickers/packs/public", params={"search": tag, "limit": 2, "offset": 2})
+        ).json()["data"]
+        assert len(page1) == 2 and len(page2) == 1
+        assert [p["id"] for p in page1 + page2] == ids
+
+        # owner_name is present and nothing private about the owner leaks.
+        me = (await alice.get("/profile/me")).json()["data"]
+        for p in rows:
+            assert p["owner_name"] == (me["full_name"] or me["username"])
+            assert not {"email", "phone", "phone_number"} & set(p)
+        body = r.text
+        assert me["email"] not in body
+    finally:
+        await alice.aclose()
+        await bob.aclose()

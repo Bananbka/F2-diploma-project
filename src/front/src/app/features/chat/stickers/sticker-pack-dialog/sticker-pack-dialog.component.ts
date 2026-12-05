@@ -6,6 +6,8 @@ import { firstValueFrom } from 'rxjs';
 import { StickerPack } from '../../../../core/models/sticker.model';
 import { DirectoryService } from '../../../../core/services/directory.service';
 import { StickerApiService } from '../../../../core/services/sticker-api.service';
+import { SkeletonComponent } from '../../../../shared/ui/skeleton/skeleton.component';
+import { SkeletonRegionComponent } from '../../../../shared/ui/skeleton/skeleton-region.component';
 import { StickerPackViewComponent } from '../sticker-pack-view/sticker-pack-view.component';
 
 type DialogState = 'loading' | 'ready' | 'unavailable' | 'error';
@@ -19,13 +21,14 @@ type DialogState = 'loading' | 'ready' | 'unavailable' | 'error';
  */
 @Component({
     selector: 'app-sticker-pack-dialog',
-    imports: [LucideAngularModule, StickerPackViewComponent],
+    imports: [SkeletonComponent, SkeletonRegionComponent, LucideAngularModule, StickerPackViewComponent],
     templateUrl: './sticker-pack-dialog.component.html',
     styleUrl: './sticker-pack-dialog.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,
     host: { '(document:keydown.escape)': 'closed.emit()' },
 })
 export class StickerPackDialogComponent {
+    protected readonly skeletonTiles = Array.from({ length: 12 }, (_, i) => i);
     private readonly stickerApi = inject(StickerApiService);
     private readonly directory = inject(DirectoryService);
 

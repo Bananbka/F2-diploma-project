@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128" role="img" aria-labelledby="t">
+<title id="t">Mess&amp;Gags — знак, білий фон</title>
+<defs>
+<linearGradient id="hA" x1="0.1" y1="0" x2="0.9" y2="1"><stop offset="0" stop-color="#d4c7ff"/><stop offset="0.45" stop-color="#a78bfa"/><stop offset="1" stop-color="#7c3aed"/></linearGradient>
+<linearGradient id="hB" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b5cf6"/><stop offset="1" stop-color="#5b21b6"/></linearGradient>
+<linearGradient id="hC" x1="0" y1="0" x2="0.7" y2="1"><stop offset="0" stop-color="#6d28d9"/><stop offset="0.6" stop-color="#4c1d95"/><stop offset="1" stop-color="#2e1065"/></linearGradient>
+</defs>
+<rect width="128" height="128" fill="#ffffff"/>
+<g transform="translate(14 14)">
+<polygon points="40,54 94,52 12,94" fill="url(#hC)"/>
+<polygon points="12,6 94,48 40,48" fill="url(#hA)"/>
+<polygon points="12,6 40,48 26,50" fill="url(#hB)"/>
+</g>
+</svg>

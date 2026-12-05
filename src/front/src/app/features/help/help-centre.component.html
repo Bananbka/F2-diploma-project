@@ -1,0 +1,150 @@
+<div
+    class="backdrop"
+    (click)="help.close()"
+></div>
+<div
+    class="dialog"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="help-title"
+    tabindex="-1"
+    (appDismissOnEscape)="help.close()"
+    (keydown)="onKeydown($event)"
+>
+    <header class="head">
+        @if (article()) {
+            <button
+                type="button"
+                class="icon-btn"
+                aria-label="Back to all articles"
+                (click)="help.showIndex()"
+            >
+                <lucide-icon [img]="backIcon" />
+            </button>
+        }
+        <h2 id="help-title">{{ article() ? 'Help' : 'Help centre' }}</h2>
+        <button
+            type="button"
+            class="icon-btn"
+            aria-label="Close help"
+            (click)="help.close()"
+        >
+            <lucide-icon [img]="closeIcon" />
+        </button>
+    </header>
+
+    @if (!article()) {
+        <div class="search">
+            <lucide-icon [img]="searchIcon" />
+            <input
+                #searchInput
+                type="search"
+                placeholder="Search help…"
+                aria-label="Search help articles"
+                autocomplete="off"
+                [value]="query()"
+                (input)="onQuery($any($event.target).value)"
+            />
+        </div>
+    }
+
+    <div
+        #body
+        class="body"
+    >
+        @if (article(); as current) {
+            <article class="article">
+                <h3
+                    #articleHeading
+                    class="article-title"
+                    tabindex="-1"
+                >
+                    {{ current.title }}
+                </h3>
+                <p class="article-summary">{{ current.summary }}</p>
+
+                @for (block of current.blocks; track $index) {
+                    @if (block.type === 'heading') {
+                        <h4 class="block-heading">{{ block.text }}</h4>
+                    } @else if (block.type === 'paragraph') {
+                        <p class="block-text">{{ block.text }}</p>
+                    } @else if (block.type === 'list') {
+                        @if (block.ordered) {
+                            <ol class="block-list">
+                                @for (item of block.items; track $index) {
+                                    <li>{{ item }}</li>
+                                }
+                            </ol>
+                        } @else {
+                            <ul class="block-list">
+                                @for (item of block.items; track $index) {
+                                    <li>{{ item }}</li>
+                                }
+                            </ul>
+                        }
+                    } @else if (block.type === 'callout') {
+                        <aside
+                            class="callout"
+                            [class.is-warning]="block.tone === 'warning'"
+                        >
+                            <lucide-icon [img]="block.tone === 'warning' ? warnIcon : infoIcon" />
+                            <div>
+                                @if (block.title) {
+                                    <p class="callout-title">{{ block.title }}</p>
+                                }
+                                <p>{{ block.text }}</p>
+                            </div>
+                        </aside>
+                    } @else {
+                        <button
+                            type="button"
+                            class="block-link"
+                            (click)="follow(block.to)"
+                        >
+                            {{ labelOf(block) }}
+                            <lucide-icon [img]="chevronIcon" />
+                        </button>
+                    }
+                }
+            </article>
+        } @else {
+            @for (group of groups(); track group.id) {
+                <section
+                    class="group"
+                    [attr.aria-labelledby]="'help-group-' + group.id"
+                >
+                    <h3
+                        class="group-title"
+                        [id]="'help-group-' + group.id"
+                    >
+                        {{ group.label }}
+                    </h3>
+                    <ul class="articles">
+                        @for (item of group.articles; track item.slug) {
+                            <li>
+                                <button
+                                    type="button"
+                                    class="article-row"
+                                    (click)="openArticle(item)"
+                                >
+                                    <span class="row-text">
+                                        <span class="row-title">{{ item.title }}</span>
+                                        <span class="row-summary">{{ item.summary }}</span>
+                                    </span>
+                                    <lucide-icon [img]="chevronIcon" />
+                                </button>
+                            </li>
+                        }
+                    </ul>
+                </section>
+            } @empty {
+                <p
+                    class="empty"
+                    role="status"
+                >
+                    No articles match "{{ query().trim() }}". Try a shorter or different word.
+                </p>
+            }
+        }
+    </div>
+</div>

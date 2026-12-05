@@ -30,6 +30,22 @@ const TOUCH_ARM_MS = 400;
             (dismiss)="closed.emit($event)"
         />
     `,
+    // Phones draw the menu as a bottom sheet (see the panel's stylesheet); this dims what is behind it.
+    // pointer-events: none keeps the scrim from counting as "inside" the menu for the outside-tap dismissal.
+    styles: [
+        `
+            @media (width < 40rem) {
+                :host::before {
+                    position: fixed;
+                    inset: 0;
+                    z-index: 89;
+                    background: rgb(0 0 0 / 45%);
+                    content: '';
+                    pointer-events: none;
+                }
+            }
+        `,
+    ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ContextMenuComponent {

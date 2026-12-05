@@ -5,15 +5,16 @@
     flex-direction: column;
     align-items: center;
     flex-shrink: 0;
-    width: 4.5rem;
+    /* A compact strip: a 44px tile with 6px either side (56px; the root font is 15px, so pixels here). Width comes off the padding, never the tile. */
+    width: var(--rail-width, 56px);
     height: 100%;
-    padding: 1rem 0;
-    background: var(--card);
+    padding: 0.75rem 0;
+    background: var(--rail);
     border-right: 1px solid var(--border);
 }
 
 .mark {
-    margin-bottom: 1.5rem;
+    margin-bottom: 1rem;
 }
 
 .tabs {
@@ -22,30 +23,25 @@
     flex-direction: column;
     align-items: center;
     gap: 0.25rem;
+    min-width: 0;
     min-height: 0;
-    padding: 0 0.5rem;
+    padding: 0 6px;
     overflow-x: hidden;
     overflow-y: auto;
     scrollbar-width: none;
 }
 
-.divider {
-    flex-shrink: 0;
-    width: 1.75rem;
-    margin: 0.25rem 0;
-    border: none;
-    border-top: 1px solid var(--border);
-}
-
 .badge {
     position: absolute;
-    top: 0.125rem;
-    right: 0.125rem;
+    /* Inside the tile, so a three-digit count never reaches the edge of the strip. */
+    top: 0;
+    right: 0;
     min-width: 1rem;
+    max-width: 100%;
     padding: 0 0.25rem;
     background: var(--primary);
     border-radius: 999px;
-    color: #fff;
+    color: var(--primary-foreground);
     font-size: 0.625rem;
     font-weight: 600;
     line-height: 1rem;
@@ -60,19 +56,19 @@
 }
 
 .rail-button {
-    @include ui.icon-button(3rem);
+    @include ui.icon-button(44px);
 
     position: relative;
     flex-shrink: 0;
 
     &.is-active {
-        background: rgb(163 88 249 / 15%);
+        background: color-mix(in srgb, var(--accent-tint) 15%, transparent);
         color: var(--primary);
     }
 
     lucide-icon {
-        width: 1.25rem;
-        height: 1.25rem;
+        width: 24px;
+        height: 24px;
     }
 }
 
@@ -83,10 +79,15 @@
 
 .account-trigger {
     display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    /* The avatar is smaller than a finger; the button keeps the full 44px hit area around it. */
+    width: 44px;
+    height: 44px;
     padding: 0;
     background: none;
     border: none;
-    border-radius: 50%;
+    border-radius: var(--radius-lg);
 }
 
 .menu {
@@ -99,7 +100,7 @@
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
-    box-shadow: 0 16px 40px rgb(0 0 0 / 55%);
+    box-shadow: 0 16px 40px rgb(0 0 0 / calc(55% * var(--mg-shadow-k, 1)));
 }
 
 .menu-head {
@@ -126,6 +127,7 @@
     align-items: center;
     gap: 0.5rem;
     width: 100%;
+    min-height: 2rem;
     margin-top: 0.25rem;
     padding: 0.5rem 0.625rem;
     background: none;
@@ -136,7 +138,7 @@
     text-align: left;
 
     &:hover {
-        background: rgb(255 255 255 / 5%);
+        background: color-mix(in srgb, var(--foreground) 5%, transparent);
     }
 
     &.is-danger {
@@ -150,5 +152,50 @@
     lucide-icon {
         width: 1rem;
         height: 1rem;
+    }
+}
+
+/* Bottom bar on narrow screens: the same destinations in a row, the view buttons scrolling sideways
+   while Settings and the account stay pinned at the end. */
+@media (width < 48rem) {
+    :host {
+        flex-direction: row;
+        width: 100%;
+        height: auto;
+        padding: 0.25rem 0.5rem;
+        border-top: 1px solid var(--border);
+        border-right: none;
+    }
+
+    .mark {
+        display: none;
+    }
+
+    .tabs {
+        flex-direction: row;
+        padding: 0 0.5rem;
+        min-width: 0;
+        @include ui.carousel;
+    }
+
+    .foot {
+        flex-direction: row;
+        flex-shrink: 0;
+        margin-left: 0.25rem;
+    }
+
+    .account {
+        margin-top: 0;
+    }
+
+    .menu {
+        right: 0;
+        bottom: calc(100% + 0.5rem);
+        left: auto;
+        max-width: calc(100vw - 1rem);
+    }
+
+    .menu-item {
+        min-height: var(--tap-target);
     }
 }

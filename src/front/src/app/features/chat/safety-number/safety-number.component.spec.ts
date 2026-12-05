@@ -6,6 +6,7 @@ import { KeyChangeStateService } from '../../../core/services/key-change-state.s
 import { KeyStoreService, SafetyNumberResult } from '../../../core/services/key-store.service';
 import { SessionService } from '../../../core/services/session.service';
 import { TrustStoreService } from '../../../core/services/trust-store.service';
+import { horizontalOverflow, mountInFrame, PHONE_WIDTHS } from '../../../testing/narrow-frame';
 import { SettingsService } from '../../settings/settings.service';
 import { SafetyNumberComponent } from './safety-number.component';
 
@@ -107,6 +108,13 @@ describe('SafetyNumberComponent', () => {
 
         expect(fixture.componentInstance.state()?.kind).toBe('unverified');
         expect(host.textContent).toContain('in person');
+    });
+
+    it('keeps the notice off the QR code and keeps its text short', async () => {
+        const host = await render(NUMBER_A);
+        const notice = host.querySelector<HTMLElement>('.notice')!;
+        expect(parseFloat(getComputedStyle(notice).marginBottom)).toBeGreaterThan(0);
+        expect(notice.textContent!.trim().length).toBeLessThan(220);
     });
 
     /**
@@ -356,4 +364,16 @@ describe('SafetyNumberComponent', () => {
 
         expect(host.querySelector('.alarm-note')?.textContent).toContain('your own keys change');
     });
+
+    for (const width of PHONE_WIDTHS) {
+        it(`has no horizontal overflow at ${width}px (QR and digit grid)`, async () => {
+            const host = await render(NUMBER_A);
+            const frame = mountInFrame(host, width);
+            try {
+                expect(horizontalOverflow(frame, host)).toEqual([]);
+            } finally {
+                frame.dispose();
+            }
+        });
+    }
 });

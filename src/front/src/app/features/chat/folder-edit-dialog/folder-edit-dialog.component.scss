@@ -9,12 +9,16 @@
 
     max-height: min(44rem, calc(100vh - 2rem));
     overflow-y: auto;
+
+    @include ui.phone-sheet(sheet);
 }
 
 .head {
     display: flex;
     align-items: center;
     justify-content: space-between;
+
+    @include ui.sticky-head(1rem);
 
     h2 {
         margin: 0;
@@ -25,6 +29,7 @@
 .close {
     display: inline-flex;
     padding: 0.25rem;
+
     background: none;
     border: none;
     color: var(--muted-foreground);
@@ -33,6 +38,10 @@
     lucide-icon {
         width: 1rem;
         height: 1rem;
+    }
+
+    @media (pointer: coarse) {
+        padding: 0.625rem;
     }
 }
 
@@ -63,7 +72,7 @@ input[type='search'] {
     outline: none;
 
     &:focus {
-        border-color: rgb(163 88 249 / 60%);
+        border-color: color-mix(in srgb, var(--accent-tint) 60%, transparent);
     }
 
     &::-webkit-search-cancel-button {
@@ -109,18 +118,18 @@ input[type='search'] {
     cursor: pointer;
 
     &:hover {
-        background: rgb(255 255 255 / 6%);
+        background: color-mix(in srgb, var(--foreground) 6%, transparent);
         color: var(--foreground);
     }
 
     &:focus-visible {
-        outline: 2px solid rgb(163 88 249 / 60%);
+        outline: 2px solid color-mix(in srgb, var(--accent-tint) 60%, transparent);
         outline-offset: 1px;
     }
 
     &.is-selected {
-        background: rgb(163 88 249 / 18%);
-        border-color: rgb(163 88 249 / 60%);
+        background: color-mix(in srgb, var(--accent-tint) 18%, transparent);
+        border-color: color-mix(in srgb, var(--accent-tint) 60%, transparent);
         color: var(--foreground);
     }
 
@@ -151,7 +160,7 @@ input[type='search'] {
     cursor: pointer;
 
     &:hover {
-        background: rgb(255 255 255 / 4%);
+        background: color-mix(in srgb, var(--foreground) 4%, transparent);
     }
 
     input {

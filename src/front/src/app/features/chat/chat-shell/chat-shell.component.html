@@ -11,13 +11,18 @@
 }
 
 <div class="layout">
-    <app-navigation-rail
-        class="rail"
-        [view]="view()"
-        [contactsActive]="contactsOpen()"
-        (viewChange)="selectView($event)"
-        (contactsRequested)="contactsOpen.set(true)"
-    />
+    <!-- Only "All chats" and no folders leaves nothing to switch between, so the rail (and the narrow
+         bottom bar) is dropped; the sidebar header takes over the brand and the account menu. -->
+    @if (railVisible()) {
+        <app-navigation-rail
+            class="rail"
+            [class.is-hidden-narrow]="showConversationOnly()"
+            [view]="view()"
+            [contactsActive]="contactsOpen()"
+            (viewChange)="selectView($event)"
+            (contactsRequested)="contactsOpen.set(true)"
+        />
+    }
 
     <app-resizable-panel
         class="sidebar"
@@ -25,13 +30,14 @@
         storageKey="chat-sidebar"
         [minWidth]="256"
         [maxWidth]="512"
-        [defaultWidth]="320"
+        [defaultWidth]="336"
         [disabled]="isNarrow()"
     >
         <!-- Hidden rather than removed while Contacts is showing, so the list keeps its search and scroll. -->
         <app-chat-sidebar
             [hidden]="contactsOpen()"
             [view]="view()"
+            [withBrand]="!railVisible()"
         />
         @if (contactsOpen()) {
             <app-contacts-list />
@@ -59,6 +65,16 @@
     }
 }
 
+@if (folderDialog.request(); as dialog) {
+    <app-folder-edit-dialog
+        [folder]="dialog.folder"
+        [focus]="dialog.focus"
+        [preselected]="dialog.preselected"
+        [chats]="allChats()"
+        (closed)="folderDialog.close()"
+    />
+}
+
 @if (infoDialog.chatId(); as infoChatId) {
     <app-info-dialog
         [chatId]="infoChatId"
@@ -67,3 +83,4 @@
 }
 
 <app-media-viewer />
+<app-location-view-dialog />

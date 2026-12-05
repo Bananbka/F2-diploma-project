@@ -17,6 +17,8 @@
     &:focus {
         outline: none;
     }
+
+    @include ui.phone-sheet(sheet);
 }
 
 .title {
@@ -52,7 +54,7 @@
     }
 
     &:focus-visible {
-        outline: 2px solid var(--primary);
+        outline: 2px solid var(--link);
         outline-offset: 2px;
     }
 }
@@ -77,11 +79,6 @@
 .state {
     position: absolute;
     inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--muted-foreground);
-    font-size: 0.8125rem;
 }
 
 .controls {
@@ -105,7 +102,7 @@
     }
 
     &:focus-visible {
-        outline: 2px solid var(--primary);
+        outline: 2px solid var(--link);
         outline-offset: 1px;
     }
 }
@@ -153,7 +150,7 @@
     }
 
     &:focus-visible {
-        outline: 2px solid var(--primary);
+        outline: 2px solid var(--link);
         outline-offset: 2px;
     }
 

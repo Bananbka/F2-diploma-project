@@ -47,7 +47,7 @@
     gap: 0.25rem;
     margin: 0.5rem 0 0;
     padding: 0.125rem 0.5rem;
-    background: rgb(139 139 154 / 12%);
+    background: color-mix(in srgb, var(--muted-foreground) 12%, transparent);
     border-radius: 999px;
     color: var(--muted-foreground);
     font-size: 0.6875rem;
@@ -60,7 +60,7 @@
     }
 
     &.is-ok {
-        background: rgb(163 88 249 / 14%);
+        background: color-mix(in srgb, var(--accent-tint) 14%, transparent);
         color: var(--primary);
     }
 
@@ -102,7 +102,7 @@
     }
 
     &:focus-visible {
-        outline: 2px solid var(--primary);
+        outline: 2px solid var(--link);
         outline-offset: -2px;
         border-radius: var(--radius-lg);
     }
@@ -254,7 +254,7 @@
     transition: border-color 0.15s ease;
 
     &:hover:not(:disabled) {
-        border-color: rgb(163 88 249 / 30%);
+        border-color: color-mix(in srgb, var(--accent-tint) 30%, transparent);
     }
 
     &:disabled {
@@ -284,7 +284,7 @@
     flex-shrink: 0;
     width: 2.25rem;
     height: 1.25rem;
-    background: rgb(139 139 154 / 30%);
+    background: color-mix(in srgb, var(--muted-foreground) 30%, transparent);
     border-radius: 999px;
     transition: background-color 0.15s ease;
 
@@ -316,7 +316,7 @@
     flex-shrink: 0;
     width: 2.25rem;
     height: 2.25rem;
-    background: rgb(163 88 249 / 15%);
+    background: color-mix(in srgb, var(--accent-tint) 15%, transparent);
     border-radius: var(--radius-lg);
     color: var(--primary);
 
@@ -521,7 +521,7 @@
         }
 
         &:focus {
-            border-color: rgb(163 88 249 / 60%);
+            border-color: color-mix(in srgb, var(--accent-tint) 60%, transparent);
         }
     }
 }
@@ -546,7 +546,7 @@
     text-align: left;
 
     &:hover:not(:disabled) {
-        background: rgb(255 255 255 / 4%);
+        background: color-mix(in srgb, var(--foreground) 4%, transparent);
     }
 
     > lucide-icon {
@@ -605,11 +605,11 @@
     cursor: pointer;
 
     &:hover {
-        background: rgb(37 37 45 / 30%);
+        background: color-mix(in srgb, var(--muted) 30%, transparent);
     }
 
     &:focus-visible {
-        outline: 2px solid var(--primary);
+        outline: 2px solid var(--link);
         outline-offset: -2px;
     }
 }
@@ -645,6 +645,10 @@
 .member-sub {
     color: var(--muted-foreground);
     font-size: 0.75rem;
+}
+
+/* Only the role is title-cased; a username is shown exactly as typed. */
+.member-role {
     text-transform: capitalize;
 }
 
@@ -733,7 +737,7 @@
     text-align: left;
 
     &:hover:not(:disabled) {
-        background: rgb(239 68 68 / 5%);
+        background: color-mix(in srgb, var(--danger) 5%, transparent);
     }
 
     &:disabled {
@@ -818,6 +822,28 @@
     font-size: 0.8125rem;
 
     &:focus-visible {
-        outline: 2px solid var(--primary);
+        outline: 2px solid var(--link);
     }
+}
+
+.profile.is-skeleton {
+    gap: 0.5rem;
+    border-bottom: none;
+}
+
+.skeleton-name {
+    margin-top: 0.25rem;
+}
+
+.skeleton-members {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding-top: 1rem;
+}
+
+.skeleton-member {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
 }

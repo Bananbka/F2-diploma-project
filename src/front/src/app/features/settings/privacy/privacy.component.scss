@@ -21,7 +21,7 @@
     transition: border-color 0.15s ease;
 
     &:hover {
-        border-color: rgb(163 88 249 / 30%);
+        border-color: color-mix(in srgb, var(--accent-tint) 30%, transparent);
     }
 }
 
@@ -32,7 +32,7 @@
     flex-shrink: 0;
     width: 2.25rem;
     height: 2.25rem;
-    background: rgb(163 88 249 / 15%);
+    background: color-mix(in srgb, var(--accent-tint) 15%, transparent);
     border-radius: var(--radius-lg);
     color: var(--primary);
 
@@ -102,6 +102,8 @@
     z-index: 76;
     gap: 0;
     padding: 1.5rem;
+
+    @include ui.phone-sheet(sheet);
 }
 
 .dialog-title {
@@ -146,7 +148,7 @@
     }
 
     &:focus-visible {
-        outline: 2px solid var(--primary);
+        outline: 2px solid var(--link);
         outline-offset: 2px;
     }
 }

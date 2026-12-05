@@ -9,6 +9,7 @@ import { StickerPickerComponent } from './sticker-picker.component';
 const PACK_A: StickerPackSummary = {
     id: 'pack-a',
     owner_id: 'user-1',
+    owner_name: 'Ada',
     title: 'Cats',
     is_public: false,
     sticker_count: 2,
@@ -18,6 +19,7 @@ const PACK_A: StickerPackSummary = {
 const PACK_B: StickerPackSummary = {
     id: 'pack-b',
     owner_id: 'user-2',
+    owner_name: 'Ada',
     title: 'Dogs',
     is_public: true,
     sticker_count: 1,

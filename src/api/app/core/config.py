@@ -88,6 +88,32 @@ class Settings(BaseSettings):
     WS_REPLAY_CONNECT_LIMIT: int = 30
     WS_REPLAY_CONNECT_WINDOW: int = 60
 
+    # Per-user message traffic limits (see docs/rate-limits.md). Each is "N per window seconds".
+    # Sending has two tiers: a short burst cap and a sustained cap. All of them sit on top of the
+    # older per-minute ceilings in messages_routes.py, and are skipped for the test-bypass header.
+    MSG_SEND_BURST_LIMIT: int = 20
+    MSG_SEND_BURST_WINDOW: int = 10
+    MSG_SEND_SUSTAINED_LIMIT: int = 200
+    MSG_SEND_SUSTAINED_WINDOW: int = 600
+    MSG_EDIT_LIMIT: int = 60
+    MSG_EDIT_WINDOW: int = 60
+    MSG_DELETE_LIMIT: int = 60
+    MSG_DELETE_WINDOW: int = 60
+    MSG_REACTION_BURST_LIMIT: int = 60
+    MSG_REACTION_BURST_WINDOW: int = 10
+
+    # Inbound WebSocket frames, per socket (token bucket: capacity, then refill per second) and,
+    # as a ceiling across all of one user's sockets, per user per window.
+    WS_TYPING_BURST: int = 2
+    WS_TYPING_PER_SECOND: float = 1.0
+    WS_READ_BURST: int = 5
+    WS_READ_PER_SECOND: float = 2.0
+    WS_USER_FRAME_LIMIT: int = 600
+    WS_USER_FRAME_WINDOW: int = 60
+    # A socket that has this many frames dropped inside WS_ABUSE_WINDOW seconds is closed (4429).
+    WS_ABUSE_DROP_LIMIT: int = 200
+    WS_ABUSE_WINDOW: int = 30
+
     # Swagger/ReDoc/openapi.json are off unless explicitly enabled (dev only).
     EXPOSE_API_DOCS: bool = False
 

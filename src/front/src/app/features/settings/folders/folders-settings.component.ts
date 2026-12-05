@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
-import { LucideAngularModule, Pencil, Plus, RotateCcw, SquarePen, Trash2 } from 'lucide-angular';
+import { Lock, LucideAngularModule, Pencil, Plus, RotateCcw, SquarePen, Trash2 } from 'lucide-angular';
 
 import { HiddenViewId } from '../../../core/models/appearance.model';
 import { AppearanceStore } from '../../../core/services/appearance-store.service';
@@ -8,6 +8,8 @@ import { Folder } from '../../../core/services/folder-api.service';
 import { FolderStoreService } from '../../../core/services/folder-store.service';
 import { ToastService } from '../../../core/services/toast.service';
 import { ConfirmService } from '../../../shared/ui/confirm-dialog/confirm.service';
+import { SkeletonComponent } from '../../../shared/ui/skeleton/skeleton.component';
+import { SkeletonRegionComponent } from '../../../shared/ui/skeleton/skeleton-region.component';
 import { canHideView, DEFAULT_VIEWS } from '../../chat/default-views';
 import { FolderEditDialogComponent } from '../../chat/folder-edit-dialog/folder-edit-dialog.component';
 import { folderIconFor } from '../../chat/folder-icons';
@@ -19,7 +21,7 @@ import { folderIconFor } from '../../chat/folder-icons';
  */
 @Component({
     selector: 'app-folders-settings',
-    imports: [LucideAngularModule, FolderEditDialogComponent],
+    imports: [SkeletonComponent, SkeletonRegionComponent, LucideAngularModule, FolderEditDialogComponent],
     templateUrl: './folders-settings.component.html',
     styleUrl: './folders-settings.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -35,6 +37,10 @@ export class FoldersSettingsComponent {
     readonly hidden = computed(() => this.appearance.value().hidden_views);
     readonly folders = this.folderStore.folders;
     readonly chats = this.chatStore.chats;
+    /** Before the first fetch settles, "no folders" would be a guess; a failed fetch is not loading. */
+    readonly isLoading = computed(
+        () => this.folderItems().length === 0 && !this.folderStore.loaded() && !this.folderStore.loadFailed()
+    );
     readonly dialog = signal<{ folder: Folder | null; focus: 'name' | 'chats' } | null>(null);
 
     readonly editIcon = SquarePen;
@@ -42,21 +48,25 @@ export class FoldersSettingsComponent {
     readonly deleteIcon = Trash2;
     readonly plusIcon = Plus;
     readonly restoreIcon = RotateCcw;
+    readonly lockIcon = Lock;
 
     readonly folderItems = computed(() =>
         this.folders().map((folder) => ({ folder, icon: folderIconFor(folder.icon), count: folder.items.length }))
     );
 
     isVisible(id: HiddenViewId): boolean {
-        return !this.hidden().includes(id);
+        return id === 'all' || !this.hidden().includes(id);
     }
 
-    /** The last visible chat view cannot be turned off; the switch says why. */
+    /** All chats cannot be turned off; the switch says why. */
     isLocked(id: HiddenViewId): boolean {
-        return this.isVisible(id) && !canHideView(this.hidden(), id);
+        return id === 'all';
     }
 
     toggle(id: HiddenViewId): void {
+        if (id === 'all') {
+            return;
+        }
         if (this.isVisible(id)) {
             if (!canHideView(this.hidden(), id)) {
                 return;

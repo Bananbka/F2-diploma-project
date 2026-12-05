@@ -371,8 +371,10 @@ Origin поза списком `ALLOWED_ORIGINS`; події `typing` і `messag
   member could seal a message naming another member as the sender.
 - **No live location.** A location is a one-off snapshot sent after an explicit action. Sharing it
   reveals it to every current member (and any member added later who can read it), and it cannot be
-  recalled except by deleting the message. The "Open in map" link discloses the coordinates to
-  OpenStreetMap when followed; nothing is requested otherwise.
+  recalled except by deleting the message. The "Open in Google Maps" link discloses the coordinates to
+  Google when followed. The map itself is drawn from tiles fetched through the gateway, so OpenStreetMap
+  sees this server and the tile numbers of the area on screen (a place of about 1 km at zoom 15), never
+  the user's address; see `docs/maps.md` for what that does and does not hide.
 - **Export memory use.** The export decrypts the whole accessible history into memory and builds one
   JSON string before handing it to the browser; a chat with hundreds of thousands of messages can
   exhaust memory. It is JSON only, not streamed, and the file is plaintext: protecting it is the
@@ -387,7 +389,7 @@ Origin поза списком `ALLOWED_ORIGINS`; події `typing` і `messag
 ## 12. Меню чату (закріплення, непрочитане, очищення історії) - прийняті обмеження
 
 - **Очищення історії діє лише для мене і не видаляє дані.** Повідомлення лишаються в MongoDB для всіх інших учасників, а для автора очищення відсікаються позначкою `history_start_message_id`. Вкладення, що були в очищеній історії, залишаються в сховищі, доки їх не видалить власник повідомлення або чат. Позначка рухається лише вперед, тому «відновити» очищену історію з клієнта неможливо.
-- **Закріплених чатів не більше п'яти на користувача (`409 PINNED_CHAT_LIMIT`).** Порядок закріплених - за часом закріплення, нові зверху; ручного перевпорядкування немає.
+- **Закріплених чатів не більше п'яти на користувача (`409 PINNED_CHAT_LIMIT`).** Порядок закріплених задає користувач (`pin_position`, `PUT /chats/pinned-order`), нове закріплення стає останнім; див. `docs/chat-list-state.md`.
 - **Позначка «непрочитане» - лише прапорець.** Вона не змінює `last_read_message_id` і лічильник непрочитаних, а знімається будь-яким кадром `message_read` від цього користувача (навіть якщо позиція не просунулась) або очищенням історії.
 - **Події `chat_updated` для цих дій надходять лише власним пристроям користувача** і є довговічними, тож відновлюються з потоку після перепідключення; решта учасників про них не дізнається.
 

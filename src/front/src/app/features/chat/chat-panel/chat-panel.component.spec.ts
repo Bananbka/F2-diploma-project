@@ -28,6 +28,7 @@ const STICKER: Sticker = {
 const PACK: StickerPackSummary = {
     id: 'pack-a',
     owner_id: 'user-1',
+    owner_name: 'Ada',
     title: 'Cats',
     is_public: false,
     sticker_count: 1,

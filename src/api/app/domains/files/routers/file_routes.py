@@ -20,6 +20,7 @@ from app.domains.files.schemas.file_schemas import (
     BatchAttachmentResult,
     FileCategory,
 )
+from app.domains.files.services.avatar_image import validate_avatar_image
 from app.domains.messages.services import messages_service
 from app.domains.users.dependencies import get_current_user
 from app.domains.users.models import User
@@ -124,6 +125,10 @@ async def upload_file(
         raise AppException(
             415, "UNSUPPORTED_MEDIA_TYPE", "That file is not a recognised image."
         )
+
+    if is_avatar:
+        # Stickers are exempt: a small or sparse sticker is legitimate, an avatar is not.
+        await validate_avatar_image(file_bytes)
 
     file_url = await minio_manager.upload_file(
         file_bytes=file_bytes,

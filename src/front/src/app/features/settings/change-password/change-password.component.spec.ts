@@ -33,6 +33,13 @@ describe('ChangePasswordComponent (Security tab)', () => {
         expect(root.querySelector('.back')).toBeNull();
     });
 
+    it('leaves a gap between the notice and the form without a one-off rule', () => {
+        const notice = root.querySelector<HTMLElement>('.notice')!;
+        const form = root.querySelector<HTMLElement>('form')!;
+        const gap = form.getBoundingClientRect().top - notice.getBoundingClientRect().bottom;
+        expect(gap).toBeGreaterThan(0);
+    });
+
     it('does not submit a mismatched or too-short password', async () => {
         fill('old-password-123', 'short', 'short');
         await component.submit();

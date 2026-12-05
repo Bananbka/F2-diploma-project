@@ -65,6 +65,44 @@ async def enforce_rate_limit(
         )
 
 
+def bypass_requested(request) -> bool:
+    """True only when the server has a bypass token configured AND the request presents it.
+
+    Same trust model as `client_identifier`: dead code unless `RATE_LIMIT_TEST_BYPASS_TOKEN` was
+    deliberately set server-side. Used for the account-keyed message limits, which the IP bypass
+    cannot cover because the integration suite sends many messages as one user.
+    """
+    token = settings.RATE_LIMIT_TEST_BYPASS_TOKEN
+    return bool(token) and request is not None and request.headers.get(TEST_BYPASS_HEADER) == token
+
+
+async def enforce_user_tiers(
+    redis: Redis,
+    request,
+    *,
+    scope: str,
+    user_id,
+    tiers: list[tuple[str, int, int]],
+    message: str,
+) -> None:
+    """Apply several (name, limit, window_seconds) tiers to one user; first tier tripped wins.
+
+    Tiers are checked in the order given, so list the short burst first: a request refused by it
+    does not consume sustained budget. Skipped entirely for a test-bypass request.
+    """
+    if bypass_requested(request):
+        return
+    for name, limit, window in tiers:
+        await enforce_rate_limit(
+            redis,
+            scope=f"{scope}:{name}",
+            identifier=str(user_id),
+            limit=limit,
+            window_seconds=window,
+            message=message,
+        )
+
+
 async def reset_rate_limit(
     redis: Redis, *, scope: str, identifier: str, window_seconds: int
 ) -> None:

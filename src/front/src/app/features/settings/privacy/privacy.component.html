@@ -1,12 +1,8 @@
 <section class="group">
     <p class="section">What others can see</p>
     <p class="lead">
-        Your name, username, bio and avatar are visible to anyone who can find you. Your avatar is stored unencrypted.
-        Your email and phone number are not shown to other people.
-    </p>
-    <p class="lead">
-        Message content in private chats and groups is end-to-end encrypted; the server stores only ciphertext. To keep
-        a copy of a conversation, use Export chat history on that chat's info screen.
+        Your name, username, bio and avatar are public; your email and phone are not. Messages are end-to-end encrypted.
+        <app-help-tip key="privacyOverview" />
     </p>
 </section>
 
@@ -51,7 +47,10 @@
             <div class="warning">
                 <lucide-icon [img]="warnIcon" />
                 <div>
-                    <p class="warning-title">This is permanent and cannot be undone</p>
+                    <p class="warning-title">
+                        This is permanent and cannot be undone
+                        <app-help-tip key="deleteAccount" />
+                    </p>
                     <ul class="warning-list">
                         <li>Your name, username, email, phone number, bio and avatar are erased.</li>
                         <li>Every device is revoked and you are signed out everywhere.</li>

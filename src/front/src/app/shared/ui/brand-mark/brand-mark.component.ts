@@ -1,51 +1,40 @@
 import { ChangeDetectionStrategy, Component, input } from '@angular/core';
-import { Lock, LucideAngularModule } from 'lucide-angular';
 
-/** The product lockup from the design: a rounded primary tile with a padlock. */
+/**
+ * The Mess&Gags mark (variant 19a, transparent). Decorative by default — next to a heading or a
+ * wordmark the image adds nothing for a screen reader; pass `[decorative]="false"` when it stands
+ * alone, and it becomes `role="img"` labelled "Mess&Gags".
+ */
 @Component({
     selector: 'app-brand-mark',
-    imports: [LucideAngularModule],
     template: `
-        <span class="tile">
-            <lucide-icon [img]="lockIcon" />
-        </span>
-        @if (showName()) {
-            <span class="name">Mess&amp;Gags</span>
-        }
+        <img
+            src="/logo/mark.svg"
+            [attr.width]="size()"
+            [attr.height]="size()"
+            [attr.alt]="decorative() ? '' : label()"
+            [attr.role]="decorative() ? 'presentation' : 'img'"
+            [attr.aria-hidden]="decorative() ? 'true' : null"
+            draggable="false"
+        />
     `,
     styles: `
         :host {
             display: inline-flex;
-            align-items: center;
-            gap: 0.625rem;
+            flex-shrink: 0;
+            line-height: 0;
         }
 
-        .tile {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            width: 2.25rem;
-            height: 2.25rem;
-            background: var(--primary);
-            border-radius: var(--radius-lg);
-            color: #fff;
-
-            lucide-icon {
-                width: 1.25rem;
-                height: 1.25rem;
-            }
-        }
-
-        .name {
-            color: var(--foreground);
-            font-size: 1.125rem;
-            font-weight: 600;
-            letter-spacing: -0.01em;
+        img {
+            display: block;
+            user-select: none;
         }
     `,
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class BrandMarkComponent {
-    readonly showName = input(true);
-    readonly lockIcon = Lock;
+    /** Edge length in CSS pixels. The mark's canvas is square; below 16px it stops reading. */
+    readonly size = input(36);
+    readonly decorative = input(true);
+    readonly label = input('Mess&Gags');
 }

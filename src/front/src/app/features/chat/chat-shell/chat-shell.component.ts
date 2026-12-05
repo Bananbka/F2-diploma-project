@@ -20,6 +20,7 @@ import { ContactsStoreService } from '../../../core/services/contacts-store.serv
 import { DirectoryService } from '../../../core/services/directory.service';
 import { FolderStoreService } from '../../../core/services/folder-store.service';
 import { SessionService } from '../../../core/services/session.service';
+import { ThemeService } from '../../../core/services/theme.service';
 import { ResizablePanelComponent } from '../../../shared/ui/resizable-panel/resizable-panel.component';
 import { ChatPanelComponent } from '../chat-panel/chat-panel.component';
 import { ChatSidebarComponent } from '../chat-sidebar/chat-sidebar.component';
@@ -28,9 +29,12 @@ import { ContactsListComponent } from '../contacts-list/contacts-list.component'
 import { CreateChannelComponent } from '../create-channel/create-channel.component';
 import { CreateDialogService } from '../create-dialog.service';
 import { CreateGroupComponent } from '../create-group/create-group.component';
-import { firstVisibleChatView, isHiddenSelection } from '../default-views';
+import { firstVisibleChatView, hasSwitchableViews, isHiddenSelection } from '../default-views';
+import { FolderDialogService } from '../folder-dialog.service';
+import { FolderEditDialogComponent } from '../folder-edit-dialog/folder-edit-dialog.component';
 import { InfoDialogComponent } from '../info-dialog/info-dialog.component';
 import { InfoDialogService } from '../info-dialog/info-dialog.service';
+import { LocationViewDialogComponent } from '../location-view-dialog/location-view-dialog.component';
 import { MediaViewerComponent } from '../media-viewer/media-viewer.component';
 import { NavigationRailComponent } from '../navigation-rail/navigation-rail.component';
 
@@ -51,6 +55,8 @@ const NARROW_QUERY = '(width < 48rem)';
         CreateChannelComponent,
         InfoDialogComponent,
         MediaViewerComponent,
+        LocationViewDialogComponent,
+        FolderEditDialogComponent,
     ],
     templateUrl: './chat-shell.component.html',
     styleUrl: './chat-shell.component.scss',
@@ -59,13 +65,16 @@ const NARROW_QUERY = '(width < 48rem)';
 })
 export class ChatShellComponent {
     private readonly appearance = inject(AppearanceStore);
+    private readonly theme = inject(ThemeService);
 
     /** The user's chat appearance as custom properties scoped to the chat, not to the whole page. */
     private readonly backgroundImages = inject(BackgroundImageService);
     /** Average colour of the background picture, sampled once per version; null until known. */
     private readonly imageColor = signal<string | null>(null);
 
-    readonly appearanceStyle = computed(() => appearanceVars(this.appearance.value(), this.imageColor()));
+    readonly appearanceStyle = computed(() =>
+        appearanceVars(this.appearance.value(), this.imageColor(), this.theme.backdrop())
+    );
 
     private readonly store = inject(ChatStoreService);
     private readonly directory = inject(DirectoryService);
@@ -86,6 +95,18 @@ export class ChatShellComponent {
     /** The Contacts view takes the chat list's place in the sidebar column while it is on. */
     readonly contactsOpen = signal(false);
     readonly createDialog = inject(CreateDialogService).open;
+    readonly folderDialog = inject(FolderDialogService);
+    /** Every chat, archived included: a folder may hold one. */
+    readonly allChats = this.store.chats;
+
+    /**
+     * The rail earns its width only when there is something to switch between: a built-in view
+     * besides "All chats" is on, or the user has a folder. Selection state is untouched either way.
+     */
+    readonly railVisible = computed(() => {
+        const hidden = this.appearance.value().hidden_views;
+        return hasSwitchableViews(hidden) || this.folderStore.folders().length > 0;
+    });
 
     selectView(key: ChatViewKey): void {
         this.contactsOpen.set(false);
@@ -117,7 +138,7 @@ export class ChatShellComponent {
         effect(() => {
             const hidden = this.appearance.value().hidden_views;
             if (isHiddenSelection(hidden, this.view())) {
-                this.view.set(firstVisibleChatView(hidden));
+                this.view.set(firstVisibleChatView());
             }
             if (hidden.includes('contacts') && this.contactsOpen()) {
                 this.contactsOpen.set(false);

@@ -1,6 +1,7 @@
 @use 'ui';
 
 :host {
+    position: relative;
     display: block;
     flex-shrink: 0;
     padding: 0.75rem 1rem;
@@ -14,7 +15,7 @@
     gap: 0.5rem;
     margin-bottom: 0.5rem;
     padding: 0.5rem 0.75rem;
-    background: rgb(37 37 45 / 40%);
+    background: color-mix(in srgb, var(--muted) 40%, transparent);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
     color: var(--muted-foreground);
@@ -66,7 +67,7 @@
 
     &.is-drag-over {
         border-color: var(--primary);
-        background: rgb(163 88 249 / 6%);
+        background: color-mix(in srgb, var(--accent-tint) 6%, transparent);
     }
 }
 
@@ -86,7 +87,7 @@
 }
 
 .emoji-trigger.is-active {
-    background: rgb(163 88 249 / 15%);
+    background: color-mix(in srgb, var(--accent-tint) 15%, transparent);
     color: var(--primary);
 }
 
@@ -95,6 +96,28 @@
     width: calc(2.5rem * var(--chat-font-scale, 1));
     height: calc(2.5rem * var(--chat-font-scale, 1));
     margin-bottom: 0;
+
+    /* The state lives in the icon: muted and warning-toned, still clickable to ask again. */
+    &.is-blocked {
+        color: var(--danger);
+        opacity: 0.7;
+    }
+}
+
+.mic-hint {
+    position: absolute;
+    right: 1rem;
+    bottom: calc(100% + 0.25rem);
+    z-index: 20;
+    max-width: min(18rem, calc(100% - 2rem));
+    padding: 0.5rem 0.75rem;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 12px 32px rgb(0 0 0 / calc(50% * var(--mg-shadow-k, 1)));
+    color: var(--foreground);
+    font-size: 0.75rem;
+    line-height: 1.4;
 }
 
 .staged {
@@ -205,8 +228,43 @@
 }
 
 .input {
+    position: relative;
     flex: 1;
     min-width: 0;
+}
+
+/* Telegram-style strip: emoji only, names live in the tooltip and the accessible label. */
+.emoji-strip {
+    position: absolute;
+    bottom: calc(100% + 0.5rem);
+    left: 0;
+    z-index: 20;
+    display: flex;
+    gap: 0.125rem;
+    max-width: 100%;
+    padding: 0.25rem;
+    overflow: hidden;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 12px 32px rgb(0 0 0 / calc(50% * var(--mg-shadow-k, 1)));
+}
+
+.emoji-option {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    border-radius: var(--radius-sm);
+    font-size: 1.375rem;
+    cursor: pointer;
+
+    &.is-active {
+        background: var(--surface-raised);
+        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-tint) 50%, transparent);
+    }
 }
 
 .recording-row {
@@ -222,7 +280,7 @@
     padding: 0.625rem 1rem;
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: var(--radius-2xl);
+    border-radius: 1.5rem;
 }
 
 .rec-pulse {
@@ -253,7 +311,7 @@ textarea {
     padding: 0.625rem 1rem;
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: var(--radius-2xl);
+    border-radius: 1.5rem;
     color: var(--foreground);
     font-family: var(--chat-font-family, 'Twemoji', var(--font-sans));
     font-size: calc(0.875rem * var(--chat-font-scale, 1));
@@ -267,7 +325,7 @@ textarea {
     }
 
     &:focus {
-        border-color: rgb(163 88 249 / 40%);
+        border-color: color-mix(in srgb, var(--accent-tint) 40%, transparent);
     }
 
     &:disabled {
@@ -285,8 +343,8 @@ textarea {
     height: calc(2.5rem * var(--chat-font-scale, 1));
     background: var(--primary);
     border: none;
-    border-radius: var(--radius-lg);
-    color: #fff;
+    border-radius: var(--mg-r-pill);
+    color: var(--primary-foreground);
     transition: opacity 0.15s ease;
 
     &:hover:not(:disabled) {
@@ -304,7 +362,8 @@ textarea {
     }
 }
 
-.more-wrap {
+.more-wrap,
+.attach-wrap {
     position: relative;
     display: inline-flex;
 }
@@ -321,7 +380,7 @@ textarea {
     background: var(--card);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
-    box-shadow: 0 12px 32px rgb(0 0 0 / 50%);
+    box-shadow: 0 12px 32px rgb(0 0 0 / calc(50% * var(--mg-shadow-k, 1)));
 }
 
 .more-item {
@@ -344,5 +403,232 @@ textarea {
 
     &:hover {
         background: var(--surface-raised);
+    }
+}
+
+/* ── Phones and other touch screens ───────────────────────────────────────────────────────── */
+
+/* Touch: every control in the row is finger-sized, and the field is 16px so iOS does not zoom into it
+   (the global rule for that is overridden here because this font scales with the chat font size). */
+@media (pointer: coarse) {
+    .side,
+    .send,
+    .mic-trigger {
+        width: calc(2.9375rem * var(--chat-font-scale, 1));
+        height: calc(2.9375rem * var(--chat-font-scale, 1));
+        margin-bottom: 0;
+    }
+
+    textarea {
+        min-height: calc(2.9375rem * var(--chat-font-scale, 1));
+        font-size: max(16px, calc(0.875rem * var(--chat-font-scale, 1))) !important;
+    }
+
+    .more-item,
+    .emoji-option {
+        min-height: var(--tap-target);
+    }
+
+    .emoji-option {
+        width: var(--tap-target);
+        height: var(--tap-target);
+    }
+}
+
+/* ── Phone layout (the `is-compact` host class, set below 48rem) ──────────────────────────────
+   After Telegram: one large rounded field across the width, with the emoji/sticker button inside it on
+   the left and the paperclip inside it on the right, and a separate round action button beside it (the
+   microphone while the field is empty, Send once there is something to send).
+
+   The DOM is the desktop one. The row becomes a grid, the field's background is the row's ::before
+   spanning the emoji, text and paperclip columns, so the field grows with the textarea and the buttons
+   stay on its last line. The bottom safe area is not added here: the shell already pads the whole
+   layout by --safe-bottom (and drops it while the keyboard is open), so adding it again would double it. */
+:host(.is-compact) {
+    padding: 0.5rem;
+    background: transparent;
+    border-top: none;
+
+    .row {
+        padding: 0;
+    }
+
+    .row:not(.recording-row) {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto auto;
+        align-items: end;
+        gap: 0;
+        padding: 0;
+        border-radius: 1.75rem;
+
+        &::before {
+            content: '';
+            grid-area: 1 / 1 / 2 / 4;
+            align-self: stretch;
+            background: var(--surface);
+            border-radius: 1.625rem;
+            transition: box-shadow 0.15s ease;
+        }
+
+        &:has(textarea:focus)::before {
+            box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-tint) 40%, transparent);
+        }
+
+        &.is-drag-over {
+            background: color-mix(in srgb, var(--accent-tint) 6%, transparent);
+        }
+
+        .emoji-trigger {
+            grid-area: 1 / 1;
+        }
+
+        .input {
+            grid-area: 1 / 2;
+        }
+
+        .attach-wrap {
+            grid-area: 1 / 3;
+        }
+
+        .send,
+        .mic-trigger {
+            grid-area: 1 / 4;
+            margin-left: 0.5rem;
+        }
+    }
+
+    /* The side buttons sit inside the field: 44px targets, 24px icons, on the field's last line. */
+    .side {
+        width: var(--tap-target);
+        height: var(--tap-target);
+        margin: 0 0 0.25rem;
+        border-radius: 50%;
+
+        lucide-icon {
+            width: 1.5rem;
+            height: 1.5rem;
+        }
+    }
+
+    .emoji-trigger {
+        margin-left: 0.25rem;
+    }
+
+    .attach-trigger {
+        margin-right: 0.25rem;
+    }
+
+    /* The field itself is the row's ::before, so the textarea is bare: 16px so iOS does not zoom in. */
+    .input {
+        position: static;
+    }
+
+    textarea {
+        min-height: 3.25rem;
+        max-height: 10.75rem;
+        padding: 0.875rem 0.25rem;
+        background: transparent;
+        border: none;
+        border-radius: 0;
+        font-size: max(16px, calc(0.875rem * var(--chat-font-scale, 1))) !important;
+        line-height: 1.5;
+    }
+
+    /* One slot, two occupants: the same round button, so the swap is only the icon changing. */
+    .send,
+    .mic-trigger {
+        width: 3.25rem;
+        height: 3.25rem;
+        margin-bottom: 0;
+        background: var(--primary);
+        border-radius: 50%;
+        color: var(--primary-foreground);
+        animation: swap-in 0.16s ease-out;
+
+        lucide-icon {
+            width: 1.5rem;
+            height: 1.5rem;
+        }
+
+        &:hover:not(:disabled) {
+            background: var(--primary);
+            color: var(--primary-foreground);
+            opacity: 0.9;
+        }
+    }
+
+    .mic-trigger.is-blocked {
+        background: var(--surface-raised);
+        color: var(--danger);
+        opacity: 1;
+    }
+
+    .recording-row {
+        gap: 0.5rem;
+    }
+
+    .recording-indicator {
+        min-height: 3.25rem;
+        padding: 0 1.25rem;
+        border: none;
+        border-radius: 1.625rem;
+    }
+
+    .rec-time {
+        font-size: 1rem;
+    }
+
+    .recording-row .side {
+        margin: 0;
+    }
+
+    /* The suggestion strip belongs to the whole composer, not to the narrow text box, so it can be as wide
+       as the screen. The component shows only as many options as fit, so it never needs to scroll. */
+    .emoji-strip {
+        right: 0.5rem;
+        left: 0.5rem;
+        width: fit-content;
+        max-width: calc(100% - 1rem);
+        overflow: hidden;
+    }
+
+    .mic-hint {
+        right: 0.5rem;
+        max-width: calc(100% - 1rem);
+    }
+
+    /* The attachment menu opens upward from the paperclip, anchored to the field's right edge. */
+    .attach-menu {
+        right: 0;
+        left: auto;
+        min-width: 11rem;
+    }
+
+    .more-item {
+        min-height: var(--tap-target);
+        font-size: 1rem;
+
+        &:disabled {
+            opacity: 0.4;
+        }
+    }
+
+    .more-item lucide-icon {
+        width: 1.25rem;
+        height: 1.25rem;
+    }
+}
+
+@keyframes swap-in {
+    from {
+        opacity: 0;
+        transform: scale(0.6);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    :host(.is-compact) .send,
+    :host(.is-compact) .mic-trigger {
+        animation: none;
     }
 }

@@ -8,7 +8,7 @@
         @for (sticker of pack().stickers; track sticker.id) {
             <li class="sticker">
                 <img
-                    [src]="sticker.image_url"
+                    [src]="sticker.image_url | publicObjectUrl"
                     [alt]="sticker.emoji || 'Sticker'"
                 />
             </li>

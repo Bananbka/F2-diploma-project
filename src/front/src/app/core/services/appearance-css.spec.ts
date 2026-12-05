@@ -1,5 +1,5 @@
 import { DEFAULT_APPEARANCE, GRADIENT_CSS } from '../models/appearance.model';
-import { appearanceVars, contrastRatio, readableTextColor, relativeLuminance } from './appearance-css';
+import { appearanceVars, backdropSamples, contrastRatio, readableTextColor, relativeLuminance } from './appearance-css';
 
 describe('appearance-css', () => {
     it('computes WCAG luminance at the extremes', () => {
@@ -124,5 +124,36 @@ describe('appearance-css', () => {
         expect(vars['--chat-overlay-blur']).toBe('blur(8px)');
         expect(contrastRatio(vars['--chat-meta-fg'], '#102030')).toBeGreaterThanOrEqual(4.5);
         expect(appearanceVars(DEFAULT_APPEARANCE)['--chat-overlay-bg']).toBeUndefined();
+    });
+
+    it('derives the bubble tokens from a translucent colour over the chat background', () => {
+        const onBlack = appearanceVars({
+            ...DEFAULT_APPEARANCE,
+            own_bubble_color: '#ffff004d',
+            background: { kind: 'color', color: '#000000', gradient: null },
+        });
+        const onWhite = appearanceVars({
+            ...DEFAULT_APPEARANCE,
+            own_bubble_color: '#ffff004d',
+            background: { kind: 'color', color: '#ffffff', gradient: null },
+        });
+        expect(onBlack['--bubble-own-bg']).toBe('#ffff004d');
+        expect(onBlack['--bubble-own-fg']).toBe('#ffffff');
+        expect(onWhite['--bubble-own-fg']).toBe('#111111');
+    });
+
+    it('still tints my reactions from a translucent own colour without choking on eight digits', () => {
+        const vars = appearanceVars({ ...DEFAULT_APPEARANCE, own_bubble_color: '#a358f980' });
+        expect(vars['--chat-chip-mine-border']).toMatch(/^#[0-9a-f]{6}$/);
+    });
+
+    it('lists every stop of a gradient as a backdrop, and one colour otherwise', () => {
+        expect(
+            backdropSamples(
+                { ...DEFAULT_APPEARANCE, background: { kind: 'gradient', color: null, gradient: 'ocean' } },
+                null
+            ).length
+        ).toBe(3);
+        expect(backdropSamples(DEFAULT_APPEARANCE, null)).toEqual(['#0a090d']);
     });
 });

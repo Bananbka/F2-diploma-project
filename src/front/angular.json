@@ -43,7 +43,8 @@
               ]
             },
             "allowedCommonJsDependencies": [
-              "qrcode"
+              "qrcode",
+              "leaflet"
             ],
             "scripts": []
           },
@@ -58,7 +59,7 @@
                 {
                   "type": "anyComponentStyle",
                   "maximumWarning": "10kB",
-                  "maximumError": "16kB"
+                  "maximumError": "20kB"
                 }
               ],
               "outputHashing": "all",

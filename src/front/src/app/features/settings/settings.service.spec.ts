@@ -27,6 +27,49 @@ describe('SettingsService', () => {
         expect(service.activeTab()).toBe('privacy');
     });
 
+    describe('phone navigation (list of sections, then a section)', () => {
+        it('opens on the section by default and on the list when asked', () => {
+            service.open('security');
+            expect(service.sectionOpen()).toBeTrue();
+            service.close();
+
+            service.open('profile', opener, true);
+            expect(service.sectionOpen()).toBeFalse();
+        });
+
+        it('selecting a tab opens its section, and back returns to the list', async () => {
+            service.open('profile', opener, true);
+
+            expect(await service.select('privacy')).toBeTrue();
+            expect(service.sectionOpen()).toBeTrue();
+
+            expect(await service.backToList()).toBeTrue();
+            expect(service.sectionOpen()).toBeFalse();
+            expect(service.activeTab()).toBe('privacy');
+        });
+
+        it('choosing the section that is already active still opens it', async () => {
+            service.open('profile', opener, true);
+            await service.select('profile');
+            expect(service.sectionOpen()).toBeTrue();
+        });
+
+        it('asks before leaving a section with unsaved edits and stays when refused', async () => {
+            service.open('profile', opener);
+            service.registerDirtyCheck(() => true);
+            confirm.ask.and.resolveTo(false);
+
+            expect(await service.backToList()).toBeFalse();
+            expect(service.sectionOpen()).toBeTrue();
+        });
+
+        it('a deep link opened while the dialog is already on the list shows the section', () => {
+            service.open('profile', opener, true);
+            service.open('security');
+            expect(service.sectionOpen()).toBeTrue();
+        });
+    });
+
     it('returns focus to the opener on close', async () => {
         service.open('profile', opener);
         service.close();

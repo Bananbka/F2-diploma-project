@@ -1,0 +1,63 @@
+:host {
+    display: flex;
+    flex-direction: column;
+    flex: none;
+    gap: 0.375rem;
+    max-width: 100%;
+}
+
+:host(.is-end) {
+    margin-inline-start: auto;
+}
+
+.bar {
+    position: relative;
+    display: block;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--skeleton-base);
+    border-radius: var(--radius-sm);
+}
+
+:host(.shape-line) .bar {
+    flex: none;
+    height: var(--skeleton-line-height, 0.625rem);
+    border-radius: 999px;
+}
+
+:host(.shape-circle) .bar {
+    border-radius: 50%;
+}
+
+:host(.shape-rect) .bar {
+    border-radius: var(--radius-lg);
+}
+
+:host(.shape-bubble) .bar {
+    border-radius: 1rem;
+}
+
+/* The shimmer is a highlight sliding across; only transform moves, so it stays on the compositor. */
+.bar::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, var(--skeleton-highlight), transparent);
+    transform: translateX(-100%);
+    animation: skeleton-shimmer var(--skeleton-duration) ease-in-out infinite;
+}
+
+@keyframes skeleton-shimmer {
+    to {
+        transform: translateX(100%);
+    }
+}
+
+/* Reduced motion keeps the placeholder, drops the movement. */
+@media (prefers-reduced-motion: reduce) {
+    .bar::after {
+        display: none;
+        animation: none;
+    }
+}

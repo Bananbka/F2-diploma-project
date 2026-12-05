@@ -40,8 +40,10 @@ class FakeSocket {
         this.onclose?.();
     }
 
-    send(): void {
-        // outbound frames are not under test
+    sent: Record<string, unknown>[] = [];
+
+    send(data: string): void {
+        this.sent.push(JSON.parse(data));
     }
 }
 
@@ -219,5 +221,45 @@ describe('WebSocketService event stream', () => {
         // Never opened: a failed first attempt must not replay on the strength of nothing.
         dropAndReconnect();
         expect(last().url).toBe('ws://test/ws');
+    });
+
+    describe('rate limiting', () => {
+        it('reconnects no sooner than 30 s after close code 4429', () => {
+            service.connect();
+            last().open();
+            const count = FakeSocket.instances.length;
+            last().readyState = FakeSocket.CLOSED;
+            last().onclose?.({ code: 4429 } as CloseEvent);
+            expect(service.rateLimited()).toBeTrue();
+
+            jasmine.clock().tick(29_000);
+            expect(FakeSocket.instances.length).toBe(count);
+            jasmine.clock().tick(20_000);
+            expect(FakeSocket.instances.length).toBe(count + 1);
+        });
+
+        it('sends at most one typing frame per second and never swallows the final state', () => {
+            service.connect();
+            last().open();
+            service.sendTyping('c', true);
+            service.sendTyping('c', false);
+            service.sendTyping('c', true);
+            service.sendTyping('c', false);
+            expect(last().sent.map((f) => f['event_type'])).toEqual(['typing_start']);
+            jasmine.clock().tick(1000);
+            expect(last().sent.map((f) => f['event_type'])).toEqual(['typing_start', 'typing_stop']);
+        });
+
+        it('coalesces a burst of read receipts into the newest one', () => {
+            service.connect();
+            last().open();
+            service.sendRead('c', 'a');
+            service.sendRead('c', 'b');
+            service.sendRead('c', 'd');
+            expect(last().sent.length).toBe(0);
+            jasmine.clock().tick(600);
+            expect(last().sent.length).toBe(1);
+            expect((last().sent[0]['payload'] as { last_read_message_id: string }).last_read_message_id).toBe('d');
+        });
     });
 });

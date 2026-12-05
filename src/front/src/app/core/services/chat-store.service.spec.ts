@@ -1,4 +1,4 @@
-import { HttpErrorResponse } from '@angular/common/http';
+import { HttpErrorResponse, HttpHeaders } from '@angular/common/http';
 import { Injector, signal } from '@angular/core';
 import { fakeAsync, TestBed, tick } from '@angular/core/testing';
 import { of, Subject, throwError } from 'rxjs';
@@ -13,6 +13,7 @@ import {
     ChatStoreService,
     FORWARD_KEY_CHANGED_NOTICE,
     FORWARD_MEMBERSHIP_NOTICE,
+    pinnedPreview,
     RECHECK_MEMBERSHIP_NOTICE,
     RECHECK_PUBLISH_NOTICE,
 } from './chat-store.service';
@@ -131,6 +132,9 @@ describe('ChatStoreService', () => {
                         'muteChat',
                         'getReadState',
                         'pinChat',
+                        'archiveChat',
+                        'unarchiveChat',
+                        'setPinnedOrder',
                         'markChatUnread',
                         'clearHistory',
                         'leaveChat',
@@ -139,7 +143,11 @@ describe('ChatStoreService', () => {
                 },
                 {
                     provide: CryptoApiService,
-                    useValue: jasmine.createSpyObj('CryptoApiService', ['getChatKeys', 'enableEncryption']),
+                    useValue: jasmine.createSpyObj('CryptoApiService', [
+                        'getChatKeys',
+                        'enableEncryption',
+                        'getRoster',
+                    ]),
                 },
                 {
                     provide: MessageService,
@@ -151,6 +159,7 @@ describe('ChatStoreService', () => {
                         'sendText',
                         'sendChannelPost',
                         'recordOutgoing',
+                        'peekOpened',
                         'patchMeta',
                         'forgetOne',
                         'editText',
@@ -211,6 +220,338 @@ describe('ChatStoreService', () => {
             store.messages.set([decrypted('a', 'plaintext'), decrypted('b', 'ok')]);
 
             expect(store.conversation().some((item) => item.kind === 'encryption-boundary')).toBeFalse();
+        });
+
+        describe('live arrival', () => {
+            beforeEach(() => {
+                sessionUser = { id: ME };
+                store.chats.set([chat()]);
+                store.activeChatId.set(CHAT);
+            });
+
+            const liveOf = (id: string) =>
+                store.conversation().find((item) => item.kind === 'message' && item.message.id === id);
+
+            it('does not mark history, however it arrives', () => {
+                store.messages.set([decrypted('a', 'ok'), decrypted('b', 'ok')]);
+                // Prepending an older page and merging a reconnect re-fetch both only touch `messages`.
+                store.messages.update((list) => [decrypted('0', 'ok'), ...list]);
+
+                const live = store.conversation().map((item) => 'live' in item && item.live);
+                expect(live).toEqual([false, false, false]);
+            });
+
+            it('marks a message that arrives afterwards, and only once it is really new', () => {
+                const append = (message: DecryptedMessage) =>
+                    (store as unknown as { appendDecrypted(m: DecryptedMessage): void }).appendDecrypted(message);
+                store.messages.set([decrypted('a', 'ok')]);
+
+                append(decrypted('b', 'ok'));
+                // Delivered again (a replay after reconnect) while already on screen: not new.
+                append(decrypted('a', 'ok'));
+
+                expect(liveOf('a')).toEqual(jasmine.objectContaining({ live: false }));
+                expect(liveOf('b')).toEqual(jasmine.objectContaining({ live: true }));
+            });
+
+            it('clears the marks when the conversation is reopened', () => {
+                store.liveIds.set(new Set(['a']));
+                store.messages.set([decrypted('a', 'ok')]);
+                expect(liveOf('a')).toEqual(jasmine.objectContaining({ live: true }));
+
+                // `openChat` resets through this same path.
+                (store as unknown as { resetConversation(): void }).resetConversation();
+                store.messages.set([decrypted('a', 'ok')]);
+
+                expect(liveOf('a')).toEqual(jasmine.objectContaining({ live: false }));
+            });
+
+            it('keeps the pending row identity when the server accepts it', async () => {
+                const messages = TestBed.inject(MessageService) as jasmine.SpyObj<MessageService>;
+                let release!: () => void;
+                messages.sendText.and.callFake(
+                    () =>
+                        new Promise((resolve) => {
+                            release = () => resolve(messageResponse({ _id: 'sent', sender_id: ME }));
+                        })
+                );
+                messages.recordOutgoing.and.returnValue({ ...decrypted('sent', 'ok'), senderId: ME });
+
+                const sending = store.send('hi');
+                await Promise.resolve();
+                await Promise.resolve();
+                const pendingItem = store.conversation().at(-1)!;
+                expect(pendingItem.kind).toBe('pending');
+                const key = (pendingItem as { key: string }).key;
+                expect((pendingItem as { live: boolean }).live).toBeTrue();
+
+                release();
+                await sending;
+
+                const delivered = store.conversation().at(-1)!;
+                expect(delivered.kind).toBe('message');
+                expect((delivered as { key: string }).key).toBe(key);
+                expect((delivered as { live: boolean }).live).toBeTrue();
+                expect(store.conversation().length).toBe(1);
+            });
+        });
+
+        describe('unsent rows keep the place they were sent from (backlog 37)', () => {
+            let messages: jasmine.SpyObj<MessageService>;
+
+            beforeEach(() => {
+                sessionUser = { id: ME };
+                messages = TestBed.inject(MessageService) as jasmine.SpyObj<MessageService>;
+                store.chats.set([chat()]);
+                store.activeChatId.set(CHAT);
+                store.messages.set([decrypted('a', 'ok')]);
+            });
+
+            /** A compact picture of the list: message ids, and `~text` for an unsent row. */
+            const shape = () =>
+                store.conversation().map((item) => {
+                    if (item.kind === 'message') {
+                        return item.message.id;
+                    }
+                    return item.kind === 'pending' ? `~${item.pending.text}` : item.kind;
+                });
+
+            const accept = (id: string) => {
+                messages.sendText.and.resolveTo(messageResponse({ _id: id, sender_id: ME }));
+                messages.recordOutgoing.and.returnValue({ ...decrypted(id, 'ok'), senderId: ME });
+            };
+            const append = (message: DecryptedMessage) =>
+                (store as unknown as { appendDecrypted(m: DecryptedMessage): void }).appendDecrypted(message);
+
+            it('leaves a failed row above a message that went through after it', async () => {
+                messages.sendText.and.rejectWith(new Error('offline'));
+                await store.send('lost');
+                expect(shape()).toEqual(['a', '~lost']);
+
+                accept('b');
+                await store.send('fine');
+
+                expect(shape()).toEqual(['a', '~lost', 'b']);
+            });
+
+            it('keeps several failed rows in the order they were sent, among the delivered ones', async () => {
+                messages.sendText.and.rejectWith(new Error('offline'));
+                await store.send('one');
+                accept('b');
+                await store.send('ok');
+                messages.sendText.and.rejectWith(new Error('offline'));
+                await store.send('two');
+                await store.send('three');
+
+                expect(shape()).toEqual(['a', '~one', 'b', '~two', '~three']);
+            });
+
+            it('does not move a failed row when someone else writes after it', async () => {
+                messages.sendText.and.rejectWith(new Error('offline'));
+                await store.send('lost');
+
+                append(decrypted('c', 'ok'));
+
+                expect(shape()).toEqual(['a', '~lost', 'c']);
+            });
+
+            it('retry keeps the row in place when nothing newer exists, with the same time and node', async () => {
+                messages.sendText.and.rejectWith(new Error('offline'));
+                await store.send('lost');
+                const [failed] = store.pending();
+                const key = (store.conversation().at(-1) as { key: string }).key;
+
+                messages.sendText.and.rejectWith(new Error('still offline'));
+                await store.retry(failed.localId);
+
+                expect(shape()).toEqual(['a', '~lost']);
+                expect(store.pending()[0].createdAt).toBe(failed.createdAt);
+                expect((store.conversation().at(-1) as { key: string }).key).toBe(key);
+
+                accept('b');
+                await store.retry(failed.localId);
+                expect(shape()).toEqual(['a', 'b']);
+                expect((store.conversation().at(-1) as { key: string }).key).toBe(key);
+            });
+
+            it('retry goes to the end when something newer has arrived since', async () => {
+                messages.sendText.and.rejectWith(new Error('offline'));
+                await store.send('lost');
+                append(decrypted('c', 'ok'));
+                expect(shape()).toEqual(['a', '~lost', 'c']);
+
+                await store.retry(store.pending()[0].localId);
+
+                expect(shape()).toEqual(['a', 'c', '~lost']);
+            });
+
+            it('discard removes only that row', async () => {
+                messages.sendText.and.rejectWith(new Error('offline'));
+                await store.send('one');
+                accept('b');
+                await store.send('ok');
+                messages.sendText.and.rejectWith(new Error('offline'));
+                await store.send('two');
+
+                store.discardPending(store.pending()[0].localId);
+
+                expect(shape()).toEqual(['a', 'b', '~two']);
+            });
+
+            it('puts a row sent into an empty chat before whatever arrives later', () => {
+                store.messages.set([]);
+                store.pending.set([
+                    {
+                        localId: 'local-1',
+                        text: 'first',
+                        createdAt: '2026-01-01T00:00:00Z',
+                        afterId: null,
+                        seq: 0,
+                        status: 'failed',
+                        rekeyFailure: false,
+                        clientMessageId: 'c1',
+                    },
+                ]);
+                expect(shape()).toEqual(['~first']);
+
+                append(decrypted('a', 'ok'));
+                expect(shape()).toEqual(['~first', 'a']);
+            });
+
+            it('keeps a row that was sent after an in-flight one below it once that one lands', async () => {
+                let release!: () => void;
+                messages.sendText.and.callFake(
+                    () =>
+                        new Promise((resolve) => {
+                            release = () => resolve(messageResponse({ _id: 'b', sender_id: ME }));
+                        })
+                );
+                messages.recordOutgoing.and.returnValue({ ...decrypted('b', 'ok'), senderId: ME });
+                const first = store.send('first');
+                await Promise.resolve();
+                await Promise.resolve();
+                // The second send fails at once, while the first is still in flight.
+                messages.sendText.and.rejectWith(new Error('offline'));
+                for (let i = 0; i < 5; i += 1) {
+                    await Promise.resolve();
+                }
+                await store.send('second');
+                expect(shape()).toEqual(['a', '~first', '~second']);
+
+                release();
+                await first;
+
+                expect(shape()).toEqual(['a', 'b', '~second']);
+            });
+        });
+
+        describe('jumping to a message outside the loaded history (backlog 28)', () => {
+            let messages: jasmine.SpyObj<MessageService>;
+
+            beforeEach(() => {
+                messages = TestBed.inject(MessageService) as jasmine.SpyObj<MessageService>;
+                store.chats.set([chat()]);
+                store.activeChatId.set(CHAT);
+            });
+
+            const loaded = (...page: DecryptedMessage[]) =>
+                messages.loadMessages.and.resolveTo({ raw: [], messages: page });
+            const ids = () => store.messages().map((m) => m.id);
+
+            it('does not fetch what is already loaded', async () => {
+                store.messages.set([decrypted('m3', 'ok')]);
+
+                expect(await store.revealMessage('m3')).toBeTrue();
+                expect(messages.loadMessages).not.toHaveBeenCalled();
+            });
+
+            it('asks for the window around the target and merges it by id with the loaded history', async () => {
+                store.messages.set([decrypted('m3', 'ok'), decrypted('m4', 'ok')]);
+                loaded(decrypted('m1', 'ok'), decrypted('m2', 'ok'), decrypted('m3', 'ok'));
+
+                expect(await store.revealMessage('m2')).toBeTrue();
+
+                expect(messages.loadMessages.calls.mostRecent().args[4]).toBe('m2');
+                expect(ids()).toEqual(['m1', 'm2', 'm3', 'm4']);
+                expect(store.detachedFromLatest()).toBeFalse();
+            });
+
+            it('shows a disjoint window as detached and holds new arrivals back until the latest is reopened', async () => {
+                store.messages.set([decrypted('m9', 'ok')]);
+                loaded(decrypted('m1', 'ok'), decrypted('m2', 'ok'));
+
+                expect(await store.revealMessage('m1')).toBeTrue();
+
+                expect(ids()).toEqual(['m1', 'm2']);
+                expect(store.detachedFromLatest()).toBeTrue();
+
+                const incoming = (
+                    store as unknown as { onIncomingMessage(c: string, r: Record<string, unknown>): Promise<void> }
+                ).onIncomingMessage.bind(store);
+                await incoming(CHAT, messageResponse({ _id: 'm10' }) as unknown as Record<string, unknown>);
+                expect(ids()).toEqual(['m1', 'm2']);
+            });
+
+            it('toasts and resolves false when the message is gone', async () => {
+                messages.loadMessages.and.rejectWith(
+                    new HttpErrorResponse({ status: 404, error: { error_code: 'MESSAGE_NOT_FOUND' } })
+                );
+
+                expect(await store.revealMessage('gone')).toBeFalse();
+
+                expect(TestBed.inject(ToastService).toasts()[0].message).toBe('That message is no longer available');
+                expect(store.jumpLoading()).toBeFalse();
+            });
+        });
+
+        describe('own echo before the send response (backlog 14)', () => {
+            it('resolves to the row key whichever of the two arrives first', async () => {
+                sessionUser = { id: ME };
+                const messages = TestBed.inject(MessageService) as jasmine.SpyObj<MessageService>;
+                store.chats.set([chat()]);
+                store.activeChatId.set(CHAT);
+                let release!: () => void;
+                messages.sendText.and.callFake(
+                    (_chat: string, _text: string, _reply: unknown, _att: unknown, _x: unknown, id: string) =>
+                        new Promise((resolve) => {
+                            release = () =>
+                                resolve(messageResponse({ _id: 'sent', sender_id: ME, client_message_id: id }));
+                        })
+                );
+                const own = { ...decrypted('sent', 'ok'), senderId: ME };
+                messages.recordOutgoing.and.returnValue(own);
+                messages.decrypt.and.resolveTo(own);
+
+                const sending = store.send('hi');
+                await Promise.resolve();
+                await Promise.resolve();
+                const row = store.conversation().at(-1) as { kind: string; key: string };
+                expect(row.kind).toBe('pending');
+
+                // The echo wins the race.
+                const incoming = (
+                    store as unknown as {
+                        onIncomingMessage(chatId: string, raw: Record<string, unknown>): Promise<void>;
+                    }
+                ).onIncomingMessage.bind(store);
+                await incoming(CHAT, {
+                    ...messageResponse({ _id: 'sent', sender_id: ME }),
+                    client_message_id: store.pending()[0].clientMessageId,
+                });
+
+                let items = store.conversation();
+                expect(items.length).withContext('the row is swapped, not duplicated').toBe(1);
+                expect(items[0].kind).toBe('message');
+                expect((items[0] as { key: string }).key).toBe(row.key);
+
+                release();
+                await sending;
+
+                items = store.conversation();
+                expect(items.length).toBe(1);
+                expect((items[0] as { key: string }).key).toBe(row.key);
+                expect(store.pending().length).toBe(0);
+            });
         });
 
         it('shows the history floor only once there is nothing older to fetch', () => {
@@ -948,6 +1289,82 @@ describe('ChatStoreService', () => {
             expect(store.memberVerificationCode()).toBe('MEMBERSHIP_MISMATCH');
         });
 
+        describe('roster check on open', () => {
+            const OTHER = 'f0000000-0000-4000-8000-00000000000f';
+            const member = (user_id: string) => ({
+                user_id,
+                role: 'member' as const,
+                joined_at: '2026-01-01T00:00:00Z',
+            });
+            const rosterFor = (...userIds: string[]): ChatRoster => {
+                const members: RosterEntry[] = userIds.map((userId, i) => {
+                    const deviceId = `d${i}000000-0000-4000-8000-00000000000${i}`;
+                    const bundle = generateIdentity(userId, deviceId, false);
+                    return {
+                        user_id: userId,
+                        device_id: deviceId,
+                        identity_key_id: deviceId,
+                        identity_public_key: b64uEncode(bundle.identityPublic),
+                        signing_public_key: b64uEncode(bundle.signingPublic),
+                        identity_key_signature: b64uEncode(bundle.identityKeySignature),
+                        signed_prekey_public: null,
+                        signed_prekey_signature: null,
+                    };
+                });
+                return { chat_id: CHAT, current_epoch: 1, member_set_hash: computeMemberSetHash(members), members };
+            };
+            const open = () =>
+                (store as unknown as { verifyRosterOnOpen(id: string, c: Chat): Promise<void> }).verifyRosterOnOpen(
+                    CHAT,
+                    store.chats()[0]
+                );
+
+            it('raises no banner when the cached participants were stale and a refetch matches', async () => {
+                const chatApi = TestBed.inject(ChatApiService) as jasmine.SpyObj<ChatApiService>;
+                const cryptoApi = TestBed.inject(CryptoApiService) as jasmine.SpyObj<CryptoApiService>;
+                store.chats.set([chat({ chat_type: 'group', participants: [member(ME), member(PEER)] })]);
+                store.activeChatId.set(CHAT);
+                cryptoApi.getRoster.and.returnValue(of(rosterFor(ME, PEER, OTHER)));
+                chatApi.getChat.and.returnValue(
+                    of(chat({ chat_type: 'group', participants: [member(ME), member(PEER), member(OTHER)] }))
+                );
+
+                await open();
+
+                expect(chatApi.getChat).toHaveBeenCalledTimes(1);
+                expect(store.memberVerificationCode()).toBeNull();
+                expect(store.memberVerificationError()).toBeNull();
+            });
+
+            it('still fails closed when the refetched participants do not contain the roster either', async () => {
+                const chatApi = TestBed.inject(ChatApiService) as jasmine.SpyObj<ChatApiService>;
+                const cryptoApi = TestBed.inject(CryptoApiService) as jasmine.SpyObj<CryptoApiService>;
+                store.chats.set([chat({ chat_type: 'group', participants: [member(ME), member(PEER)] })]);
+                store.activeChatId.set(CHAT);
+                cryptoApi.getRoster.and.returnValue(of(rosterFor(ME, PEER, OTHER)));
+                chatApi.getChat.and.returnValue(
+                    of(chat({ chat_type: 'group', participants: [member(ME), member(PEER)] }))
+                );
+
+                await open();
+
+                expect(store.memberVerificationCode()).toBe('MEMBERSHIP_MISMATCH');
+            });
+
+            it('fails closed when the refetch itself fails', async () => {
+                const chatApi = TestBed.inject(ChatApiService) as jasmine.SpyObj<ChatApiService>;
+                const cryptoApi = TestBed.inject(CryptoApiService) as jasmine.SpyObj<CryptoApiService>;
+                store.chats.set([chat({ chat_type: 'group', participants: [member(ME), member(PEER)] })]);
+                store.activeChatId.set(CHAT);
+                cryptoApi.getRoster.and.returnValue(of(rosterFor(ME, PEER, OTHER)));
+                chatApi.getChat.and.returnValue(throwError(() => new Error('offline')));
+
+                await open();
+
+                expect(store.memberVerificationCode()).toBe('MEMBERSHIP_MISMATCH');
+            });
+        });
+
         it('lets the key store re-read a group participant list on every publish', async () => {
             const chatApi = TestBed.inject(ChatApiService) as jasmine.SpyObj<ChatApiService>;
             store.chats.set([chat({ chat_type: 'group' })]);
@@ -1164,6 +1581,51 @@ describe('ChatStoreService', () => {
             expect(idOfCall(1)).toBe(ids[1]);
         });
 
+        it('keeps a rate-limited send as a failed row with its text, counts down, and retries under the same id', async () => {
+            jasmine.clock().install();
+            jasmine.clock().mockDate(new Date());
+            try {
+                const limited = new HttpErrorResponse({
+                    status: 429,
+                    error: { error_code: 'RATE_LIMITED', details: { retry_after_seconds: 3 } },
+                });
+                messages.sendText.and.rejectWith(limited);
+                const toasts = TestBed.inject(ToastService);
+
+                await store.send('hello');
+                await store.send('hello again');
+
+                const [first] = store.pending();
+                expect(first).toEqual(
+                    jasmine.objectContaining({ status: 'failed', text: 'hello', rateLimitedUntil: jasmine.any(Number) })
+                );
+                expect(store.secondsUntilRetry(first)).toBe(3);
+                expect(toasts.toasts().length).withContext('one toast per burst').toBe(1);
+
+                jasmine.clock().tick(2000);
+                expect(store.secondsUntilRetry(first)).toBe(1);
+                jasmine.clock().tick(1000);
+                expect(store.secondsUntilRetry(first)).toBe(0);
+
+                // Retry is allowed immediately, and is the same logical message.
+                messages.sendText.and.rejectWith(new Error('offline'));
+                await store.retry(first.localId);
+                expect(messages.sendText.calls.mostRecent().args[5]).toBe(first.clientMessageId);
+            } finally {
+                jasmine.clock().uninstall();
+            }
+        });
+
+        it('toasts and sets no error when a reaction is rate limited', async () => {
+            const limited = new HttpErrorResponse({ status: 429, headers: new HttpHeaders({ 'Retry-After': '4' }) });
+            (TestBed.inject(ChatApiService).toggleReaction as jasmine.Spy).and.returnValue(throwError(() => limited));
+
+            await store.react('a', '👍');
+
+            expect(store.realtimeError()).toBeNull();
+            expect(TestBed.inject(ToastService).toasts()[0].message).toContain('try again in 4 s');
+        });
+
         it('keeps the same id when the user presses Retry on a failed send', async () => {
             messages.sendText.and.rejectWith(new Error('offline'));
             await store.send('hello', 'reply-target');
@@ -1299,6 +1761,56 @@ describe('ChatStoreService', () => {
             expect(messages.loadMessages).toHaveBeenCalledWith(CHAT, 50, undefined, keys);
         });
 
+        /**
+         * The info panel flags a roster that does not match its commitment; the chat itself must
+         * agree (banner + blocked composer) without waiting for a send to find out.
+         */
+        it('raises the member-set alarm on open when the roster does not match its commitment', async () => {
+            sessionUser = { id: ME };
+            const chatApi = TestBed.inject(ChatApiService) as jasmine.SpyObj<ChatApiService>;
+            const cryptoApi = TestBed.inject(CryptoApiService) as jasmine.SpyObj<CryptoApiService>;
+            const messages = TestBed.inject(MessageService) as jasmine.SpyObj<MessageService>;
+            chatApi.getChat.and.returnValue(of(chat()));
+            cryptoApi.getChatKeys.and.returnValue(
+                of({ current_epoch: 1, epochs: [], distributions: [] } as unknown as ChatKeys)
+            );
+            cryptoApi.getRoster.and.returnValue(
+                of({ chat_id: CHAT, epoch: 1, member_set_hash: 'not-the-hash', members: [] }) as never
+            );
+            chatApi.getPinnedMessages.and.returnValue(of([]));
+            chatApi.getReadState.and.returnValue(of([]));
+            messages.loadMessages.and.resolveTo({ raw: [], messages: [] });
+
+            store.chats.set([chat()]);
+            store.activeChatId.set(CHAT);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+
+            expect(store.memberVerificationError()).not.toBeNull();
+            expect(store.memberVerificationCode()).toBe('MEMBER_SET_MISMATCH');
+            expect(store.canSend()).toBeFalse();
+        });
+
+        it('claims nothing, and blocks nothing, when the roster cannot be fetched on open', async () => {
+            sessionUser = { id: ME };
+            const chatApi = TestBed.inject(ChatApiService) as jasmine.SpyObj<ChatApiService>;
+            const cryptoApi = TestBed.inject(CryptoApiService) as jasmine.SpyObj<CryptoApiService>;
+            const messages = TestBed.inject(MessageService) as jasmine.SpyObj<MessageService>;
+            chatApi.getChat.and.returnValue(of(chat()));
+            cryptoApi.getChatKeys.and.returnValue(
+                of({ current_epoch: 1, epochs: [], distributions: [] } as unknown as ChatKeys)
+            );
+            cryptoApi.getRoster.and.returnValue(throwError(() => new Error('offline')));
+            chatApi.getPinnedMessages.and.returnValue(of([]));
+            chatApi.getReadState.and.returnValue(of([]));
+            messages.loadMessages.and.resolveTo({ raw: [], messages: [] });
+
+            store.chats.set([chat()]);
+            store.activeChatId.set(CHAT);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+
+            expect(store.memberVerificationError()).toBeNull();
+        });
+
         /** S2: a chat opened with keys is remembered as encrypted, before anything is sent in it. */
         it('records a group opened with keys as encrypted', async () => {
             sessionUser = { id: ME };
@@ -1320,6 +1832,379 @@ describe('ChatStoreService', () => {
             await new Promise((resolve) => setTimeout(resolve, 0));
 
             expect(guard.encryptedTypeOf(CHAT)).toBe('group');
+        });
+    });
+
+    describe('opening on unread messages (backlog 47)', () => {
+        let chatApi: jasmine.SpyObj<ChatApiService>;
+        let messages: jasmine.SpyObj<MessageService>;
+        let sendRead: jasmine.Spy;
+
+        const KEYS = { current_epoch: 1, epochs: [], distributions: [] } as unknown as ChatKeys;
+        /** A 24-hex ObjectId-shaped id: these compare in history order, as the real ones do. */
+        const oid = (n: number) => n.toString(16).padStart(24, '0');
+        const peerMessage = (n: number): DecryptedMessage => ({ ...decrypted(oid(n), 'ok'), senderId: PEER });
+        const range = (from: number, to: number) =>
+            Array.from({ length: to - from + 1 }, (_, i) => peerMessage(from + i));
+        /** `loadMessages` hands back ciphertext too; the store reads `_id` from it to size the window. */
+        const page = (list: DecryptedMessage[]) => ({
+            raw: list.map((m) => messageResponse({ _id: m.id, sender_id: m.senderId })),
+            messages: list,
+        });
+        const shape = () => store.conversation().map((item) => (item.kind === 'message' ? item.message.id : item.kind));
+        const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+        async function open(unread: number, lastRead: string | null): Promise<void> {
+            store.chats.set([chat({ unread_count: unread })]);
+            chatApi.getReadState.and.returnValue(
+                of([
+                    { user_id: ME, last_read_message_id: lastRead },
+                    { user_id: PEER, last_read_message_id: null },
+                ])
+            );
+            store.activeChatId.set(CHAT);
+            await settle();
+        }
+
+        beforeEach(() => {
+            sessionUser = { id: ME };
+            chatApi = TestBed.inject(ChatApiService) as jasmine.SpyObj<ChatApiService>;
+            messages = TestBed.inject(MessageService) as jasmine.SpyObj<MessageService>;
+            const cryptoApi = TestBed.inject(CryptoApiService) as jasmine.SpyObj<CryptoApiService>;
+            chatApi.getChat.and.returnValue(of(chat()));
+            chatApi.getPinnedMessages.and.returnValue(of([]));
+            cryptoApi.getChatKeys.and.returnValue(of(KEYS));
+            cryptoApi.getRoster.and.returnValue(throwError(() => new Error('offline')));
+            sendRead = spyOn(TestBed.inject(WebSocketService), 'sendRead');
+        });
+
+        it('loads the window around the read position and puts the divider before the first unread', async () => {
+            // 80 unread after #100: the server's window is 24 older, the target and 25 newer.
+            messages.loadMessages.and.resolveTo(page(range(76, 125)));
+
+            await open(80, oid(100));
+
+            expect(messages.loadMessages).toHaveBeenCalledOnceWith(CHAT, 50, undefined, KEYS, oid(100));
+            const items = shape();
+            expect(items[items.indexOf('unread-divider') - 1]).toBe(oid(100));
+            expect(items[items.indexOf('unread-divider') + 1]).toBe(oid(101));
+            expect(store.unreadAnchorId()).toBe(oid(101));
+            expect(store.openAtUnread()).toBeTrue();
+            // 25 newer came back, the server's cap: there may be more, so the window is detached.
+            expect(store.detachedFromLatest()).toBeTrue();
+            expect(store.hasMoreHistory()).toBeTrue();
+        });
+
+        it('never marks the chat read on open', async () => {
+            messages.loadMessages.and.resolveTo(page(range(76, 125)));
+
+            await open(80, oid(100));
+
+            expect(sendRead).not.toHaveBeenCalled();
+            expect(store.chats()[0].unread_count).toBe(80);
+        });
+
+        it('opens the newest page when few are unread, still with the divider', async () => {
+            messages.loadMessages.and.resolveTo(page(range(51, 100)));
+
+            await open(3, oid(97));
+
+            expect(messages.loadMessages).toHaveBeenCalledOnceWith(CHAT, 50, undefined, KEYS);
+            expect(shape().slice(-6)).toEqual([oid(96), oid(97), 'unread-divider', oid(98), oid(99), oid(100)]);
+            expect(store.detachedFromLatest()).toBeFalse();
+            expect(sendRead).not.toHaveBeenCalled();
+        });
+
+        it('places the divider after our own messages, which are never unread', async () => {
+            const own = (n: number): DecryptedMessage => ({ ...peerMessage(n), senderId: ME });
+            messages.loadMessages.and.resolveTo(page([...range(1, 5), own(6), own(7), peerMessage(8)]));
+
+            await open(1, oid(5));
+
+            expect(shape()).toEqual([oid(1), oid(2), oid(3), oid(4), oid(5), oid(6), oid(7), 'unread-divider', oid(8)]);
+        });
+
+        it('opens a chat with nothing unread on the newest page, with no divider', async () => {
+            messages.loadMessages.and.resolveTo(page(range(51, 100)));
+
+            await open(0, oid(100));
+
+            expect(messages.loadMessages).toHaveBeenCalledOnceWith(CHAT, 50, undefined, KEYS);
+            expect(shape()).not.toContain('unread-divider');
+            expect(store.openAtUnread()).toBeFalse();
+            expect(store.detachedFromLatest()).toBeFalse();
+        });
+
+        it('counts back from the newest when the read position is gone', async () => {
+            messages.loadMessages.and.callFake(async (...args: unknown[]) => {
+                if (args[4] !== undefined) {
+                    throw new HttpErrorResponse({ status: 404, error: { error_code: 'MESSAGE_NOT_FOUND' } });
+                }
+                // The history was cleared below #61, taking the read position with it.
+                return page(range(61, 100));
+            });
+
+            await open(30, oid(10));
+
+            // Counted back from the newest instead: 30 unread start at #71.
+            expect(store.unreadAnchorId()).toBe(oid(71));
+            expect(store.detachedFromLatest()).toBeFalse();
+        });
+
+        it('pages back to find the start when there is no read position at all', async () => {
+            messages.loadMessages.and.callFake(async (...args: unknown[]) =>
+                args[2] === undefined ? page(range(51, 100)) : page(range(1, 50))
+            );
+
+            await open(70, null);
+
+            expect(messages.loadMessages.calls.mostRecent().args[2]).toBe(oid(51));
+            expect(store.messages().length).toBe(100);
+            expect(store.unreadAnchorId()).toBe(oid(31));
+        });
+
+        it('decides from the read position on a cold deep link, before the list has a count', async () => {
+            store.chats.set([]);
+            chatApi.getReadState.and.returnValue(of([{ user_id: ME, last_read_message_id: oid(97) }]));
+            messages.loadMessages.and.resolveTo(page(range(51, 100)));
+
+            store.activeChatId.set(CHAT);
+            await settle();
+
+            expect(store.unreadAnchorId()).toBe(oid(98));
+            expect(store.openAtUnread()).toBeTrue();
+            expect(sendRead).not.toHaveBeenCalled();
+        });
+
+        it('waits for a chat list already in flight to learn how much is unread', async () => {
+            const list = new Subject<Chat[]>();
+            chatApi.getChats.and.returnValue(list);
+            store.chats.set([]);
+            chatApi.getReadState.and.returnValue(of([{ user_id: ME, last_read_message_id: oid(100) }]));
+            messages.loadMessages.and.resolveTo(page(range(76, 125)));
+
+            const loading = store.loadChats();
+            store.activeChatId.set(CHAT);
+            await settle();
+            expect(messages.loadMessages).not.toHaveBeenCalled();
+
+            list.next([chat({ unread_count: 80 })]);
+            list.complete();
+            await loading;
+            await settle();
+
+            expect(messages.loadMessages).toHaveBeenCalledOnceWith(CHAT, 50, undefined, KEYS, oid(100));
+            expect(store.unreadAnchorId()).toBe(oid(101));
+        });
+
+        it('writes nothing of a chat whose open was overtaken by another', async () => {
+            const OTHER_CHAT = 'd0000000-0000-4000-8000-000000000004';
+            store.chats.set([chat({ unread_count: 3 }), chat({ id: OTHER_CHAT, unread_count: 0 })]);
+            chatApi.getChat.and.callFake((chatId: string) => of(chat({ id: chatId })));
+            chatApi.getReadState.and.callFake((chatId: string) =>
+                of(chatId === CHAT ? [{ user_id: ME, last_read_message_id: oid(97) }] : [])
+            );
+            let releaseFirst!: () => void;
+            messages.loadMessages.and.callFake(async (chatId: string) => {
+                if (chatId === CHAT) {
+                    await new Promise<void>((resolve) => (releaseFirst = resolve));
+                    return page(range(51, 100));
+                }
+                return page(range(200, 210));
+            });
+
+            store.activeChatId.set(CHAT);
+            await settle();
+            store.activeChatId.set(OTHER_CHAT);
+            await settle();
+            releaseFirst();
+            await settle();
+
+            expect(store.messages()[0].id).toBe(oid(200));
+            expect(store.unreadAnchorId()).toBeNull();
+            expect(store.readState().has(ME)).toBeFalse();
+            store.markReadUpTo(oid(98));
+            expect(sendRead).not.toHaveBeenCalled();
+        });
+
+        it('sends the read mark again after a reconnect, since a frame sent while offline was lost', async () => {
+            messages.loadMessages.and.resolveTo(page(range(51, 100)));
+            await open(3, oid(97));
+            store.markReadUpTo(oid(98));
+            sendRead.calls.reset();
+            chatApi.getChats.and.returnValue(of([chat({ unread_count: 3 })]));
+
+            await store.reloadAfterGap();
+
+            expect(sendRead).toHaveBeenCalledWith(CHAT, oid(98));
+            // The list's count predates the lost frame; the open chat is recounted locally.
+            expect(store.chats()[0].unread_count).toBe(2);
+        });
+
+        describe('reading progressively', () => {
+            beforeEach(async () => {
+                messages.loadMessages.and.resolveTo(page(range(51, 100)));
+                await open(3, oid(97));
+            });
+
+            it('sends the newest seen id and recounts what is still unread', () => {
+                store.markReadUpTo(oid(98));
+
+                expect(sendRead).toHaveBeenCalledOnceWith(CHAT, oid(98));
+                expect(store.chats()[0].unread_count).toBe(2);
+            });
+
+            it('never moves the mark backwards', () => {
+                store.markReadUpTo(oid(99));
+                store.markReadUpTo(oid(98));
+                store.markReadUpTo(oid(97));
+
+                expect(sendRead).toHaveBeenCalledTimes(1);
+                expect(store.chats()[0].unread_count).toBe(1);
+            });
+
+            it('reads everything once the newest message is seen', () => {
+                store.markReadUpTo(oid(100));
+
+                expect(store.chats()[0].unread_count).toBe(0);
+            });
+
+            it('ignores an unsent row', () => {
+                store.markReadUpTo('local-1');
+
+                expect(sendRead).not.toHaveBeenCalled();
+            });
+
+            it('keeps the divider in place while the chat stays open', () => {
+                store.markReadUpTo(oid(100));
+
+                expect(shape().indexOf('unread-divider')).toBe(shape().indexOf(oid(98)) - 1);
+            });
+
+            it('counts a new message from someone else as unread rather than reading it', async () => {
+                const incoming = (
+                    store as unknown as { onIncomingMessage(c: string, r: Record<string, unknown>): Promise<void> }
+                ).onIncomingMessage.bind(store);
+                messages.decrypt.and.resolveTo(peerMessage(101));
+
+                await incoming(CHAT, messageResponse({ _id: oid(101), sender_id: PEER }) as never);
+
+                expect(store.messages().at(-1)?.id).toBe(oid(101));
+                expect(store.chats()[0].unread_count).toBe(4);
+                expect(sendRead).not.toHaveBeenCalled();
+            });
+
+            it('reopens on what is still unread, counting reads the debounce has not sent yet', async () => {
+                store.markReadUpTo(oid(98));
+                store.activeChatId.set(null);
+                await settle();
+
+                // The server still says #97: the read for #98 may be inside sendRead's debounce.
+                await open(store.chats()[0].unread_count, oid(97));
+
+                expect(store.unreadAnchorId()).toBe(oid(99));
+            });
+
+            it('opens with no divider once everything was read', async () => {
+                store.markReadUpTo(oid(100));
+                store.activeChatId.set(null);
+                await settle();
+
+                await open(store.chats()[0].unread_count, oid(100));
+
+                expect(shape()).not.toContain('unread-divider');
+            });
+        });
+
+        describe('a detached unread window', () => {
+            beforeEach(async () => {
+                messages.loadMessages.and.resolveTo(page(range(76, 125)));
+                await open(80, oid(100));
+                messages.loadMessages.calls.reset();
+            });
+
+            it('pages forward from the newest loaded message, merging by id', async () => {
+                // Around #125 with a limit of 100: up to 50 newer. 15 came back, so this is the end.
+                messages.loadMessages.and.resolveTo(page(range(76, 140)));
+
+                await store.loadNewer();
+
+                expect(messages.loadMessages).toHaveBeenCalledOnceWith(CHAT, 100, undefined, undefined, oid(125));
+                const loadedIds = store.messages().map((m) => m.id);
+                expect(loadedIds.length).toBe(new Set(loadedIds).size);
+                expect(loadedIds.at(-1)).toBe(oid(140));
+                expect(store.detachedFromLatest()).toBeFalse();
+            });
+
+            it('stays detached while the forward page is full', async () => {
+                messages.loadMessages.and.resolveTo(page(range(76, 175)));
+
+                await store.loadNewer();
+
+                expect(store.messages().at(-1)?.id).toBe(oid(175));
+                expect(store.detachedFromLatest()).toBeTrue();
+            });
+
+            it('merges arrivals held while detached when the forward pages reach the newest', async () => {
+                const incoming = (
+                    store as unknown as { onIncomingMessage(c: string, r: Record<string, unknown>): Promise<void> }
+                ).onIncomingMessage.bind(store);
+                await incoming(CHAT, messageResponse({ _id: oid(141), sender_id: PEER }) as never);
+                messages.decrypt.and.resolveTo(peerMessage(141));
+                // Fetched before #141 was written, so it does not hold it.
+                messages.loadMessages.and.resolveTo(page(range(76, 140)));
+
+                await store.loadNewer();
+
+                expect(store.messages().at(-1)?.id).toBe(oid(141));
+                expect(store.detachedFromLatest()).toBeFalse();
+            });
+
+            it('does not splice a forward page into a window a jump swapped in meanwhile', async () => {
+                let release!: () => void;
+                messages.loadMessages.and.callFake(async () => {
+                    await new Promise<void>((resolve) => (release = resolve));
+                    return page(range(76, 140));
+                });
+                const paging = store.loadNewer();
+                await Promise.resolve();
+                messages.loadMessages.and.resolveTo(page(range(1, 10)));
+                const pagingRelease = release;
+                await store.revealMessage(oid(5));
+
+                pagingRelease();
+                await paging;
+
+                expect(store.messages().map((m) => m.id)).toEqual(range(1, 10).map((m) => m.id));
+            });
+
+            it('subtracts what was read from the count, since newer messages are not loaded', () => {
+                store.markReadUpTo(oid(110));
+
+                expect(store.chats()[0].unread_count).toBe(70);
+            });
+
+            it('counts arrivals on the button without appending them to the window', async () => {
+                const incoming = (
+                    store as unknown as { onIncomingMessage(c: string, r: Record<string, unknown>): Promise<void> }
+                ).onIncomingMessage.bind(store);
+
+                await incoming(CHAT, messageResponse({ _id: oid(500), sender_id: PEER }) as never);
+
+                expect(store.chats()[0].unread_count).toBe(81);
+                expect(store.messages().at(-1)?.id).toBe(oid(125));
+            });
+
+            it('returns to the newest page, keeping the divider of this visit', async () => {
+                messages.loadMessages.and.resolveTo(page(range(151, 200)));
+
+                await store.returnToLatest();
+
+                expect(messages.loadMessages).toHaveBeenCalledOnceWith(CHAT, 50, undefined, KEYS);
+                expect(store.detachedFromLatest()).toBeFalse();
+                expect(store.openAtUnread()).toBeFalse();
+                expect(store.unreadAnchorId()).toBe(oid(101));
+            });
         });
     });
 
@@ -1466,8 +2351,7 @@ describe('ChatStoreService', () => {
         it('reports REACTION_EMOJI_LIMIT_REACHED as the per-message cap', async () => {
             chatApi.toggleReaction.and.returnValue(
                 throwError(
-                    () =>
-                        new HttpErrorResponse({ status: 409, error: { error_code: 'REACTION_EMOJI_LIMIT_REACHED' } })
+                    () => new HttpErrorResponse({ status: 409, error: { error_code: 'REACTION_EMOJI_LIMIT_REACHED' } })
                 )
             );
 
@@ -1686,7 +2570,7 @@ describe('ChatStoreService', () => {
             chatApi.markChatUnread.and.returnValue(of({ chat_id: CHAT, marked_unread: false }));
             store.chats.set([chat({ marked_unread: true })]);
 
-            await store['markRead'](CHAT, []);
+            await store['clearManualUnread'](CHAT);
 
             expect(chatApi.markChatUnread).toHaveBeenCalledWith(CHAT, false);
             expect(store.chats()[0].marked_unread).toBeFalse();
@@ -1711,6 +2595,170 @@ describe('ChatStoreService', () => {
             expect(await store.leaveChat(CHAT)).toBeTrue();
 
             expect(store.chats()).toEqual([]);
+        });
+    });
+
+    describe('archive and pinned order', () => {
+        const A = 'a-chat';
+        const B = 'b-chat';
+        const C = 'c-chat';
+        let chatApi: jasmine.SpyObj<ChatApiService>;
+        let toast: ToastService;
+        let ws: { messages: Subject<unknown> };
+
+        const pinned = (id: string, position: number) =>
+            chat({ id, is_pinned: true, pinned_at: '2026-01-01T00:00:00Z', pin_position: position });
+        const order = () =>
+            store
+                .chats()
+                .filter((c) => c.is_pinned)
+                .sort((x, y) => (x.pin_position ?? 0) - (y.pin_position ?? 0))
+                .map((c) => c.id);
+        const wsEvent = (event_type: string, chat_id: string | null, payload: Record<string, unknown>) =>
+            ws.messages.next({ event_type, chat_id, user_id: null, payload });
+
+        beforeEach(() => {
+            chatApi = TestBed.inject(ChatApiService) as jasmine.SpyObj<ChatApiService>;
+            toast = TestBed.inject(ToastService);
+            ws = TestBed.inject(WebSocketService) as unknown as { messages: Subject<unknown> };
+            store.bindRealtime();
+            chatApi.getChats.and.returnValue(of([]));
+            store.chats.set([pinned(A, 0), pinned(B, 1), pinned(C, 2), chat({ id: 'd-chat' })]);
+        });
+
+        it('groups archived chats apart and sums their unread, a manual flag counting as one', () => {
+            store.chats.set([
+                chat({ id: 'x', is_archived: true, unread_count: 3 }),
+                chat({ id: 'y', is_archived: true, unread_count: 0, marked_unread: true }),
+                chat({ id: 'z', unread_count: 9 }),
+            ]);
+
+            expect(store.archivedChats().map((c) => c.id)).toEqual(['x', 'y']);
+            expect(store.archivedUnread()).toBe(4);
+        });
+
+        it('archives optimistically, offers Undo, and undoing unarchives', async () => {
+            chatApi.archiveChat.and.returnValue(of({ chat_id: 'd-chat', is_archived: true }));
+            chatApi.unarchiveChat.and.returnValue(of({ chat_id: 'd-chat', is_archived: false }));
+
+            const pending = store.setArchived('d-chat', true);
+            expect(store.archivedChats().map((c) => c.id)).toEqual(['d-chat']);
+            await pending;
+
+            const archivedToast = toast.toasts()[0];
+            expect(archivedToast.message).toBe('Chat archived');
+            expect(archivedToast.action?.label).toBe('Undo');
+
+            toast.act(archivedToast.id);
+            expect(store.archivedChats()).toEqual([]);
+            expect(chatApi.unarchiveChat).toHaveBeenCalledWith('d-chat');
+        });
+
+        it('keeps the pin and position of a chat that is archived and brought back', async () => {
+            chatApi.archiveChat.and.returnValue(of({ chat_id: B, is_archived: true }));
+            chatApi.unarchiveChat.and.returnValue(of({ chat_id: B, is_archived: false }));
+
+            await store.setArchived(B, true);
+            await store.setArchived(B, false);
+
+            const back = store.chats().find((c) => c.id === B)!;
+            expect(back.is_pinned).toBeTrue();
+            expect(back.pin_position).toBe(1);
+        });
+
+        it('rolls an archive back, refetches and says so when the request fails', async () => {
+            chatApi.archiveChat.and.returnValue(throwError(() => new Error('boom')));
+
+            expect(await store.setArchived('d-chat', true)).toBeFalse();
+
+            expect(store.archivedChats()).toEqual([]);
+            expect(chatApi.getChats).toHaveBeenCalled();
+            expect(toast.toasts()[0].message).toContain('Could not archive');
+        });
+
+        it('applies chat_archive_changed from another device and ignores an echo of the current state', () => {
+            wsEvent('chat_archive_changed', 'd-chat', { chat_id: 'd-chat', is_archived: true });
+            expect(store.archivedChats().map((c) => c.id)).toEqual(['d-chat']);
+
+            const before = store.chats();
+            wsEvent('chat_archive_changed', 'd-chat', { chat_id: 'd-chat', is_archived: true });
+            expect(store.chats()).toBe(before);
+
+            wsEvent('chat_archive_changed', 'd-chat', { chat_id: 'd-chat', is_archived: false });
+            expect(store.archivedChats()).toEqual([]);
+        });
+
+        it('applies pin positions optimistically and sends the FULL order, archived pins in their slots', async () => {
+            store.chats.set([pinned(A, 0), { ...pinned(B, 1), is_archived: true }, pinned(C, 2)]);
+            chatApi.setPinnedOrder.and.returnValue(of({ chat_ids: [C, B, A] }));
+
+            // The user sees A, C; moving C above A must carry the hidden archived B along unchanged.
+            const pending = store.reorderPinned([C, A]);
+            expect(order()).toEqual([C, B, A]);
+            await pending;
+
+            expect(chatApi.setPinnedOrder).toHaveBeenCalledOnceWith([C, B, A]);
+        });
+
+        it('sends nothing when the order did not change', async () => {
+            await store.reorderPinned([A, B, C]);
+
+            expect(chatApi.setPinnedOrder).not.toHaveBeenCalled();
+        });
+
+        it('rolls a refused reorder back and reloads; a 409 explains the stale view', async () => {
+            chatApi.setPinnedOrder.and.returnValue(
+                throwError(() => new HttpErrorResponse({ status: 409, error: { error_code: 'PINNED_ORDER_MISMATCH' } }))
+            );
+
+            // The reload never answers here, so the order seen is the rollback itself, not a refetch.
+            chatApi.getChats.and.returnValue(new Subject());
+
+            expect(await store.reorderPinned([C, B, A])).toBeFalse();
+
+            expect(order()).toEqual([A, B, C]);
+            expect(chatApi.getChats).toHaveBeenCalled();
+            expect(toast.toasts()[0].message).toContain('changed on another device');
+        });
+
+        it('puts a new pin at the end of the block and takes the server position', async () => {
+            chatApi.pinChat.and.returnValue(
+                of({ chat_id: 'd-chat', pinned_at: '2026-02-02T00:00:00Z', pin_position: 3 })
+            );
+
+            const pending = store.setPinned('d-chat', true);
+            expect(order()).toEqual([A, B, C, 'd-chat']);
+            await pending;
+
+            expect(store.chats().find((c) => c.id === 'd-chat')!.pin_position).toBe(3);
+        });
+
+        it('replaces local order from pinned_order_changed and ignores an echo of its own state', () => {
+            wsEvent('pinned_order_changed', null, { chat_ids: [C, A, B] });
+            expect(order()).toEqual([C, A, B]);
+
+            const before = store.chats();
+            wsEvent('pinned_order_changed', null, { chat_ids: [C, A, B] });
+            expect(store.chats()).toBe(before);
+        });
+
+        it('treats a chat missing from pinned_order_changed as unpinned and refetches for an unknown one', () => {
+            wsEvent('pinned_order_changed', null, { chat_ids: [B, 'unknown'] });
+
+            expect(order()).toEqual([B]);
+            expect(chatApi.getChats).toHaveBeenCalled();
+        });
+
+        it('does not let an order echo overwrite a reorder that is still in flight', () => {
+            const reply = new Subject<{ chat_ids: string[] }>();
+            chatApi.setPinnedOrder.and.returnValue(reply);
+
+            void store.reorderPinned([C, B, A]);
+            wsEvent('pinned_order_changed', null, { chat_ids: [B, A, C] });
+
+            expect(order()).toEqual([C, B, A]);
+            reply.next({ chat_ids: [C, B, A] });
+            reply.complete();
         });
     });
 
@@ -2036,6 +3084,21 @@ describe('ChatStoreService', () => {
             expect(messages.decrypt).not.toHaveBeenCalled();
         });
 
+        it('lets a message in an archived chat raise the archived unread without bringing it back', async () => {
+            store.activeChatId.set(null);
+            store.chats.set([chat({ unread_count: 0, is_archived: true })]);
+
+            ws.messages.next({
+                event_type: 'new_message',
+                chat_id: CHAT,
+                payload: { _id: '64b000000000000000000009' },
+            });
+            await settle();
+
+            expect(store.chats()[0].is_archived).toBeTrue();
+            expect(store.archivedUnread()).toBe(1);
+        });
+
         it('does not count a replayed message twice towards unread in a closed chat', async () => {
             store.activeChatId.set(null);
             store.chats.set([chat({ unread_count: 0 })]);
@@ -2050,6 +3113,82 @@ describe('ChatStoreService', () => {
             await settle();
 
             expect(store.chats()[0].unread_count).toBe(1);
+        });
+
+        /** Our own prekey rotation makes the server open a new epoch in every chat of ours. */
+        it('re-reads the open chat keys when key_epoch_started arrives, and ignores other chats', async () => {
+            store.activeChatId.set(CHAT);
+            const refresh = spyOn(store, 'refreshKeys').and.resolveTo();
+
+            ws.messages.next({ event_type: 'key_epoch_started', chat_id: 'some-other-chat', payload: {} });
+            await settle();
+            expect(refresh).not.toHaveBeenCalled();
+
+            ws.messages.next({ event_type: 'key_epoch_started', chat_id: CHAT, payload: {} });
+            await settle();
+            expect(refresh).toHaveBeenCalledTimes(1);
+            expect(store.isRekeying()).toBeTrue();
+        });
+
+        describe('own messages and previews in a closed chat', () => {
+            const OWN_ID = '64b000000000000000000003';
+            const ownFrame = {
+                event_type: 'new_message',
+                chat_id: CHAT,
+                payload: { _id: OWN_ID, sender_id: ME },
+            };
+
+            beforeEach(() => {
+                sessionUser = { id: ME };
+                store.activeChatId.set(null);
+                store.chats.set([chat({ unread_count: 0 })]);
+            });
+
+            /** The echo of a forward made from this account must not light a badge on its own sender. */
+            it('never counts our own message as unread', async () => {
+                ws.messages.next(ownFrame);
+                await settle();
+
+                expect(store.chats()[0].unread_count).toBe(0);
+                expect(store.chats()[0].last_message?._id).toBe(OWN_ID);
+            });
+
+            it('moves the row to the top for a message from our own other device, still unread-free', async () => {
+                store.chats.set([chat({ id: 'other-chat', unread_count: 0 }), chat({ id: CHAT, unread_count: 0 })]);
+
+                ws.messages.next(ownFrame);
+                await settle();
+
+                expect(store.chats()[0].id).toBe(CHAT);
+                expect(store.chats()[0].last_message?._id).toBe(OWN_ID);
+                expect(store.chats()[0].unread_count).toBe(0);
+            });
+
+            it('still counts the peer message as unread', async () => {
+                ws.messages.next({ ...ownFrame, payload: { _id: OWN_ID, sender_id: PEER } });
+                await settle();
+
+                expect(store.chats()[0].unread_count).toBe(1);
+            });
+
+            it('shows plaintext this session already holds, without running the ratchet', async () => {
+                messages.peekOpened.and.returnValue({ ...decrypted(OWN_ID, 'ok'), text: 'fwd text' });
+
+                ws.messages.next(ownFrame);
+                await settle();
+
+                expect(store.preview(store.chats()[0])).toEqual({ text: 'fwd text', readable: true });
+                expect(messages.decrypt).not.toHaveBeenCalled();
+            });
+
+            it('keeps the sealed placeholder when nothing was opened', async () => {
+                messages.peekOpened.and.returnValue(null);
+
+                ws.messages.next(ownFrame);
+                await settle();
+
+                expect(store.preview(store.chats()[0]).readable).toBeFalse();
+            });
         });
 
         describe('poll control messages', () => {
@@ -2309,5 +3448,42 @@ describe('ChatStoreService with the real KeyStoreService', () => {
         expect(() =>
             keyStore.expectMembers(CHAT, { kind: 'group', resolve: async () => [ME, PEER, INTRUDER] })
         ).toThrowError(MembershipMismatchError);
+    });
+});
+
+describe('pinnedPreview', () => {
+    const att = (kind: string, name = 'f'): MessageAttachment =>
+        ({ url: 'k', name, size: 1, content_type: 'x/y', kind }) as MessageAttachment;
+
+    it('shows one line of text, whitespace collapsed', () => {
+        const message = { ...decrypted('a', 'ok'), text: 'one\n  two' };
+        expect(pinnedPreview(message)).toEqual({ kind: 'text', label: 'one two', attachment: null });
+    });
+
+    it('describes attachment-only messages instead of returning an empty label', () => {
+        const base = { ...decrypted('a', 'ok'), text: '' };
+        expect(pinnedPreview({ ...base, attachments: [att('sticker')] }).label).toBe('Sticker');
+        expect(pinnedPreview({ ...base, attachments: [att('image')] }).label).toBe('Photo');
+        expect(pinnedPreview({ ...base, attachments: [att('audio')] }).label).toBe('Voice message');
+        expect(pinnedPreview({ ...base, attachments: [att('file', 'cv.pdf')] }).label).toBe('cv.pdf');
+    });
+
+    it('describes a poll and a location from the decrypted content', () => {
+        const base = { ...decrypted('a', 'ok'), text: null };
+        const poll = {
+            ...base,
+            content: { kind: 'poll', poll: { question: 'Lunch?' } },
+        } as unknown as DecryptedMessage;
+        const place = {
+            ...base,
+            content: { kind: 'location', location: { label: 'Cafe' } },
+        } as unknown as DecryptedMessage;
+        expect(pinnedPreview(poll).label).toBe('Poll: Lunch?');
+        expect(pinnedPreview(place).label).toBe('Location: Cafe');
+    });
+
+    it('keeps an unreadable message apart from an open one with no text', () => {
+        expect(pinnedPreview(decrypted('a', 'no_key')).kind).toBe('unreadable');
+        expect(pinnedPreview({ ...decrypted('a', 'ok'), text: '' }).kind).toBe('empty');
     });
 });

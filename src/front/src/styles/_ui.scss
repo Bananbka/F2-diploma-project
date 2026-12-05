@@ -22,13 +22,13 @@
     }
 
     &:focus {
-        border-color: rgb(163 88 249 / 60%);
+        border-color: color-mix(in srgb, var(--accent-tint) 60%, transparent);
     }
 
     /* Driven off aria-invalid so the visual state and the announced state cannot drift apart. */
     &[aria-invalid='true'] {
         border-color: var(--danger);
-        background: rgb(239 68 68 / 6%);
+        background: color-mix(in srgb, var(--danger) 6%, transparent);
 
         &:focus {
             border-color: var(--danger);
@@ -50,6 +50,7 @@
 /* Full-width primary action. */
 @mixin button-primary {
     display: flex;
+    min-height: 2.75rem;
     align-items: center;
     justify-content: center;
     gap: 0.5rem;
@@ -90,7 +91,7 @@
         background-color 0.15s ease;
 
     &:hover:not(:disabled) {
-        background: rgb(37 37 45 / 50%);
+        background: color-mix(in srgb, var(--muted) 50%, transparent);
         color: var(--foreground);
     }
 
@@ -133,7 +134,9 @@
     align-items: center;
     justify-content: center;
     min-height: 100vh;
-    padding: 1rem;
+    min-height: 100dvh;
+    padding: max(1rem, var(--safe-top)) max(1rem, var(--safe-right)) max(1rem, var(--safe-bottom))
+        max(1rem, var(--safe-left));
     background: var(--background);
 }
 
@@ -150,7 +153,9 @@
 
     h1 {
         margin-bottom: 0.25rem;
-        font-size: 1.5rem;
+        font-family: var(--font-brand);
+        font-size: 1.25rem;
+        letter-spacing: -0.01em;
     }
 
     .subtitle {
@@ -218,7 +223,7 @@
         display: flex;
         align-items: flex-start;
         gap: 0.625rem;
-        margin-top: 1rem;
+        margin: 1rem 0;
         padding: 0.875rem;
         background: var(--surface);
         border: 1px solid var(--border);
@@ -232,6 +237,10 @@
             height: 1rem;
             margin-top: 0.125rem;
             color: var(--primary);
+        }
+
+        &:last-child {
+            margin-bottom: 0;
         }
     }
 
@@ -273,6 +282,7 @@
     display: flex;
     align-items: flex-start;
     gap: 0.75rem;
+    margin: 0 0 1rem;
     padding: 0.875rem 1rem;
     background: var(--danger-surface);
     border: 1px solid var(--danger-border);
@@ -322,25 +332,6 @@
     }
 }
 
-/* The round tinted icon tile above an auth heading. */
-@mixin auth-badge($tint: var(--primary)) {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 3rem;
-    height: 3rem;
-    margin-bottom: 1.5rem;
-    background: color-mix(in srgb, #{$tint} 15%, transparent);
-    border: 1px solid color-mix(in srgb, #{$tint} 20%, transparent);
-    border-radius: var(--radius-xl);
-    color: $tint;
-
-    lucide-icon {
-        width: 1.5rem;
-        height: 1.5rem;
-    }
-}
-
 /* Header bar shared by the full-screen secondary views. */
 @mixin screen-header {
     display: flex;
@@ -375,6 +366,7 @@
         display: flex;
         flex-direction: column;
         min-height: 100vh;
+        min-height: 100dvh;
         background: var(--background);
     }
 
@@ -432,7 +424,7 @@
         display: flex;
         align-items: flex-start;
         gap: 0.625rem;
-        margin: 1rem 0 0;
+        margin: 1rem 0;
         padding: 0.875rem;
         background: var(--surface);
         border: 1px solid var(--border);
@@ -447,6 +439,10 @@
             height: 1rem;
             margin-top: 0.125rem;
             color: var(--primary);
+        }
+
+        &:last-child {
+            margin-bottom: 0;
         }
     }
 
@@ -513,7 +509,7 @@
             }
 
             &:focus {
-                border-color: rgb(163 88 249 / 60%);
+                border-color: color-mix(in srgb, var(--accent-tint) 60%, transparent);
             }
         }
     }
@@ -532,14 +528,14 @@
         align-items: center;
         gap: 0.375rem;
         padding: 0.25rem 0.625rem;
-        background: rgb(163 88 249 / 15%);
-        border: 1px solid rgb(163 88 249 / 25%);
+        background: color-mix(in srgb, var(--accent-tint) 15%, transparent);
+        border: 1px solid color-mix(in srgb, var(--accent-tint) 25%, transparent);
         border-radius: 999px;
         color: var(--foreground);
         font-size: 0.75rem;
 
         &:hover {
-            background: rgb(163 88 249 / 25%);
+            background: color-mix(in srgb, var(--accent-tint) 25%, transparent);
         }
     }
 
@@ -561,12 +557,12 @@
         text-align: left;
 
         &:hover {
-            background: rgb(37 37 45 / 30%);
+            background: color-mix(in srgb, var(--muted) 30%, transparent);
         }
 
         &.is-selected {
-            background: rgb(163 88 249 / 10%);
-            border-color: rgb(163 88 249 / 20%);
+            background: color-mix(in srgb, var(--accent-tint) 10%, transparent);
+            border-color: color-mix(in srgb, var(--accent-tint) 20%, transparent);
         }
     }
 
@@ -595,9 +591,9 @@
         flex-shrink: 0;
         width: 1.25rem;
         height: 1.25rem;
-        border: 2px solid rgb(139 139 154 / 40%);
+        border: 2px solid color-mix(in srgb, var(--muted-foreground) 40%, transparent);
         border-radius: 50%;
-        color: #fff;
+        color: var(--primary-foreground);
 
         &.is-on {
             background: var(--primary);
@@ -619,7 +615,72 @@
     position: fixed;
     inset: 0;
     z-index: 70;
-    background: rgb(0 0 0 / 55%);
+    background: var(--mg-scrim);
+}
+
+/* Phones: the width below which a dialog stops being a floating card. 40rem = 600px at the 15px root. */
+$phone-query: '(width < 40rem)';
+
+/*
+ * A dialog on a phone: a bottom sheet (`$kind: sheet`) or the whole screen (`$kind: full`).
+ *
+ * Include it as the LAST thing in the dialog's rule, after the `modal-card` include and every declaration
+ * the component adds (Sass warns about declarations that follow a nested rule). The selector is doubled (`.dialog.dialog`) so the
+ * `max-height` / `width` a component declares for the desktop card, usually after the include, cannot
+ * win over it. The scroll area keeps the dialog's own `overflow-y`; a sticky header is the component's
+ * job (`.head { position: sticky; top: 0 }`), because only it knows where its header is.
+ *
+ * Insets: the sheet clears the home indicator through `--sheet-pad`, the dialog's own bottom padding
+ * (a dialog with `padding: 0` sets `--sheet-pad: 0px` and pads its scroll body instead); the full-screen
+ * variant also clears the notch through `--sheet-pad-top` and the sides.
+ */
+@mixin phone-sheet($kind: sheet) {
+    @media #{$phone-query} {
+        &#{&} {
+            position: fixed;
+            top: auto;
+            right: 0;
+            bottom: 0;
+            left: 0;
+            width: 100%;
+            max-width: none;
+            max-height: calc(var(--app-height, 100dvh) - var(--safe-top) - 2rem);
+            margin: 0;
+            padding-bottom: calc(var(--sheet-pad, 1rem) + var(--safe-bottom));
+            border-right: none;
+            border-bottom: none;
+            border-left: none;
+            border-radius: var(--radius-2xl) var(--radius-2xl) 0 0;
+            overscroll-behavior: contain;
+            transform: none;
+            animation: sheet-in 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+
+            @if $kind == full {
+                top: 0;
+                height: var(--app-height, 100dvh);
+                max-height: none;
+                padding-top: calc(var(--sheet-pad-top, 1rem) + var(--safe-top));
+                padding-right: var(--safe-right);
+                padding-left: var(--safe-left);
+                border-top: none;
+                border-radius: 0;
+                animation: none;
+            }
+        }
+    }
+
+    @media (width < 40rem) and (prefers-reduced-motion: reduce) {
+        &#{&} {
+            animation: none;
+        }
+    }
+}
+
+@keyframes sheet-in {
+    from {
+        transform: translateY(1.5rem);
+        opacity: 0;
+    }
 }
 
 @mixin modal-card($width: 26rem) {
@@ -636,7 +697,55 @@
     background: var(--card);
     border: 1px solid var(--border);
     border-radius: var(--radius-2xl);
-    box-shadow: 0 24px 60px rgb(0 0 0 / 60%);
+    box-shadow: 0 24px 60px rgb(0 0 0 / calc(60% * var(--mg-shadow-k, 1)));
     transform: translate(-50%, -50%);
     overflow-y: auto;
+}
+
+/*
+ * A header that stays put while the rest of a sheet or full-screen dialog scrolls under it, for a dialog
+ * that scrolls as a whole and pads itself by `$pad`: the header cancels that padding with a negative
+ * margin and puts it back inside its own box, so its background reaches the dialog's edges.
+ */
+@mixin sticky-head($pad: 1rem) {
+    @at-root {
+        @media #{$phone-query} {
+            & {
+                position: sticky;
+                top: 0;
+                z-index: 2;
+                margin: calc(-1 * #{$pad}) calc(-1 * #{$pad}) 0;
+                padding: $pad;
+                background: var(--card);
+                border-bottom: 1px solid var(--border);
+            }
+        }
+    }
+}
+
+/* Visually hidden but still announced, for a mixin context (the global .sr-only is not reachable from scoped styles). */
+@mixin sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+/* A deliberate horizontal carousel (tab strips, pack bars): no scrollbar, no scroll chaining, and the
+   edges fade out so it reads as "more this way". The element needs at least `$fade` of horizontal
+   padding so the first and last items sit clear of the fade when scrolled to either end. */
+@mixin carousel($fade: 0.5rem) {
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    mask-image: linear-gradient(90deg, transparent, #000 $fade, #000 calc(100% - #{$fade}), transparent);
+
+    &::-webkit-scrollbar {
+        display: none;
+    }
 }

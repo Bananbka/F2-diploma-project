@@ -13,6 +13,12 @@ export const MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
 
 /** Reject anything above this many pixels before it is decoded; a 50 MP photo is already far beyond need. */
 export const MAX_SOURCE_PIXELS = 50_000_000;
+/** Shortest side a source may have; anything smaller cannot make a recognisable avatar. */
+export const MIN_SOURCE_SIDE = 32;
+/** A pixel at or below this alpha counts as invisible. */
+export const BLANK_ALPHA = 10;
+/** Share of invisible pixels at which the result is treated as blank. */
+export const BLANK_RATIO = 0.98;
 export const MIN_OUTPUT_SIZE = 64;
 export const MAX_OUTPUT_SIZE = 1024;
 
@@ -83,6 +89,11 @@ export async function decodeImage(file: File): Promise<ImageBitmap> {
     if (source.width < 1 || source.height < 1) {
         throw new AvatarImageError('That image could not be read. Try a JPEG, PNG or WebP file.');
     }
+    if (Math.min(source.width, source.height) < MIN_SOURCE_SIDE) {
+        throw new AvatarImageError(
+            `That image is too small (${source.width}x${source.height}). Choose one at least ${MIN_SOURCE_SIDE}px on each side.`
+        );
+    }
     assertPixelBudget(source.width, source.height);
 
     const target = fitWithin(source.width, source.height, MAX_DECODE_SIDE);
@@ -128,6 +139,18 @@ export function paintCrop(
     ctx.setTransform(1, 0, 0, 1, 0, 0);
 }
 
+/** True when almost every pixel of the canvas is (nearly) fully transparent. */
+export function isBlankCanvas(ctx: CanvasRenderingContext2D, size: number): boolean {
+    const { data } = ctx.getImageData(0, 0, size, size);
+    let visible = 0;
+    for (let i = 3; i < data.length; i += 4) {
+        if (data[i] > BLANK_ALPHA) {
+            visible++;
+        }
+    }
+    return visible / (size * size) < 1 - BLANK_RATIO;
+}
+
 function toBlob(canvas: HTMLCanvasElement, type: string, quality?: number): Promise<Blob | null> {
     return new Promise((resolve) => canvas.toBlob(resolve, type, quality));
 }
@@ -151,6 +174,11 @@ export async function renderAvatarFile(
         throw new AvatarImageError('Your browser could not prepare the image.');
     }
     paintCrop(ctx, bitmap, state, frame, size);
+    // Partial transparency is kept as is: a logo or cut-out is a legitimate avatar, and the avatar
+    // component draws it over an opaque disc. Only a result with nothing visible is refused.
+    if (isBlankCanvas(ctx, size)) {
+        throw new AvatarImageError('That image is empty or fully transparent. Choose a different one.');
+    }
 
     let blob: Blob | null = null;
     for (const quality of [0.9, 0.8, 0.65]) {

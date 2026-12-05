@@ -22,6 +22,10 @@ class WSEventType(str, Enum):
     CHAT_DELETED = "chat_deleted"
     PARTICIPANTS_ADDED = "participants_added"
     PARTICIPANTS_REMOVED = "participants_removed"
+    # Per-user list arrangement, sent only to the acting user's own channel so their other
+    # devices stay in sync. Never visible to other members.
+    CHAT_ARCHIVE_CHANGED = "chat_archive_changed"
+    PINNED_ORDER_CHANGED = "pinned_order_changed"
     # A new key epoch opened. Clients should publish a sender key before their next send, and
     # fetch grants so they can read what others send under it.
     KEY_EPOCH_STARTED = "key_epoch_started"

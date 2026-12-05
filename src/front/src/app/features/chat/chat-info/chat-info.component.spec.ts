@@ -80,6 +80,8 @@ describe('ChatInfoComponent', () => {
     let keyChangedPeers: ReturnType<typeof signal<string[]>>;
     let memberVerificationError: ReturnType<typeof signal<string | null>>;
     let chatApi: jasmine.SpyObj<ChatApiService>;
+    let storeChats: ReturnType<typeof signal<Chat[]>>;
+    let setArchived: jasmine.Spy;
     const linkA = makeLink('link-a', 'token-a');
     const linkB = makeLink('link-b', 'token-b');
 
@@ -121,13 +123,16 @@ describe('ChatInfoComponent', () => {
         const session = { user: () => ({ id: OWNER_ID }) } as unknown as SessionService;
         keyChangedPeers = signal<string[]>([]);
         memberVerificationError = signal<string | null>(null);
+        storeChats = signal<Chat[]>([]);
+        setArchived = jasmine.createSpy('setArchived').and.resolveTo(true);
         const store = {
             keyChangedPeers,
             memberVerificationError,
-            chats: () => [],
+            chats: storeChats,
             activeChatId: { set: () => {} },
             loadChats: async () => {},
             setMuted: async () => {},
+            setArchived,
             adoptCreatedPrivateChat: () => undefined,
         } as unknown as ChatStoreService;
 
@@ -191,6 +196,39 @@ describe('ChatInfoComponent', () => {
 
             (component.members as unknown as jasmine.Spy).and.returnValue(roster('member'));
             expect(component.canRemove(row('member'))).toBeFalse();
+        });
+    });
+
+    describe('archive', () => {
+        const tile = () => {
+            fixture.componentInstance.selectTab('settings');
+            fixture.detectChanges();
+            return Array.from(
+                (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('button.tile')
+            ).find((b) => b.textContent?.includes('Archive chat'));
+        };
+
+        it('offers Archive chat on the settings tab and archives through the store', () => {
+            const button = tile()!;
+            expect(button.getAttribute('aria-pressed')).toBe('false');
+            expect(button.textContent).toContain('Not archived');
+
+            button.click();
+
+            expect(setArchived).toHaveBeenCalledOnceWith(CHAT_ID, true);
+        });
+
+        it('shows the archived state and unarchives from the same control', () => {
+            storeChats.set([{ ...CHAT, is_archived: true }]);
+            const button = tile()!;
+            fixture.detectChanges();
+
+            expect(button.getAttribute('aria-pressed')).toBe('true');
+            expect(button.textContent).toContain('Archived');
+
+            button.click();
+
+            expect(setArchived).toHaveBeenCalledOnceWith(CHAT_ID, false);
         });
     });
 
@@ -700,14 +738,16 @@ describe('ChatInfoComponent', () => {
         });
 
         /** S1: the green epoch badge is withheld while sending is blocked for a reason it cannot see. */
-        describe('the "Key epoch verified" badge', () => {
+        describe('the "Encrypted" badge', () => {
             const badge = (host: HTMLElement) => host.querySelector('.badge.is-ok');
 
             beforeEach(() => cryptoApi.getRoster.and.returnValue(of(validRoster([OWNER_ID, PEER_ID])) as never));
 
             it('shows for a roster that matches its commitment', async () => {
                 const host = await mount();
-                expect(badge(host)?.textContent).toContain('Key epoch verified');
+                expect(badge(host)?.textContent).toContain('Encrypted');
+                // It must not claim any person was verified.
+                expect(badge(host)?.textContent).not.toMatch(/verified/i);
             });
 
             it('is withheld while a verified member has a changed key', async () => {

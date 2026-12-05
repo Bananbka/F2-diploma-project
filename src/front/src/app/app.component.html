@@ -2,7 +2,9 @@
 <app-toast-host />
 <app-context-menu-host />
 <app-confirm-dialog-host />
+<app-sticker-discovery-host />
 <app-sticker-pack-viewer-host />
+<app-help-centre-host />
 @if (settings.isOpen()) {
     @if (settingsComponent(); as component) {
         <ng-container *ngComponentOutlet="component" />

@@ -154,6 +154,15 @@
     }
 }
 
+.device-notice.is-error {
+    color: var(--foreground);
+    border-left: 3px solid var(--destructive, #ef4444);
+
+    > lucide-icon {
+        color: var(--destructive, #ef4444);
+    }
+}
+
 .device-notice-button {
     padding: 0.25rem 0.625rem;
     background: none;
@@ -240,8 +249,8 @@
 
 .alarm-button {
     padding: 0.375rem 0.75rem;
-    background: rgb(239 68 68 / 20%);
-    border: 1px solid rgb(239 68 68 / 30%);
+    background: color-mix(in srgb, var(--danger) 20%, transparent);
+    border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
     border-radius: var(--radius-sm);
     color: var(--danger-strong);
     font-size: 0.75rem;
@@ -251,7 +260,7 @@
     cursor: pointer;
 
     &:hover {
-        background: rgb(239 68 68 / 30%);
+        background: color-mix(in srgb, var(--danger) 30%, transparent);
     }
 }
 
@@ -260,7 +269,7 @@
     padding: 0;
     background: none;
     border: none;
-    color: rgb(248 113 113 / 60%);
+    color: color-mix(in srgb, var(--danger) 60%, transparent);
 
     &:hover {
         color: var(--danger);
@@ -274,24 +283,25 @@
 
 /* ── Channel notice ───────────────────────────────────────────────────────────────────────── */
 
+/* An ordinary inline paragraph: as a flex row every text run and the <strong> became its own item and
+   the gaps spread the sentence apart. */
 .channel-notice {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.5rem;
+    display: block;
     flex-shrink: 0;
     margin: 0;
     padding: 0.5rem 1rem;
-    background: rgb(245 158 11 / 5%);
-    border-bottom: 1px solid rgb(245 158 11 / 12%);
+    background: color-mix(in srgb, var(--warn) 5%, transparent);
+    border-bottom: 1px solid color-mix(in srgb, var(--warn) 12%, transparent);
     color: var(--warn);
     font-size: 0.75rem;
     text-align: center;
 
     lucide-icon {
-        flex-shrink: 0;
+        display: inline-block;
         width: 0.875rem;
         height: 0.875rem;
+        margin-right: 0.375rem;
+        vertical-align: -0.1875rem;
     }
 }
 
@@ -303,7 +313,7 @@
     gap: 0.625rem;
     flex-shrink: 0;
     padding: 0.5rem 1rem;
-    background: rgb(163 88 249 / 6%);
+    background: color-mix(in srgb, var(--accent-tint) 6%, transparent);
     border-bottom: 1px solid var(--border);
     color: var(--foreground);
     font-size: 0.8125rem;
@@ -341,11 +351,17 @@
     white-space: nowrap;
 }
 
+.pinned-bar-body.is-unreadable,
+.pinned-panel-text.is-unreadable {
+    color: var(--muted-foreground);
+    font-style: italic;
+}
+
 .pinned-bar-action {
     flex-shrink: 0;
     padding: 0.25rem 0.625rem;
-    background: rgb(163 88 249 / 14%);
-    border: 1px solid rgb(163 88 249 / 30%);
+    background: color-mix(in srgb, var(--accent-tint) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent-tint) 30%, transparent);
     border-radius: var(--radius-sm);
     color: var(--primary);
     font-size: 0.75rem;
@@ -353,7 +369,7 @@
     white-space: nowrap;
 
     &:hover {
-        background: rgb(163 88 249 / 22%);
+        background: color-mix(in srgb, var(--accent-tint) 22%, transparent);
     }
 }
 
@@ -427,6 +443,122 @@
     overscroll-behavior: contain;
 }
 
+.jump-status {
+    position: absolute;
+    left: 50%;
+    bottom: 5.5rem;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.375rem 0.875rem;
+    transform: translateX(-50%);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--card);
+    color: var(--foreground);
+    font: inherit;
+    font-size: 0.75rem;
+    box-shadow: 0 2px 8px rgb(0 0 0 / calc(0.35 * var(--mg-shadow-k, 1)));
+}
+
+/* Round "to latest" button. The dock is a zero-height sticky row at the end of the list, so the
+   button rides the list's bottom edge whatever sits below it. */
+.to-latest-dock {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    height: 0;
+}
+
+.to-latest {
+    position: absolute;
+    right: 1rem;
+    bottom: 0.75rem;
+    display: grid;
+    place-items: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 50%;
+    background: var(--card);
+    color: var(--foreground);
+    cursor: pointer;
+    box-shadow: 0 2px 8px rgb(0 0 0 / calc(0.35 * var(--mg-shadow-k, 1)));
+    transition: background-color 0.15s ease;
+
+    &:hover {
+        background: var(--surface-raised);
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--link);
+        outline-offset: 2px;
+    }
+
+    lucide-icon {
+        width: 1.25rem;
+        height: 1.25rem;
+    }
+}
+
+.to-latest-count {
+    position: absolute;
+    top: -0.375rem;
+    right: -0.25rem;
+    display: grid;
+    place-items: center;
+    min-width: 1.25rem;
+    height: 1.25rem;
+    padding: 0 0.3125rem;
+    border-radius: 999px;
+    background: var(--primary);
+    color: var(--primary-foreground);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    line-height: 1;
+}
+
+.history-skeleton {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 0.5rem 1rem;
+
+    /* The opening skeleton: fills the whole pane, newest at the bottom beside the composer, the
+       overshoot clipped off the top. Neutral shapes only. */
+    &.is-fill {
+        box-sizing: border-box;
+        height: 100%;
+        justify-content: flex-end;
+        overflow: hidden;
+    }
+}
+
+/* Gives the opening skeleton's wrapper something to be 100% of. */
+.scroll > app-skeleton-region.opening-skeleton {
+    display: block;
+    height: 100%;
+}
+
+/* Same height and padding as the real header, so the swap to it does not move anything. */
+.head.is-skeleton {
+    margin: 0;
+}
+
+.head-skeleton-text {
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+}
+
+.opening {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+}
+
 .status {
     margin: 0.5rem 0;
     color: var(--chat-meta-fg, var(--muted-foreground));
@@ -483,7 +615,7 @@
     align-items: center;
     gap: 0.375rem;
     padding: 0.375rem 0.75rem;
-    background: var(--chat-overlay-bg, rgb(37 37 45 / 40%));
+    background: var(--chat-overlay-bg, color-mix(in srgb, var(--muted) 40%, transparent));
     backdrop-filter: var(--chat-overlay-blur, none);
     border: 1px solid var(--chat-chip-border, var(--border));
     border-radius: 999px;
@@ -495,6 +627,13 @@
         flex-shrink: 0;
         width: 0.75rem;
         height: 0.75rem;
+    }
+}
+
+.divider.is-unread {
+    .divider-pill {
+        color: var(--link, var(--foreground));
+        font-weight: 600;
     }
 }
 
@@ -577,7 +716,7 @@
     font-size: calc(0.75rem * var(--chat-font-scale, 1));
 
     &:hover:not(:disabled) {
-        border-color: rgb(163 88 249 / 40%);
+        border-color: color-mix(in srgb, var(--accent-tint) 40%, transparent);
     }
 
     &:disabled {
@@ -606,7 +745,7 @@
     position: fixed;
     inset: 0;
     z-index: 70;
-    background: rgb(0 0 0 / 55%);
+    background: var(--mg-scrim);
 }
 
 .picker {
@@ -620,9 +759,11 @@
     background: var(--card);
     border: 1px solid var(--border);
     border-radius: var(--radius-2xl);
-    box-shadow: 0 24px 60px rgb(0 0 0 / 60%);
+    box-shadow: 0 24px 60px rgb(0 0 0 / calc(60% * var(--mg-shadow-k, 1)));
     transform: translate(-50%, -50%);
     overflow-y: auto;
+
+    @include ui.phone-sheet;
 }
 
 .picker-title {
@@ -658,7 +799,7 @@
     text-align: left;
 
     &:hover {
-        background: rgb(163 88 249 / 12%);
+        background: color-mix(in srgb, var(--accent-tint) 12%, transparent);
     }
 }
 
@@ -673,7 +814,7 @@
 .picker-hint {
     flex-shrink: 0;
     padding: 0.0625rem 0.375rem;
-    background: rgb(163 88 249 / 15%);
+    background: color-mix(in srgb, var(--accent-tint) 15%, transparent);
     border-radius: var(--radius-sm);
     color: var(--primary);
     font-size: 0.625rem;
@@ -866,11 +1007,8 @@
     border-radius: var(--radius-2xl);
     backdrop-filter: var(--chat-overlay-blur, none);
 
-    lucide-icon {
-        width: 2.5rem;
-        height: 2.5rem;
+    .placeholder-mark {
         margin-bottom: 0.5rem;
-        color: var(--chat-meta-fg, var(--muted));
     }
 }
 
@@ -890,5 +1028,121 @@
 @media (width < 48rem) {
     .back {
         display: inline-flex;
+        margin-left: -0.25rem;
+    }
+
+    .head {
+        gap: 0.5rem;
+        padding: 0 0.5rem 0 0.75rem;
+    }
+
+    .identity-line {
+        flex-wrap: nowrap;
+        overflow: hidden;
+    }
+
+    /* Long banners (a member-set alarm) scroll in a bounded box rather than take the screen. */
+    .alarm {
+        flex-wrap: wrap;
+        max-height: 45vh;
+        max-height: calc(var(--app-height, 100dvh) * 0.45);
+        padding: 0.75rem;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+
+    .alarm-body {
+        flex-basis: calc(100% - 2rem);
+    }
+
+    .alarm-actions {
+        flex-basis: 100%;
+        justify-content: space-between;
+    }
+
+    .device-notice,
+    .selection-bar {
+        flex-wrap: wrap;
+    }
+}
+
+/* Under ~360px the channel badge keeps its first word; the full text stays for assistive technology. */
+@media (width < 24rem) {
+    .badge-more {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+}
+
+/* ── A message arriving ──────────────────────────────────────────────────────────────────────
+   Only rows the store marked live carry `.msg-live` (see `ChatStoreService.liveIds`), so history,
+   older pages, chat switches and the reconnect re-fetch never animate. The class stays on the node
+   for good: a finished animation does not replay, and the pending -> delivered swap keeps the same
+   node, so there is no second run. Transform and opacity only, so it never triggers layout.
+
+   The origin sits on the bubble's own side: the row is full width with 1rem of padding. */
+@keyframes msg-enter {
+    from {
+        opacity: 0;
+        transform: translateY(0.625rem) scale(0.96);
+    }
+
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+/* Springier: a sticker has no bubble to carry the slide, so it overshoots a little and settles. */
+@keyframes msg-enter-sticker {
+    0% {
+        opacity: 0;
+        transform: translateY(0.75rem) scale(0.8);
+    }
+
+    60% {
+        opacity: 1;
+        transform: translateY(0) scale(1.05);
+    }
+
+    100% {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+app-message-bubble.msg-live {
+    transform-origin: 1rem 100%;
+    animation: msg-enter 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+app-message-bubble.msg-live.msg-live-own {
+    transform-origin: calc(100% - 1rem) 100%;
+}
+
+app-message-bubble.msg-live.msg-live-sticker {
+    animation: msg-enter-sticker 0.34s cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+
+/* No movement: a short fade is all that is left of it. */
+@keyframes msg-enter-reduced {
+    from {
+        opacity: 0;
+    }
+
+    to {
+        opacity: 1;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    app-message-bubble.msg-live,
+    app-message-bubble.msg-live.msg-live-sticker {
+        animation: msg-enter-reduced 0.15s linear;
     }
 }

@@ -12,7 +12,13 @@
             </p>
 
             @if (p.anonymous) {
-                <p class="note">{{ anonymousNote }}</p>
+                <p
+                    class="note anonymous-note"
+                    [attr.title]="fullAnonymousNote"
+                >
+                    {{ anonymousNote }}
+                    <app-help-tip key="pollAnonymity" />
+                </p>
             }
 
             @if (message().isEdited) {
@@ -69,11 +75,11 @@
                 }
             </ul>
 
-            @if (p.multiple && dirty() && !t.closed) {
+            @if (p.multiple) {
                 <button
                     type="button"
                     class="action is-primary"
-                    [disabled]="!canVote()"
+                    [disabled]="!canVote() || !dirty()"
                     (click)="submitDraft()"
                 >
                     Vote
@@ -128,36 +134,6 @@
                 >
                     {{ error() }}
                 </p>
-            }
-
-            @if (canClose()) {
-                @if (confirmingClose()) {
-                    <div class="confirm">
-                        <span>Close this poll for everyone?</span>
-                        <button
-                            type="button"
-                            class="action is-danger"
-                            (click)="confirmClose()"
-                        >
-                            Close poll
-                        </button>
-                        <button
-                            type="button"
-                            class="action"
-                            (click)="cancelClose()"
-                        >
-                            Keep open
-                        </button>
-                    </div>
-                } @else {
-                    <button
-                        type="button"
-                        class="action"
-                        (click)="askClose()"
-                    >
-                        Close poll
-                    </button>
-                }
             }
         </div>
     }

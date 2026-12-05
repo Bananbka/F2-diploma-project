@@ -29,18 +29,19 @@ export const DEFAULT_VIEWS: readonly DefaultView[] = [
     { id: 'contacts', chatView: null, label: 'Contacts', description: 'People you have saved.', icon: BookUser },
 ];
 
-/** Whether a view may be hidden: Contacts always, a chat view only while another chat view stays visible. */
+/** Whether a view may be hidden: Contacts and any chat view except All chats, which always stays. */
 export function canHideView(hidden: readonly HiddenViewId[], id: HiddenViewId): boolean {
-    if (id === 'contacts') {
-        return true;
-    }
-    const visibleChatViews = DEFAULT_VIEWS.filter((v) => v.chatView && !hidden.includes(v.id));
-    return visibleChatViews.length > 1 || hidden.includes(id);
+    return id !== 'all' || hidden.includes(id);
 }
 
-/** The first chat view that is not hidden (there is always one). */
-export function firstVisibleChatView(hidden: readonly HiddenViewId[]): SystemViewId {
-    return DEFAULT_VIEWS.find((v) => v.chatView && !hidden.includes(v.id))?.chatView ?? 'all';
+/** The view the sidebar falls back to when the selected one is unavailable: always All chats. */
+export function firstVisibleChatView(): SystemViewId {
+    return 'all';
+}
+
+/** True when any built-in view besides "All chats" (Contacts included) is still shown. */
+export function hasSwitchableViews(hidden: readonly HiddenViewId[]): boolean {
+    return DEFAULT_VIEWS.some((v) => v.id !== 'all' && !hidden.includes(v.id));
 }
 
 /** True when the selected view is a built-in one that the user has hidden. */

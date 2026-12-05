@@ -14,8 +14,10 @@
 }
 
 .avatar-picker {
-    position: relative;
     display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.5rem;
     cursor: pointer;
 
     &:hover .avatar-overlay,
@@ -23,10 +25,45 @@
         opacity: 1;
     }
 
-    &:focus-within {
-        outline: 2px solid var(--primary);
+    &:hover .avatar-action {
+        text-decoration: underline;
+    }
+
+    &:focus-within .avatar-frame {
+        outline: 2px solid var(--link);
         outline-offset: 3px;
         border-radius: 50%;
+    }
+}
+
+.avatar-frame {
+    position: relative;
+    display: inline-flex;
+}
+
+.avatar-action {
+    color: var(--primary);
+    font-size: 0.8125rem;
+    font-weight: 500;
+}
+
+.avatar-badge {
+    position: absolute;
+    right: -0.125rem;
+    bottom: -0.125rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    background: var(--primary);
+    border: 2px solid var(--card);
+    border-radius: 50%;
+    color: var(--primary-foreground);
+
+    lucide-icon {
+        width: 0.875rem;
+        height: 0.875rem;
     }
 }
 
@@ -64,8 +101,8 @@
 .saved {
     margin: 1rem 0 0;
     padding: 0.75rem 0.875rem;
-    background: rgb(52 211 153 / 8%);
-    border: 1px solid rgb(52 211 153 / 22%);
+    background: color-mix(in srgb, var(--ok) 8%, transparent);
+    border: 1px solid color-mix(in srgb, var(--ok) 22%, transparent);
     border-radius: var(--radius-lg);
     color: var(--ok);
     font-size: 0.8125rem;
@@ -92,7 +129,7 @@
     }
 
     &:focus-visible {
-        outline: 2px solid var(--primary);
+        outline: 2px solid var(--link);
         outline-offset: 1px;
     }
 }

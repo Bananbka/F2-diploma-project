@@ -244,11 +244,14 @@ class TokenBucket:
 
 
 # Typing and read frames are relayed to every other member, so one socket can otherwise turn a
-# flood of tiny frames into a flood of publishes. A burst of 10 then 2 per second is far above
-# what a person produces.
-RELAY_BUCKET_CAPACITY = 10
-RELAY_BUCKET_REFILL_PER_SECOND = 2
+# flood of tiny frames into a flood of publishes. Limits come from Settings (WS_TYPING_*,
+# WS_READ_*, WS_USER_FRAME_*, WS_ABUSE_*); see docs/rate-limits.md.
+#
+# Policy: excess frames are dropped silently (typing/read are best-effort, state is recovered over
+# HTTP), a throttle notice is sent at most every RELAY_THROTTLE_NOTICE_INTERVAL seconds, and only a
+# socket that keeps getting dropped (WS_ABUSE_DROP_LIMIT drops in WS_ABUSE_WINDOW s) is closed.
 RELAY_THROTTLE_NOTICE_INTERVAL = 5.0
+WS_CLOSE_RATE_ABUSE = 4429
 
 # What a client may put in `payload` for each event it can send. Anything else is dropped before
 # the frame is relayed to peers, so the field cannot be used to smuggle data to other users.
@@ -367,7 +370,10 @@ async def websocket_endpoint(
     channel_name = user_channel(user.id)
     token = websocket.cookies.get("access_token")
     watcher_task = None
-    relay_bucket = TokenBucket(RELAY_BUCKET_CAPACITY, RELAY_BUCKET_REFILL_PER_SECOND)
+    typing_bucket = TokenBucket(settings.WS_TYPING_BURST, settings.WS_TYPING_PER_SECOND)
+    read_bucket = TokenBucket(settings.WS_READ_BURST, settings.WS_READ_PER_SECOND)
+    drop_window_start = time.monotonic()
+    drops_in_window = 0
     last_throttle_notice = 0.0
 
     try:
@@ -444,8 +450,34 @@ async def websocket_endpoint(
                         k: v for k, v in ws_event.payload.items() if k in allowed_keys
                     }
 
-                    if not relay_bucket.allow():
+                    bucket = (
+                        read_bucket
+                        if ws_event.event_type == WSEventType.MESSAGE_READ.value
+                        else typing_bucket
+                    )
+                    allowed = bucket.allow()
+                    if allowed:
+                        # Ceiling across all of this user's sockets; a failure here is a drop.
+                        try:
+                            await enforce_rate_limit(
+                                redis,
+                                scope="ws-frames",
+                                identifier=str(user.id),
+                                limit=settings.WS_USER_FRAME_LIMIT,
+                                window_seconds=settings.WS_USER_FRAME_WINDOW,
+                            )
+                        except AppException:
+                            allowed = False
+
+                    if not allowed:
                         now = time.monotonic()
+                        if now - drop_window_start > settings.WS_ABUSE_WINDOW:
+                            drop_window_start = now
+                            drops_in_window = 0
+                        drops_in_window += 1
+                        if drops_in_window >= settings.WS_ABUSE_DROP_LIMIT:
+                            await websocket.close(code=WS_CLOSE_RATE_ABUSE)
+                            return
                         if now - last_throttle_notice >= RELAY_THROTTLE_NOTICE_INTERVAL:
                             last_throttle_notice = now
                             await websocket.send_text(

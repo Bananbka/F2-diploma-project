@@ -13,7 +13,7 @@
     width: 18rem;
     max-height: 18rem;
     padding: 0.625rem;
-    box-shadow: 0 4px 16px rgb(0 0 0 / 40%);
+    box-shadow: 0 4px 16px rgb(0 0 0 / calc(40% * var(--mg-shadow-k, 1)));
 
     @include ui.panel;
 }
@@ -92,7 +92,7 @@
 
         &:hover,
         &:focus-visible {
-            background: rgb(163 88 249 / 12%);
+            background: color-mix(in srgb, var(--accent-tint) 12%, transparent);
             outline: none;
         }
     }
@@ -153,7 +153,7 @@
     flex-shrink: 0;
     gap: 0.125rem;
     padding: 0.375rem 0.5rem;
-    overflow-x: auto;
+    @include ui.carousel;
     border-top: 1px solid var(--border);
 }
 
@@ -179,7 +179,7 @@
 
     &:hover,
     &:focus-visible {
-        background: rgb(163 88 249 / 12%);
+        background: color-mix(in srgb, var(--accent-tint) 12%, transparent);
         outline: none;
     }
 
@@ -191,8 +191,9 @@
 .tabs {
     display: flex;
     gap: 0.25rem;
-    overflow-x: auto;
-    padding-bottom: 0.5rem;
+    margin-inline: -0.5rem;
+    padding: 0 0.5rem 0.5rem;
+    @include ui.carousel;
 }
 
 .tab {
@@ -215,7 +216,7 @@
 
     &.is-active {
         color: var(--foreground);
-        border-color: rgb(163 88 249 / 60%);
+        border-color: color-mix(in srgb, var(--accent-tint) 60%, transparent);
     }
 }
 
@@ -240,7 +241,7 @@
 
     &:hover,
     &:focus-visible {
-        background: rgb(163 88 249 / 12%);
+        background: color-mix(in srgb, var(--accent-tint) 12%, transparent);
         outline: none;
     }
 }

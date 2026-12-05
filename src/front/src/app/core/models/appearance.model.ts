@@ -1,3 +1,6 @@
+import { normalizeBubbleColor } from './rgba-color';
+
+// `inter` is the stored key of the default family and stays so (it is persisted server-side); the default face is now Onest.
 export const FONT_FAMILIES = ['inter', 'system', 'serif', 'mono', 'rounded'] as const;
 export type AppearanceFontFamily = (typeof FONT_FAMILIES)[number];
 
@@ -10,6 +13,20 @@ export type BackgroundImageFit = 'cover' | 'contain' | 'tile';
 /** The built-in views of the rail that can be hidden. The wire names, not the client's internal ids. */
 export const HIDDEN_VIEW_IDS = ['all', 'unread', 'direct', 'groups', 'channels', 'contacts'] as const;
 export type HiddenViewId = (typeof HIDDEN_VIEW_IDS)[number];
+
+/** All chats is the home view and can never be hidden, whatever a stored document says. */
+export function sanitizeHiddenViews(raw: unknown): HiddenViewId[] {
+    if (!Array.isArray(raw)) {
+        return [];
+    }
+    return [
+        ...new Set(
+            raw.filter(
+                (v): v is HiddenViewId => v !== 'all' && (HIDDEN_VIEW_IDS as readonly string[]).includes(v as string)
+            )
+        ),
+    ];
+}
 
 export const BUBBLE_RADIUS_MIN = 0;
 export const BUBBLE_RADIUS_MAX = 28;
@@ -58,7 +75,7 @@ export interface Appearance {
     font_size: number;
     font_family: AppearanceFontFamily;
     bubble_radius: number;
-    /** Built-in rail views the user has hidden. At least one chat view (not Contacts) always stays visible. */
+    /** Built-in rail views the user has hidden. 'all' is never present. */
     hidden_views: HiddenViewId[];
     own_bubble_color: string | null;
     other_bubble_color: string | null;
@@ -94,15 +111,9 @@ export function normalizeAppearance(raw: Partial<Appearance> | null | undefined)
             image: image ? { ...DEFAULT_BACKGROUND_IMAGE, ...image } : null,
         },
         background_image_version: source.background_image_version ?? null,
-        hidden_views: Array.isArray(source.hidden_views)
-            ? [
-                  ...new Set(
-                      source.hidden_views.filter((v): v is HiddenViewId =>
-                          (HIDDEN_VIEW_IDS as readonly string[]).includes(v)
-                      )
-                  ),
-              ]
-            : [],
+        hidden_views: sanitizeHiddenViews(source.hidden_views),
+        own_bubble_color: normalizeBubbleColor(source.own_bubble_color),
+        other_bubble_color: normalizeBubbleColor(source.other_bubble_color),
         version: 1,
     };
 }
@@ -117,7 +128,7 @@ export const FONT_STACKS: Record<AppearanceFontFamily, string> = {
 };
 
 export const FONT_LABELS: Record<AppearanceFontFamily, string> = {
-    inter: 'Inter (default)',
+    inter: 'Onest (default)',
     system: 'System',
     serif: 'Serif',
     mono: 'Monospace',
@@ -133,5 +144,5 @@ export const GRADIENT_CSS: Record<AppearanceGradient, string> = {
     sunset: 'linear-gradient(135deg, #2b1030 0%, #7a2a3f 55%, #b8573a 100%)',
 };
 
-export const BUBBLE_SWATCHES: readonly string[] = ['#a358f9', '#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#ec4899'];
-export const BACKGROUND_SWATCHES: readonly string[] = ['#0a0a0c', '#111827', '#1e1b2e', '#10231c', '#2a1a1a'];
+export const BUBBLE_SWATCHES: readonly string[] = ['#7c3aed', '#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#ec4899'];
+export const BACKGROUND_SWATCHES: readonly string[] = ['#0a090d', '#111827', '#1e1b2e', '#10231c', '#2a1a1a'];

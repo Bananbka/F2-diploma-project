@@ -52,6 +52,7 @@ phonenumbers==9.0.27
 prompt_toolkit==3.0.52
 propcache==0.4.1
 pycparser==3.0
+pillow==13.0.0
 pycryptodome==3.23.0
 pydantic-settings==2.14.2
 pydantic==2.12.5

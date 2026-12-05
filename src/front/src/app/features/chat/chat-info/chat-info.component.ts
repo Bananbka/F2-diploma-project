@@ -14,6 +14,8 @@ import {
 } from '@angular/core';
 import { Router } from '@angular/router';
 import {
+    Archive,
+    ArchiveRestore,
     ArrowLeft,
     Bell,
     BellOff,
@@ -25,6 +27,7 @@ import {
     Download,
     Eraser,
     Link,
+    Lock,
     LogOut,
     LucideAngularModule,
     MessageSquare,
@@ -54,7 +57,10 @@ import { AvatarComponent } from '../../../shared/ui/avatar/avatar.component';
 import { ConfirmRequest, ConfirmService } from '../../../shared/ui/confirm-dialog/confirm.service';
 import { ContextMenuDirective, ContextMenuProvider } from '../../../shared/ui/context-menu/context-menu.directive';
 import { ContextMenuEntry } from '../../../shared/ui/context-menu/context-menu.model';
+import { HelpTipComponent } from '../../../shared/ui/help-tip/help-tip.component';
 import { SelectComponent, SelectOption } from '../../../shared/ui/select/select.component';
+import { SkeletonComponent } from '../../../shared/ui/skeleton/skeleton.component';
+import { SkeletonRegionComponent } from '../../../shared/ui/skeleton/skeleton-region.component';
 import { avatarKindFor, DELETED_USER_LABEL, safetyNumberGroups } from '../../../shared/utils/display';
 import { EncryptionPanelComponent } from '../encryption-panel/encryption-panel.component';
 import { ExportDialogComponent } from '../export-dialog/export-dialog.component';
@@ -95,7 +101,7 @@ export interface MemberRow {
 
 @Component({
     selector: 'app-chat-info',
-    imports: [
+    imports: [HelpTipComponent, SkeletonComponent, SkeletonRegionComponent, 
         SafetyNumberComponent,
         LucideAngularModule,
         AvatarComponent,
@@ -238,7 +244,7 @@ export class ChatInfoComponent {
     });
 
     /**
-     * The green "Key epoch verified" badge claims more than the commitment check: a reader takes it
+     * The "Encrypted" badge (once "Key epoch verified", which read as a person having been verified) claims more than the commitment check: a reader takes it
      * for "this chat's keys are fine". Withheld while a verified member's key changed or the send
      * path raised a membership alarm, either of which this screen's own roster check cannot see.
      */
@@ -372,6 +378,7 @@ export class ChatInfoComponent {
     readonly chevronRightIcon = ChevronRight;
     readonly shieldIcon = Shield;
     readonly shieldCheckIcon = ShieldCheck;
+    readonly lockIcon = Lock;
     readonly shieldAlertIcon = ShieldAlert;
     readonly shieldOffIcon = ShieldOff;
     readonly logOutIcon = LogOut;
@@ -390,6 +397,8 @@ export class ChatInfoComponent {
     readonly exportOpen = signal(false);
     readonly bellIcon = Bell;
     readonly bellOffIcon = BellOff;
+    readonly archiveIcon = Archive;
+    readonly unarchiveIcon = ArchiveRestore;
     readonly linkIcon = Link;
     readonly copyIcon = Copy;
 
@@ -445,6 +454,14 @@ export class ChatInfoComponent {
         const fromStore = this.store.chats().find((c) => c.id === this.chatId())?.is_muted;
         return fromStore ?? false;
     });
+
+    /** Archived for this user only; read through the store so it follows the sidebar and other devices. */
+    readonly isArchived = computed(() => this.store.chats().find((c) => c.id === this.chatId())?.is_archived === true);
+
+    /** Archive or unarchive. Per-user and silent to everyone else; the store explains a failure. */
+    async toggleArchive(): Promise<void> {
+        await this.store.setArchived(this.chatId(), !this.isArchived());
+    }
 
     constructor() {
         effect(() => void this.load(this.chatId()));

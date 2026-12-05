@@ -95,6 +95,52 @@ describe('ReactionPickerComponent', () => {
         expect(popover()!.querySelector('.expand')).not.toBeNull();
     });
 
+    describe('reaction limits', () => {
+        const disabledEmoji = () => emojiButtons('.quick .emoji').filter((b) => (b as HTMLButtonElement).disabled);
+
+        function setMine(mine: string[], present: string[] = mine): void {
+            fixture.componentRef.setInput('mine', mine);
+            fixture.componentRef.setInput('present', present);
+            fixture.detectChanges();
+        }
+
+        it('allows everything below the per-user cap and shows no hint', () => {
+            setMine(['👍', '🔥']);
+            expect(disabledEmoji().length).toBe(0);
+            expect(popover()!.querySelector('.limit-hint')).toBeNull();
+        });
+
+        it('at the cap disables every emoji I do not already have, with the reason', () => {
+            setMine(['👍', '🔥', '❤️']);
+            const blocked = disabledEmoji();
+            expect(blocked.length).toBeGreaterThan(0);
+            expect(blocked.every((b) => !b.classList.contains('is-mine'))).toBeTrue();
+            expect(blocked[0].getAttribute('title')).toContain('at most 3 reactions');
+            expect(popover()!.querySelector('.limit-hint')?.textContent).toContain('at most 3 reactions');
+        });
+
+        it('at the cap still lets me take one of mine back', () => {
+            setMine(['👍', '🔥', '❤️']);
+            const mine = emojiButtons('.quick .emoji').find((b) => b.classList.contains('is-mine')) as HTMLButtonElement;
+            expect(mine.disabled).toBeFalse();
+            mine.click();
+            expect(picked).toEqual([mine.dataset['emoji']!]);
+        });
+
+        it('does not emit a pick the cap forbids, whichever surface it came from', () => {
+            setMine(['👍', '🔥', '❤️']);
+            fixture.componentInstance.pick('🥰');
+            expect(picked).toEqual([]);
+        });
+
+        it('blocks a new emoji once the message has 20 distinct ones, but not an existing one', () => {
+            const present = Array.from({ length: 20 }, (_, i) => String.fromCodePoint(0x1f600 + i));
+            setMine([], present);
+            expect(fixture.componentInstance.blockedReason('🥰')).toContain('20 different reactions');
+            expect(fixture.componentInstance.blockedReason(present[0])).toBeNull();
+        });
+    });
+
     it('keeps my own reaction highlighted', () => {
         const mine = emojiButtons('.quick .emoji').filter((b) => b.classList.contains('is-mine'));
         expect(mine.length).toBe(1);

@@ -46,29 +46,52 @@ export class SettingsService {
     readonly activeTab = signal<SettingsTab | null>(null);
     readonly isOpen = computed(() => this.activeTab() !== null);
 
+    /**
+     * Phones only: whether the section itself is on screen (true) or the list of sections (false). The
+     * wide layout shows both at once and ignores it.
+     */
+    readonly sectionOpen = signal(true);
+
     private opener: HTMLElement | null = null;
     private readonly dirtyChecks = new Set<() => boolean>();
 
-    /** Open on `tab`, remembering where focus should go back to. A no-op for the opener if already open. */
-    open(tab: SettingsTab = 'profile', opener?: HTMLElement | null): void {
+    /**
+     * Open on `tab`, remembering where focus should go back to. A no-op for the opener if already open.
+     * `listFirst` is for the plain "Settings" entry points: on a phone they land on the list of
+     * sections rather than on whichever one happens to be the default.
+     */
+    open(tab: SettingsTab = 'profile', opener?: HTMLElement | null, listFirst = false): void {
         if (!this.isOpen()) {
             const active = document.activeElement;
             this.opener = opener ?? (active instanceof HTMLElement && active !== document.body ? active : null);
+            this.sectionOpen.set(!listFirst);
             this.activeTab.set(tab);
             return;
         }
+        this.sectionOpen.set(true);
         void this.select(tab);
+    }
+
+    /** Phones: leave the section for the list of sections, asking first if it has unsaved edits. */
+    async backToList(): Promise<boolean> {
+        if (!(await this.confirmDiscard())) {
+            return false;
+        }
+        this.sectionOpen.set(false);
+        return true;
     }
 
     /** Switch tab, asking first if the one being left has unsaved edits. */
     async select(tab: SettingsTab): Promise<boolean> {
         if (this.activeTab() === tab) {
+            this.sectionOpen.set(true);
             return true;
         }
         if (!(await this.confirmDiscard())) {
             return false;
         }
         this.activeTab.set(tab);
+        this.sectionOpen.set(true);
         return true;
     }
 

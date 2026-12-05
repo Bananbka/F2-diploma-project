@@ -15,6 +15,8 @@ export type WsEventType =
     | 'chat_created'
     | 'chat_updated'
     | 'chat_deleted'
+    | 'chat_archive_changed'
+    | 'pinned_order_changed'
     | 'participants_added'
     | 'participants_removed'
     | 'key_epoch_started'
@@ -57,6 +59,17 @@ export function compareStreamIds(a: string, b: string): number {
 /** Application close code meaning "authentication failed or expired". Reconnecting cannot help. */
 export const SESSION_ENDED_CLOSE_CODE = 4401;
 
+/**
+ * Application close code meaning "you sent frames too fast for too long". Reconnecting at once would
+ * only be shed again, so the next attempt waits well beyond the server's bucket refill.
+ */
+export const RATE_LIMITED_CLOSE_CODE = 4429;
+export const RATE_LIMITED_RECONNECT_MS = 30000;
+/** Server bucket for typing is 2 frames with 1/s refill: stay at one frame per chat per second. */
+export const TYPING_MIN_INTERVAL_MS = 1000;
+/** Read receipts are coalesced: only the newest id within this window is sent. */
+export const READ_DEBOUNCE_MS = 500;
+
 const RECONNECT_BASE_MS = 1000;
 const RECONNECT_MAX_MS = 30000;
 
@@ -94,6 +107,14 @@ export class WebSocketService {
     private hasConnected = false;
 
     readonly isConnected = signal(false);
+    /** The server closed us for sending too fast and a slow reconnect is pending. Quiet by design. */
+    readonly rateLimited = signal(false);
+
+    private readonly typingState = new Map<
+        string,
+        { lastSentAt: number; wanted: boolean | null; timer: ReturnType<typeof setTimeout> | null }
+    >();
+    private readonly readTimers = new Map<string, { id: string; timer: ReturnType<typeof setTimeout> }>();
 
     constructor() {
         this.destroyRef.onDestroy(() => this.disconnect());
@@ -155,6 +176,7 @@ export class WebSocketService {
 
         socket.onopen = () => {
             this.reconnectAttempt = 0;
+            this.rateLimited.set(false);
             this.isConnected.set(true);
             if (this.hasConnected) {
                 this.reconnected$.next();
@@ -184,7 +206,9 @@ export class WebSocketService {
             }
 
             if (!this.closedByUs) {
-                this.scheduleReconnect();
+                const limited = event?.code === RATE_LIMITED_CLOSE_CODE;
+                this.rateLimited.set(limited);
+                this.scheduleReconnect(limited);
             }
         };
 
@@ -223,13 +247,16 @@ export class WebSocketService {
      * Jitter matters here: without it every client disconnected by one backend restart reconnects
      * in lockstep and the stampede knocks it over again.
      */
-    private scheduleReconnect(): void {
+    private scheduleReconnect(rateLimited = false): void {
         if (this.reconnectTimer) {
             return;
         }
 
         const backoff = Math.min(RECONNECT_BASE_MS * 2 ** this.reconnectAttempt, RECONNECT_MAX_MS);
-        const delay = backoff / 2 + Math.random() * (backoff / 2);
+        // After a 4429 never less than the long wait, whatever the attempt count says; jitter only adds.
+        const delay = rateLimited
+            ? RATE_LIMITED_RECONNECT_MS + Math.random() * (RATE_LIMITED_RECONNECT_MS / 2)
+            : backoff / 2 + Math.random() * (backoff / 2);
         this.reconnectAttempt += 1;
 
         this.reconnectTimer = setTimeout(() => {
@@ -244,16 +271,56 @@ export class WebSocketService {
         }
     }
 
+    /**
+     * At most one typing frame per chat per second. A frame that arrives sooner is not lost: the
+     * latest wanted state is sent when the interval ends, so a stop is never swallowed.
+     */
     sendTyping(chatId: string, typing: boolean): void {
+        const state = this.typingState.get(chatId) ?? { lastSentAt: 0, wanted: null, timer: null };
+        this.typingState.set(chatId, state);
+
+        const wait = TYPING_MIN_INTERVAL_MS - (Date.now() - state.lastSentAt);
+        if (wait <= 0 && !state.timer) {
+            this.emitTyping(chatId, state, typing);
+            return;
+        }
+
+        state.wanted = typing;
+        if (!state.timer) {
+            state.timer = setTimeout(
+                () => {
+                    state.timer = null;
+                    const wanted = state.wanted;
+                    state.wanted = null;
+                    if (wanted !== null) {
+                        this.emitTyping(chatId, state, wanted);
+                    }
+                },
+                Math.max(wait, 0)
+            );
+        }
+    }
+
+    private emitTyping(chatId: string, state: { lastSentAt: number }, typing: boolean): void {
+        state.lastSentAt = Date.now();
         this.send({ event_type: typing ? 'typing_start' : 'typing_stop', chat_id: chatId, payload: {} });
     }
 
+    /** Debounced per chat: a burst of arrivals sends one receipt for the newest message. */
     sendRead(chatId: string, lastReadMessageId: string): void {
-        this.send({
-            event_type: 'message_read',
-            chat_id: chatId,
-            payload: { last_read_message_id: lastReadMessageId },
-        });
+        const existing = this.readTimers.get(chatId);
+        if (existing) {
+            clearTimeout(existing.timer);
+        }
+        const timer = setTimeout(() => {
+            this.readTimers.delete(chatId);
+            this.send({
+                event_type: 'message_read',
+                chat_id: chatId,
+                payload: { last_read_message_id: lastReadMessageId },
+            });
+        }, READ_DEBOUNCE_MS);
+        this.readTimers.set(chatId, { id: lastReadMessageId, timer });
     }
 
     disconnect(): void {
@@ -265,8 +332,20 @@ export class WebSocketService {
             this.reconnectTimer = null;
         }
 
+        for (const state of this.typingState.values()) {
+            if (state.timer) {
+                clearTimeout(state.timer);
+            }
+        }
+        this.typingState.clear();
+        for (const entry of this.readTimers.values()) {
+            clearTimeout(entry.timer);
+        }
+        this.readTimers.clear();
+
         this.socket?.close();
         this.socket = null;
         this.isConnected.set(false);
+        this.rateLimited.set(false);
     }
 }

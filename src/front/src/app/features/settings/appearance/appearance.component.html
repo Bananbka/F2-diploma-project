@@ -1,4 +1,39 @@
 <section class="group">
+    <p
+        class="section"
+        id="theme-label"
+    >
+        Theme
+    </p>
+    <div
+        class="seg"
+        role="radiogroup"
+        aria-labelledby="theme-label"
+        (keydown)="onThemeKey($event)"
+    >
+        @for (t of themeOptions; track t.value) {
+            <button
+                type="button"
+                role="radio"
+                class="seg-option"
+                [attr.data-theme-mode]="t.value"
+                [attr.aria-checked]="theme.mode() === t.value"
+                [tabindex]="theme.mode() === t.value ? 0 : -1"
+                (click)="theme.setMode(t.value)"
+            >
+                <lucide-icon
+                    [img]="t.icon"
+                    [size]="16"
+                    aria-hidden="true"
+                />
+                {{ t.label }}
+            </button>
+        }
+    </div>
+    <p class="hint">System follows your device. Saved on this device only; it does not follow your account.</p>
+</section>
+
+<section class="group">
     <p class="section">Preview</p>
     <div
         class="preview"
@@ -79,7 +114,7 @@
     </div>
 
     <div class="field">
-        <span class="font-label">Font</span>
+        <span class="label">Font</span>
         <app-select
             label="Font"
             [options]="fontOptions"
@@ -110,22 +145,14 @@
             >Your messages</span
         >
         <div class="swatches">
-            <app-color-picker
-                [label]="'Your bubble colour'"
-                [color]="value().own_bubble_color"
-                [fallback]="ownPicker()"
-                [swatches]="bubbleSwatches"
-                (colorChange)="setBubble('own', $event)"
-                (cleared)="setBubble('own', null)"
-            />
             @for (c of bubbleSwatches; track c) {
                 <button
                     type="button"
                     class="swatch"
                     [style.background]="c"
                     [attr.aria-label]="'Your bubble colour ' + c"
-                    [attr.aria-pressed]="value().own_bubble_color === c"
-                    (click)="setBubble('own', c)"
+                    [attr.aria-pressed]="isSwatchOn('own', c)"
+                    (click)="pickBubble('own', c)"
                 ></button>
             }
             <button
@@ -137,6 +164,14 @@
                 Default
             </button>
         </div>
+        <app-rgba-editor
+            [label]="'Your bubble'"
+            [color]="value().own_bubble_color"
+            [fallback]="ownDefault"
+            [warning]="ownWarning()"
+            (colorChange)="setBubble('own', $event)"
+            (reset)="setBubble('own', null)"
+        />
     </div>
 
     <div
@@ -150,22 +185,14 @@
             >Their messages</span
         >
         <div class="swatches">
-            <app-color-picker
-                [label]="'Their bubble colour'"
-                [color]="value().other_bubble_color"
-                [fallback]="otherPicker()"
-                [swatches]="bubbleSwatches"
-                (colorChange)="setBubble('other', $event)"
-                (cleared)="setBubble('other', null)"
-            />
             @for (c of bubbleSwatches; track c) {
                 <button
                     type="button"
                     class="swatch"
                     [style.background]="c"
                     [attr.aria-label]="'Their bubble colour ' + c"
-                    [attr.aria-pressed]="value().other_bubble_color === c"
-                    (click)="setBubble('other', c)"
+                    [attr.aria-pressed]="isSwatchOn('other', c)"
+                    (click)="pickBubble('other', c)"
                 ></button>
             }
             <button
@@ -177,6 +204,14 @@
                 Default
             </button>
         </div>
+        <app-rgba-editor
+            [label]="'Their bubble'"
+            [color]="value().other_bubble_color"
+            [fallback]="otherDefault"
+            [warning]="otherWarning()"
+            (colorChange)="setBubble('other', $event)"
+            (reset)="setBubble('other', null)"
+        />
     </div>
 </section>
 

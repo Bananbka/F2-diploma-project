@@ -8,6 +8,7 @@ import {
     DEFAULT_APPEARANCE,
     DEFAULT_BACKGROUND_IMAGE,
     normalizeAppearance,
+    sanitizeHiddenViews,
 } from '../models/appearance.model';
 import { AppearanceApiService } from './appearance-api.service';
 import { BackgroundImageService } from './background-image.service';
@@ -32,7 +33,11 @@ function readCache(): Appearance {
 }
 
 /**
- * The signed-in user's chat appearance. The server is the source of truth; localStorage only holds
+ * The signed-in user's chat appearance. Bubble colours may carry alpha (`#rrggbbaa`), which the
+ * server's colour fields reject, so alpha is stored only here (localStorage) and is stripped from
+ * what is sent. It therefore does not follow the account to another device.
+ *
+ * The server is the source of truth; localStorage only holds
  * the last value so the first paint does not flash defaults before the GET answers.
  *
  * Edits apply immediately and are written to the server after a short pause, so dragging a slider
@@ -79,7 +84,9 @@ export class AppearanceStore {
     }
 
     update(partial: Partial<Appearance>): void {
-        this.set({ ...this._value(), ...partial, version: 1 });
+        const next = { ...this._value(), ...partial, version: 1 as const };
+        next.hidden_views = sanitizeHiddenViews(next.hidden_views);
+        this.set(next);
         this.dirty = true;
         if (this.timer) {
             clearTimeout(this.timer);

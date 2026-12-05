@@ -1,0 +1,79 @@
+<div
+    #root
+    class="account"
+>
+    <button
+        #trigger
+        type="button"
+        class="account-trigger"
+        aria-haspopup="menu"
+        [attr.aria-expanded]="menuOpen()"
+        (click)="menuOpen.set(!menuOpen())"
+    >
+        <app-avatar
+            size="sm"
+            [name]="user()?.full_name ?? 'You'"
+            [seed]="user()?.id ?? ''"
+            [imageUrl]="user()?.avatar_url ?? null"
+        />
+        <span class="sr-only">Account</span>
+    </button>
+
+    @if (menuOpen()) {
+        <div
+            class="menu"
+            role="menu"
+            (appDismissOnEscape)="close(true)"
+        >
+            <p class="menu-head">
+                <span class="menu-name">{{ user()?.full_name }}</span>
+                <span class="menu-username">&#64;{{ user()?.username }}</span>
+            </p>
+            <button
+                type="button"
+                role="menuitem"
+                class="menu-item"
+                (click)="openSettings('profile')"
+            >
+                <lucide-icon [img]="userIcon" />
+                Edit profile
+            </button>
+            <button
+                type="button"
+                role="menuitem"
+                class="menu-item"
+                (click)="openSettings('security')"
+            >
+                <lucide-icon [img]="keyIcon" />
+                Change password
+            </button>
+            <button
+                type="button"
+                role="menuitem"
+                class="menu-item"
+                (click)="openSettings('profile', true)"
+            >
+                <lucide-icon [img]="settingsIcon" />
+                Settings
+            </button>
+            <button
+                type="button"
+                role="menuitem"
+                class="menu-item"
+                (click)="openHelp()"
+            >
+                <lucide-icon [img]="helpIcon" />
+                Help
+            </button>
+            <button
+                type="button"
+                role="menuitem"
+                class="menu-item is-danger"
+                (click)="signOut()"
+            >
+                <lucide-icon [img]="logOutIcon" />
+                Sign out
+            </button>
+        </div>
+    }
+</div>

@@ -1,6 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { PollPayload } from '../../../core/models/message-payload';
+import { horizontalOverflow, mountInFrame, PHONE_WIDTHS } from '../../../testing/narrow-frame';
 import { PollDialogComponent } from './poll-dialog.component';
 
 describe('PollDialogComponent', () => {
@@ -75,4 +76,17 @@ describe('PollDialogComponent', () => {
             "Anonymous only in the interface: the server knows who voted, and other members' browsers can see it too. This app merely hides it."
         );
     });
+
+    for (const width of PHONE_WIDTHS) {
+        it(`has no horizontal overflow at ${width}px`, () => {
+            const target = TestBed.createComponent(PollDialogComponent);
+            target.detectChanges();
+            const frame = mountInFrame(target.nativeElement as HTMLElement, width);
+            try {
+                expect(horizontalOverflow(frame, target.nativeElement as HTMLElement)).toEqual([]);
+            } finally {
+                frame.dispose();
+            }
+        });
+    }
 });

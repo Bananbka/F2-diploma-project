@@ -2,8 +2,12 @@ import { NgComponentOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, effect, inject, signal, Type, untracked } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
 
+import { ThemeService } from './core/services/theme.service';
 import { ToastService } from './core/services/toast.service';
+import { ViewportService } from './core/services/viewport.service';
+import { StickerDiscoveryHostComponent } from './features/chat/stickers/sticker-discovery/sticker-discovery-host.component';
 import { StickerPackViewerHostComponent } from './features/chat/stickers/sticker-pack-dialog/sticker-pack-viewer';
+import { HelpCentreHostComponent } from './features/help/help-centre-host.component';
 import { SettingsService } from './features/settings/settings.service';
 import { SETTINGS_MODAL_LOADER } from './features/settings/settings-modal.loader';
 import { ConfirmDialogHostComponent } from './shared/ui/confirm-dialog/confirm-dialog-host.component';
@@ -18,6 +22,8 @@ import { ToastHostComponent } from './shared/ui/toast-host/toast-host.component'
         ContextMenuHostComponent,
         ConfirmDialogHostComponent,
         StickerPackViewerHostComponent,
+        StickerDiscoveryHostComponent,
+        HelpCentreHostComponent,
         NgComponentOutlet,
     ],
     templateUrl: './app.component.html',
@@ -34,6 +40,9 @@ export class AppComponent {
     private loading = false;
 
     constructor() {
+        inject(ViewportService).start();
+        // Instantiated at startup so `data-theme` and the theme-color meta follow the saved choice and the OS.
+        inject(ThemeService);
         effect(() => {
             if (this.settings.isOpen() && !this.settingsComponent()) {
                 untracked(() => void this.fetchSettings());

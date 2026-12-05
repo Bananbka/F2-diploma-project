@@ -1,8 +1,9 @@
 import {
+    Archive,
+    ArchiveRestore,
     Bell,
     BellOff,
     Eraser,
-    Folder as FolderIcon,
     FolderPlus,
     LogOut,
     Mail,
@@ -15,6 +16,7 @@ import {
 import { Chat, ParticipantRole } from '../../../core/models/chat.model';
 import { Folder } from '../../../core/services/folder-api.service';
 import { ContextMenuEntry } from '../../../shared/ui/context-menu/context-menu.model';
+import { folderIconFor } from '../folder-icons';
 
 const HOUR_MS = 3_600_000;
 
@@ -23,10 +25,14 @@ const FOREVER_YEARS = 100;
 
 export interface ChatMenuActions {
     pin(chat: Chat, pinned: boolean): void;
+    /** Archive, or (`false`) move back out of the archive. */
+    archive(chat: Chat, archived: boolean): void;
     markUnread(chat: Chat, marked: boolean): void;
     /** `null` unmutes. */
     mute(chat: Chat, until: string | null): void;
     toggleFolder(folder: Folder, chat: Chat): void;
+    /** Open the folder dialog to make a new folder that already holds this chat. */
+    createFolder(chat: Chat): void;
     clearHistory(chat: Chat): void;
     leave(chat: Chat): void;
     remove(chat: Chat): void;
@@ -99,24 +105,26 @@ export function buildChatMenu(context: ChatMenuContext): ContextMenuEntry[] {
         });
     }
 
+    // Always enabled: with no folders yet, the submenu is just "Create new folder".
+    entries.push({
+        icon: FolderPlus,
+        label: 'Add to folder',
+        children: [
+            ...folders.map((folder) => ({
+                icon: folderIconFor(folder.icon),
+                label: folder.title,
+                checked: folder.items.some((item) => item.chat_id === chat.id),
+                action: () => actions.toggleFolder(folder, chat),
+            })),
+            ...(folders.length > 0 ? [{ separator: true as const }] : []),
+            { icon: FolderPlus, label: 'Create new folder', action: () => actions.createFolder(chat) },
+        ],
+    });
+
     entries.push(
-        folders.length > 0
-            ? {
-                  icon: FolderPlus,
-                  label: 'Add to folder',
-                  children: folders.map((folder) => ({
-                      icon: FolderIcon,
-                      label: folder.title,
-                      checked: folder.items.some((item) => item.chat_id === chat.id),
-                      action: () => actions.toggleFolder(folder, chat),
-                  })),
-              }
-            : {
-                  icon: FolderPlus,
-                  label: 'Add to folder',
-                  disabled: true,
-                  disabledReason: 'You have no folders yet. Create one from the + button.',
-              }
+        chat.is_archived
+            ? { icon: ArchiveRestore, label: 'Unarchive', action: () => actions.archive(chat, false) }
+            : { icon: Archive, label: 'Archive', action: () => actions.archive(chat, true) }
     );
 
     entries.push({ separator: true });

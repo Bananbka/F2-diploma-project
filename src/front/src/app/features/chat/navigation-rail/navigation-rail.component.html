@@ -1,6 +1,6 @@
 <app-brand-mark
     class="mark"
-    [showName]="false"
+    [size]="32"
 />
 
 <nav
@@ -44,11 +44,6 @@
         </button>
     }
 
-    <hr
-        class="divider"
-        aria-hidden="true"
-    />
-
     @for (item of folderItems(); track item.key) {
         <button
             type="button"
@@ -88,7 +83,7 @@
         class="rail-button"
         title="Settings"
         data-settings-trigger
-        (click)="openSettings('profile', $event)"
+        (click)="openSettings('profile', $event, true)"
     >
         <lucide-icon [img]="settingsIcon" />
         <span class="sr-only">Settings</span>
@@ -151,12 +146,3 @@
         }
     </div>
 </div>
-
-@if (folderDialog(); as dialog) {
-    <app-folder-edit-dialog
-        [folder]="dialog.folder"
-        [focus]="dialog.focus"
-        [chats]="chats()"
-        (closed)="folderDialog.set(null)"
-    />
-}

@@ -1,11 +1,19 @@
 import { Routes } from '@angular/router';
 
 import { authGuard, guestGuard, unlockGuard } from './core/guards/session.guards';
+import { helpDeepLinkGuard } from './core/help/help.service';
+import { chatIdGuard } from './features/chat/chat-id.guard';
 import { createDialogDeepLinkGuard } from './features/chat/create-dialog.service';
 import { chatInfoDeepLinkGuard, safetyDeepLinkGuard } from './features/chat/info-dialog/info-dialog.service';
+import { stickerDiscoveryDeepLinkGuard } from './features/chat/stickers/sticker-discovery/sticker-discovery.service';
 import { settingsDeepLinkGuard } from './features/settings/settings.guard';
 
 export const routes: Routes = [
+    // Must stay first. The pathless `authGuard` parents below match an empty URL with none of their
+    // children matching it, and the router accepts that as a complete match (nothing is left over),
+    // so `/` would activate an empty parent and render a blank outlet. Redirecting the bare root
+    // before any of them can claim it is what lands `/` on the chat list.
+    { path: '', pathMatch: 'full', redirectTo: 'chats' },
     {
         path: 'register',
         canActivate: [guestGuard],
@@ -53,19 +61,14 @@ export const routes: Routes = [
             { path: 'settings', canActivate: [settingsDeepLinkGuard], data: { tab: 'profile' }, children: [] },
             { path: 'settings/:tab', canActivate: [settingsDeepLinkGuard], children: [] },
             { path: 'stickers/manage', canActivate: [settingsDeepLinkGuard], data: { tab: 'stickers' }, children: [] },
+            { path: 'stickers/discover', canActivate: [stickerDiscoveryDeepLinkGuard], children: [] },
+            { path: 'help', canActivate: [helpDeepLinkGuard], children: [] },
+            { path: 'help/:slug', canActivate: [helpDeepLinkGuard], children: [] },
         ],
     },
     // The full-screen views come before the shell route. The shell matches on an empty path, so
     // leaving them below it would rely on the router backtracking out of a parent whose children all
     // failed — which works, but is a subtle thing to depend on.
-    {
-        path: 'stickers/discover',
-        canActivate: [authGuard],
-        loadComponent: () =>
-            import('./features/chat/stickers/sticker-discovery/sticker-discovery.component').then(
-                (m) => m.StickerDiscoveryComponent
-            ),
-    },
     {
         // Dialogs over the chat shell, not pages: the guard opens the dialog and keeps the user on the
         // shell (see `createDialogDeepLinkGuard`). Nested so `authGuard` runs first.
@@ -103,8 +106,8 @@ export const routes: Routes = [
         path: '',
         canActivate: [authGuard],
         children: [
-            { path: 'chats/:chatId/info', canActivate: [chatInfoDeepLinkGuard], children: [] },
-            { path: 'chats/:chatId/safety/:userId', canActivate: [safetyDeepLinkGuard], children: [] },
+            { path: 'chats/:chatId/info', canActivate: [chatIdGuard, chatInfoDeepLinkGuard], children: [] },
+            { path: 'chats/:chatId/safety/:userId', canActivate: [chatIdGuard, safetyDeepLinkGuard], children: [] },
         ],
     },
     {
@@ -120,11 +123,16 @@ export const routes: Routes = [
             },
             {
                 path: 'chats/:chatId',
+                canActivate: [chatIdGuard],
                 loadComponent: () =>
                     import('./features/chat/chat-view/chat-view.component').then((m) => m.ChatViewComponent),
             },
-            { path: '', pathMatch: 'full', redirectTo: 'chats' },
         ],
     },
-    { path: '**', redirectTo: '' },
+    {
+        // Unguarded on purpose: a guest should see the same page, with a sign-in button, rather than
+        // be bounced to /login with the reason lost.
+        path: '**',
+        loadComponent: () => import('./features/not-found/not-found.component').then((m) => m.NotFoundComponent),
+    },
 ];

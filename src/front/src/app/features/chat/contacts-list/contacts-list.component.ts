@@ -13,6 +13,8 @@ import { AvatarComponent } from '../../../shared/ui/avatar/avatar.component';
 import { ConfirmService } from '../../../shared/ui/confirm-dialog/confirm.service';
 import { ContextMenuDirective, ContextMenuProvider } from '../../../shared/ui/context-menu/context-menu.directive';
 import { ContextMenuEntry } from '../../../shared/ui/context-menu/context-menu.model';
+import { SkeletonComponent } from '../../../shared/ui/skeleton/skeleton.component';
+import { SkeletonRegionComponent } from '../../../shared/ui/skeleton/skeleton-region.component';
 
 /** The name a contact goes by: the user's own alias if set, otherwise the account's name. */
 export function contactName(contact: Contact): string {
@@ -25,7 +27,7 @@ export function contactName(contact: Contact): string {
  */
 @Component({
     selector: 'app-contacts-list',
-    imports: [LucideAngularModule, AvatarComponent, ContextMenuDirective],
+    imports: [SkeletonComponent, SkeletonRegionComponent, LucideAngularModule, AvatarComponent, ContextMenuDirective],
     templateUrl: './contacts-list.component.html',
     styleUrl: './contacts-list.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,

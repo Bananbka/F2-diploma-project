@@ -17,7 +17,26 @@
 
 <div class="body">
     @if (loading()) {
-        <p class="muted">Computing…</p>
+        <app-skeleton-region label="Computing the safety number…">
+            <div class="compare">
+                <app-skeleton
+                    class="skeleton-qr"
+                    shape="rect"
+                    width="10rem"
+                    height="10rem"
+                />
+                <div class="digits">
+                    <div class="grid">
+                        @for (n of skeletonGroups; track n) {
+                            <app-skeleton
+                                shape="rect"
+                                height="2.25rem"
+                            />
+                        }
+                    </div>
+                </div>
+            </div>
+        </app-skeleton-region>
     } @else if (error()) {
         <p
             class="error"
@@ -69,10 +88,10 @@
             <section class="notice">
                 <lucide-icon [img]="infoIcon" />
                 <span>
-                    Compare these digits with {{ peer().name }} in person, or over a channel you already trust — not
-                    through this app. If they match, no key has been substituted and the conversation is private. If
-                    they do not, stop and do not send anything sensitive.
+                    Compare these digits with {{ peer().name }} in person or over a channel you trust, not through this
+                    app.
                 </span>
+                <app-help-tip key="safetyCompare" />
             </section>
         }
 

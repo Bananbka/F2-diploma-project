@@ -5,6 +5,8 @@ import { catchError, Observable, of, shareReplay, switchMap, throwError } from '
 
 import { AuthApiService } from '../services/auth-api.service';
 import { KeyStoreService } from '../services/key-store.service';
+import { MessageService } from '../services/message.service';
+import { SessionService } from '../services/session.service';
 import { WebSocketService } from '../services/websocket.service';
 
 /**
@@ -29,6 +31,8 @@ export const refreshInterceptor: HttpInterceptorFn = (req: HttpRequest<unknown>,
     const keyStore = inject(KeyStoreService);
     const ws = inject(WebSocketService);
     const router = inject(Router);
+    const messages = inject(MessageService);
+    const session = inject(SessionService);
 
     if (NO_RETRY.some((path) => req.url.includes(path))) {
         return next(req);
@@ -62,8 +66,15 @@ export const refreshInterceptor: HttpInterceptorFn = (req: HttpRequest<unknown>,
                         // The session is genuinely over. Drop the unlocked keys rather than leaving
                         // them in memory for a page the user can no longer use.
                         void keyStore.lock();
+                        // Retained plaintext must not outlive the keys that produced it.
+                        messages.forgetOpened();
                         ws.forgetCursor();
-                        void router.navigate(['/login']);
+                        // While the app is still working out whether anyone is signed in (the start-up
+                        // probe) a failed refresh just means "a guest". Navigating then sent a visitor
+                        // who opened /register straight to /login; the route guards place them instead.
+                        if (session.isRestored()) {
+                            void router.navigate(['/login']);
+                        }
                         return throwError(() => error);
                     }
 

@@ -1,7 +1,7 @@
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
-import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { ComponentFixture, fakeAsync, TestBed, tick } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 
 import { Chat } from '../../../core/models/chat.model';
@@ -14,7 +14,7 @@ import { SessionService } from '../../../core/services/session.service';
 import { RecordingState, VoiceRecorderService } from '../../../core/services/voice-recorder.service';
 import { SettingsService } from '../../settings/settings.service';
 import { InfoDialogService } from '../info-dialog/info-dialog.service';
-import { ChatViewComponent } from './chat-view.component';
+import { ChatViewComponent, NOTICE_MS } from './chat-view.component';
 
 const CHAT_ID = 'a0000000-0000-4000-8000-000000000001';
 const ME = 'bbbbbbbb-0000-4000-8000-000000000002';
@@ -68,6 +68,14 @@ function fakeStore() {
         activeChat: signal<Chat | null>(CHAT),
         conversation: signal<ConversationItem[]>([]),
         messagesLoading: signal(false),
+        jumpLoading: signal(false),
+        detachedFromLatest: signal(false),
+        newerLoading: signal(false),
+        openAtUnread: signal(false),
+        markReadUpTo: jasmine.createSpy('markReadUpTo'),
+        loadNewer: jasmine.createSpy('loadNewer').and.resolveTo(undefined),
+        revealMessage: jasmine.createSpy('revealMessage').and.resolveTo(true),
+        returnToLatest: jasmine.createSpy('returnToLatest').and.resolveTo(undefined),
         hasMoreHistory: signal(false),
         // Called from `onScroll()` whenever `hasMoreHistory()` is true and the user has scrolled
         // near the top. No current test flips `hasMoreHistory` and drives a scroll, but omitting
@@ -96,6 +104,7 @@ function fakeStore() {
         typingUserIds: signal<string[]>([]),
         onlineUserIds: signal<string[]>([]),
         realtimeError: signal<string | null>(null),
+        chatKeys: signal<unknown>({}),
         toggleSelected: jasmine.createSpy('toggleSelected'),
         clearSelection: jasmine.createSpy('clearSelection'),
         deleteSelected: jasmine.createSpy('deleteSelected').and.resolveTo(undefined),
@@ -112,6 +121,7 @@ function fakeStore() {
         react: jasmine.createSpy('react').and.resolveTo(undefined),
         pinMessage: jasmine.createSpy('pinMessage').and.resolveTo(undefined),
         unpinMessage: jasmine.createSpy('unpinMessage').and.resolveTo(undefined),
+        closePoll: jasmine.createSpy('closePoll').and.resolveTo(undefined),
     };
 }
 
@@ -181,12 +191,285 @@ describe('ChatViewComponent', () => {
         }).compileComponents();
     });
 
+    describe('history skeleton', () => {
+        it('shows neutral bubbles, not text, while the history decrypts, and drops them with the data', () => {
+            store.messagesLoading.set(true);
+            const host = create();
+
+            const region = host.querySelector('app-skeleton-region[aria-busy="true"]');
+            expect(region).not.toBeNull();
+            expect(region!.querySelectorAll('app-skeleton.shape-bubble').length).toBeGreaterThan(1);
+            expect(host.querySelector('app-message-bubble')).toBeNull();
+            expect(host.querySelector('.status-block')).toBeNull();
+
+            store.messagesLoading.set(false);
+            fixture.detectChanges();
+            expect(host.querySelector('.scroll app-skeleton-region')).toBeNull();
+        });
+
+        it('covers the whole pane from the bottom up, with the shapes alternating sides', async () => {
+            store.messagesLoading.set(true);
+            fixture = TestBed.createComponent(ChatViewComponent);
+            fixture.componentRef.setInput('chatId', CHAT_ID);
+            const host = fixture.nativeElement as HTMLElement;
+            host.style.cssText =
+                'display:flex;flex-direction:column;position:fixed;top:0;left:0;width:500px;height:1100px';
+            document.body.appendChild(host);
+            fixture.detectChanges();
+            await fixture.whenStable();
+            fixture.detectChanges();
+
+            const scroll = host.querySelector<HTMLElement>('.scroll')!;
+            const bubbles = Array.from(scroll.querySelectorAll<HTMLElement>('app-skeleton.shape-bubble'));
+            const rect = scroll.getBoundingClientRect();
+            const first = bubbles[0].getBoundingClientRect();
+            const last = bubbles[bubbles.length - 1].getBoundingClientRect();
+            try {
+                expect(bubbles.length).withContext('more than the fixed pattern').toBeGreaterThan(6);
+                expect(first.top)
+                    .withContext('reaches the top of the pane')
+                    .toBeLessThanOrEqual(rect.top + 40);
+                expect(rect.bottom - last.bottom)
+                    .withContext('sits on the composer')
+                    .toBeLessThan(40);
+                expect(scroll.scrollHeight)
+                    .withContext('no scrollbar from the skeleton')
+                    .toBeLessThanOrEqual(scroll.clientHeight);
+                const sides = new Set(bubbles.slice(0, 4).map((b) => b.getBoundingClientRect().left > rect.left + 20));
+                expect(sides.size).toBe(2);
+            } finally {
+                host.remove();
+            }
+        });
+
+        it('shows skeleton bubbles above the history while older messages load', () => {
+            store.hasMoreHistory.set(true);
+            store.conversation.set([{ kind: 'history-floor', key: 'floor' } as unknown as ConversationItem]);
+            store.messagesLoading.set(true);
+            const host = create();
+            expect(host.querySelector('.scroll app-skeleton-region')).not.toBeNull();
+
+            store.messagesLoading.set(false);
+            fixture.detectChanges();
+            expect(host.querySelector('.scroll app-skeleton-region')).toBeNull();
+            expect(host.textContent).toContain('Scroll up for earlier messages');
+        });
+    });
+
+    describe('Close poll menu entry', () => {
+        const poll = (closesAt: string | null) =>
+            ({
+                kind: 'poll',
+                poll: { question: 'Lunch?', options: ['a', 'b'], multiple: false, anonymous: false, closesAt },
+            }) as unknown as DecryptedMessage['content'];
+        const labels = (message: DecryptedMessage) =>
+            create() && fixture.componentInstance.buildMessageMenu(message).map((item) => item.label);
+
+        it('offers it to the author of an open poll', () => {
+            expect(
+                labels(buildMessage({ id: '65a000000000000000000001', senderId: ME, content: poll(null) }))
+            ).toContain('Close poll');
+        });
+
+        it('does not offer it to anyone else', () => {
+            expect(
+                labels(buildMessage({ id: '65a000000000000000000002', senderId: OTHER, content: poll(null) }))
+            ).not.toContain('Close poll');
+        });
+
+        it('does not offer it on a closed poll', () => {
+            const past = '2024-06-01T00:00:00Z';
+            expect(
+                labels(buildMessage({ id: '65a000000000000000000003', senderId: ME, content: poll(past) }))
+            ).not.toContain('Close poll');
+        });
+
+        it('does not offer it on a message still being sent', () => {
+            expect(labels(buildMessage({ id: 'local-1', senderId: ME, content: poll(null) }))).not.toContain(
+                'Close poll'
+            );
+        });
+    });
+
+    describe('message arrival animation', () => {
+        const row = (id: string, live: boolean, over: Partial<DecryptedMessage> = {}): ConversationItem => ({
+            kind: 'message',
+            message: buildMessage({ id, ...over }),
+            key: id,
+            live,
+        });
+        const pendingRow = (status: 'sending' | 'failed' = 'sending'): ConversationItem => ({
+            kind: 'pending',
+            pending: {
+                localId: 'local-9',
+                afterId: null,
+                seq: 0,
+                text: 'draft',
+                createdAt: '2024-01-01T00:00:00Z',
+                status,
+                rekeyFailure: false,
+                clientMessageId: 'cmid-9',
+            },
+            key: 'local-9',
+            live: true,
+        });
+
+        it('animates only rows the store marked live', () => {
+            store.conversation.set([row('m1', false), row('m2', false)]);
+            const host = create();
+            expect(host.querySelectorAll('app-message-bubble.msg-live').length).toBe(0);
+
+            store.conversation.set([row('m1', false), row('m2', false), row('m3', true)]);
+            fixture.detectChanges();
+
+            const live = host.querySelectorAll('app-message-bubble.msg-live');
+            expect(live.length).toBe(1);
+            expect(live[0].id).toBe('msg-m3');
+            expect(live[0].classList.contains('msg-live-own')).toBeFalse();
+        });
+
+        it('enters own rows from the right and stickers with their own pop', () => {
+            store.conversation.set([
+                row('m1', true, { senderId: ME }),
+                row('m2', true, {
+                    attachments: [{ kind: 'sticker', url: 'x', name: 's', mimeType: 'image/webp', size: 1 }] as never,
+                }),
+            ]);
+            const host = create();
+            const bubbles = host.querySelectorAll('app-message-bubble');
+
+            expect(bubbles[0].classList.contains('msg-live-own')).toBeTrue();
+            expect(bubbles[1].classList.contains('msg-live-sticker')).toBeTrue();
+        });
+
+        it('keeps the same DOM node when a pending row is accepted, without a second entry', () => {
+            store.conversation.set([row('m1', false), pendingRow()]);
+            const host = create();
+            const before = host.querySelectorAll('app-message-bubble')[1];
+            expect(before.getAttribute('data-delivery')).toBe('sending');
+
+            // The store hands the delivered message the pending row's key.
+            store.conversation.set([
+                row('m1', false),
+                { kind: 'message', message: buildMessage({ id: 'srv-1', senderId: ME }), key: 'local-9', live: true },
+            ]);
+            fixture.detectChanges();
+
+            const after = host.querySelectorAll('app-message-bubble')[1];
+            expect(after).toBe(before);
+            expect(after.getAttribute('data-delivery')).toBe('sent');
+            expect(host.querySelectorAll('app-message-bubble').length).toBe(2);
+        });
+
+        it('keys history and live rows in one namespace', () => {
+            const component = TestBed.createComponent(ChatViewComponent).componentInstance;
+            const history = row('x', false);
+            const live: ConversationItem = {
+                kind: 'message',
+                message: buildMessage({ id: 'srv' }),
+                key: 'x',
+                live: true,
+            };
+            expect(component.itemKey(history, 0)).toBe(component.itemKey(live, 5));
+            expect(component.itemKey(pendingRow(), 0)).toBe('m:local-9');
+        });
+
+        it('reduces the entry to a fade under prefers-reduced-motion', () => {
+            store.conversation.set([row('m1', true)]);
+            const host = create();
+            const bubble = host.querySelector('app-message-bubble') as HTMLElement;
+            const name = getComputedStyle(bubble).animationName;
+
+            if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                expect(name).toMatch(/msg-enter-reduced$/);
+            } else {
+                expect(name).toMatch(/msg-enter$/);
+            }
+        });
+    });
+
     describe('appearance custom properties', () => {
         it('paints the conversation with --chat-bg', () => {
             const host = create();
             host.style.setProperty('--chat-bg', '#102030');
 
             expect(getComputedStyle(host).backgroundColor).toBe('rgb(16, 32, 48)');
+        });
+    });
+
+    describe('transient notices (realtimeError)', () => {
+        it('renders the store notice as an alert, so a refused action is never silent', () => {
+            store.realtimeError.set('You can add at most 3 reactions to a message. Remove one of yours first.');
+            const host = create();
+
+            const notice = host.querySelector('.device-notice.is-error');
+            expect(notice?.getAttribute('role')).toBe('alert');
+            expect(notice?.textContent).toContain('at most 3 reactions');
+        });
+
+        it('renders nothing while there is no notice', () => {
+            expect(create().querySelector('.device-notice.is-error')).toBeNull();
+        });
+
+        it('is dismissible', () => {
+            store.realtimeError.set('Could not edit that message.');
+            const host = create();
+
+            (host.querySelector('.device-notice.is-error button') as HTMLButtonElement).click();
+
+            expect(store.realtimeError()).toBeNull();
+        });
+
+        it('clears itself after a few seconds', fakeAsync(() => {
+            store.realtimeError.set('Some messages could not be forwarded.');
+            create();
+            TestBed.flushEffects();
+
+            tick(NOTICE_MS - 1);
+            expect(store.realtimeError()).not.toBeNull();
+            tick(1);
+            expect(store.realtimeError()).toBeNull();
+        }));
+    });
+
+    describe('Refresh keys', () => {
+        it('is not offered in a new empty chat that has its keys', () => {
+            const host = create();
+
+            expect(host.textContent).toContain('No messages in this conversation yet.');
+            expect(host.querySelector('.status-block button.ghost')).toBeNull();
+        });
+
+        it('is offered when the chat has no keys', () => {
+            store.chatKeys.set(null);
+            const host = create();
+
+            expect(host.querySelector('.status-block button.ghost')?.textContent).toContain('Refresh keys');
+        });
+
+        it('is never offered in a channel, which has no keys to refresh', () => {
+            store.activeChat.set({ ...CHAT, chat_type: 'channel' });
+            store.chatKeys.set(null);
+
+            expect(create().querySelector('.status-block button.ghost')).toBeNull();
+        });
+    });
+
+    describe('channel composer', () => {
+        it('offers neither attach nor voice, which a signed post cannot carry', () => {
+            store.activeChat.set({ ...CHAT, chat_type: 'channel' });
+            const host = create();
+
+            expect(host.querySelector('app-composer')).not.toBeNull();
+            expect(host.querySelector('app-composer [title="Attach a file"]')).toBeNull();
+            expect(host.querySelector('app-composer .mic-trigger')).toBeNull();
+        });
+
+        it('keeps both in a group', () => {
+            const host = create();
+
+            expect(host.querySelector('app-composer [title="Attach a file"]')).not.toBeNull();
+            expect(host.querySelector('app-composer .mic-trigger')).not.toBeNull();
         });
     });
 
@@ -314,6 +597,8 @@ describe('ChatViewComponent', () => {
                     kind: 'pending',
                     pending: {
                         localId: 'local-2',
+                        afterId: null,
+                        seq: 0,
                         text: 'draft',
                         createdAt: '2024-01-01T00:00:00Z',
                         status: 'failed',
@@ -321,6 +606,8 @@ describe('ChatViewComponent', () => {
                         membershipFailure: true,
                         clientMessageId: 'cmid-2',
                     },
+                    key: 'local-2',
+                    live: true,
                 },
             ]);
             const host = create();
@@ -353,6 +640,8 @@ describe('ChatViewComponent', () => {
                     kind: 'pending',
                     pending: {
                         localId: 'local-1',
+                        afterId: null,
+                        seq: 0,
                         text: 'draft',
                         createdAt: '2024-01-01T00:00:00Z',
                         status: 'failed',
@@ -360,6 +649,8 @@ describe('ChatViewComponent', () => {
                         keyChangedFailure: true,
                         clientMessageId: 'cmid-1',
                     },
+                    key: 'local-1',
+                    live: true,
                 },
             ]);
             const host = create();
@@ -580,6 +871,8 @@ describe('ChatViewComponent', () => {
             create();
             const pending: PendingMessage = {
                 localId: 'local-1',
+                afterId: null,
+                seq: 0,
                 text: 'draft',
                 createdAt: '2024-01-01T00:00:00Z',
                 status: 'sending',
@@ -593,6 +886,342 @@ describe('ChatViewComponent', () => {
             expect(asMessage.senderVerified).toBe(true);
             expect(asMessage.senderId).toBe(ME);
             expect(asMessage.text).toBe('draft');
+        });
+
+        it('carries the attachments and reply target from the start, so a sticker never reads as empty', () => {
+            create();
+            const sticker = {
+                url: 'http://x/objects/s.webp',
+                name: 'sticker',
+                size: 1,
+                content_type: 'image/webp',
+                kind: 'sticker',
+            } as PendingMessage['attachments'] extends (infer A)[] | undefined ? A : never;
+            const asMessage = fixture.componentInstance.pendingAsMessage({
+                localId: 'local-2',
+                afterId: null,
+                seq: 0,
+                text: '',
+                createdAt: '2024-01-01T00:00:00Z',
+                status: 'sending',
+                rekeyFailure: false,
+                clientMessageId: 'cmid-2',
+                replyTo: 'orig',
+                attachments: [sticker],
+            });
+
+            expect(asMessage.attachments).toEqual([sticker]);
+            expect(asMessage.replyToId).toBe('orig');
+        });
+    });
+
+    describe('jumping to a message outside the loaded history', () => {
+        it('fetches the window, then scrolls to and highlights the target', async () => {
+            const host = create();
+            store.revealMessage.and.callFake(async (id: string) => {
+                const row = document.createElement('div');
+                row.id = `msg-${id}`;
+                row.scrollIntoView = jasmine.createSpy('scrollIntoView');
+                host.querySelector('.scroll')!.appendChild(row);
+                return true;
+            });
+
+            await fixture.componentInstance.jumpToMessage('old-1');
+
+            expect(store.revealMessage).toHaveBeenCalledWith('old-1');
+            const target = host.querySelector<HTMLElement>('#msg-old-1')!;
+            expect(target.scrollIntoView).toHaveBeenCalled();
+            expect(target.classList).toContain('is-highlighted');
+        });
+
+        it('does nothing more when the message no longer exists', async () => {
+            const host = create();
+            store.revealMessage.and.resolveTo(false);
+
+            await fixture.componentInstance.jumpToMessage('gone');
+
+            expect(host.querySelector('.is-highlighted')).toBeNull();
+        });
+
+        it('does not fetch for a message already on screen', async () => {
+            const host = create();
+            const row = document.createElement('div');
+            row.id = 'msg-here';
+            row.scrollIntoView = jasmine.createSpy('scrollIntoView');
+            host.querySelector('.scroll')!.appendChild(row);
+
+            await fixture.componentInstance.jumpToMessage('here');
+
+            expect(store.revealMessage).not.toHaveBeenCalled();
+            expect(row.scrollIntoView).toHaveBeenCalled();
+        });
+    });
+
+    describe('pinned message bar', () => {
+        const bodyOf = (host: HTMLElement) => host.querySelector('.pinned-bar-body')?.textContent?.trim();
+
+        it('shows the text of a pinned text message', () => {
+            store.pinnedMessages.set([
+                buildMessage({ id: '65a000000000000000000001', text: 'meet at nine', isPinned: true }),
+            ]);
+            const host = create();
+            expect(bodyOf(host)).toBe('meet at nine');
+        });
+
+        it('describes a pinned sticker instead of leaving the bar empty, with the sticker as thumbnail', () => {
+            store.pinnedMessages.set([
+                buildMessage({
+                    id: '65a000000000000000000002',
+                    text: '',
+                    isPinned: true,
+                    attachments: [
+                        {
+                            url: 'http://x/objects/s.webp',
+                            name: 'sticker',
+                            size: 1,
+                            content_type: 'image/webp',
+                            kind: 'sticker',
+                        },
+                    ],
+                }),
+            ]);
+            const host = create();
+            expect(bodyOf(host)).toBe('Sticker');
+            expect(host.querySelector('.pinned-bar app-pinned-thumb img')?.getAttribute('src')).toBe(
+                `${location.origin}/objects/s.webp`
+            );
+        });
+
+        it('keeps "Unreadable message" for a message we could not open, apart from an empty one', () => {
+            store.pinnedMessages.set([
+                buildMessage({ id: '65a000000000000000000003', text: null, status: 'no_key', isPinned: true }),
+            ]);
+            const host = create();
+            expect(bodyOf(host)).toBe('Unreadable message');
+            expect(host.querySelector('.pinned-bar-body.is-unreadable')).not.toBeNull();
+        });
+
+        it('says what a pinned poll is, from the decrypted content', () => {
+            store.pinnedMessages.set([
+                buildMessage({
+                    id: 'p4',
+                    text: null,
+                    isPinned: true,
+                    content: { kind: 'poll', poll: { question: 'Lunch?' } } as unknown as DecryptedMessage['content'],
+                }),
+            ]);
+            const host = create();
+            expect(bodyOf(host)).toBe('Poll: Lunch?');
+        });
+    });
+
+    describe('opening on unread messages (backlog 47)', () => {
+        const row = (id: string, live = false): ConversationItem => ({
+            kind: 'message',
+            message: buildMessage({ id, text: `message ${id}` }),
+            key: id,
+            live,
+        });
+        const id = (n: number) => `m${String(n).padStart(3, '0')}`;
+        /** 40 read rows, the unread divider as the store derives it, then `unread` more. */
+        const withDivider = (unread = 20): ConversationItem[] => [
+            ...Array.from({ length: 40 }, (_, i) => row(id(i))),
+            { kind: 'unread-divider' },
+            ...Array.from({ length: unread }, (_, i) => row(id(40 + i))),
+        ];
+        const frames = async (count = 4) => {
+            for (let i = 0; i < count; i += 1) {
+                await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+            }
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        };
+        let host: HTMLElement;
+        let reading: jasmine.Spy;
+
+        /** Rendered into the page at a real size, since this is all about scroll position and visibility. */
+        async function mount(focused = true, before?: (component: ChatViewComponent) => void): Promise<HTMLElement> {
+            fixture = TestBed.createComponent(ChatViewComponent);
+            before?.(fixture.componentInstance);
+            reading = spyOn(
+                fixture.componentInstance as unknown as { readingActive(): boolean },
+                'readingActive'
+            ).and.returnValue(focused);
+            fixture.componentRef.setInput('chatId', CHAT_ID);
+            host = fixture.nativeElement as HTMLElement;
+            host.style.cssText =
+                'display:flex;flex-direction:column;position:fixed;top:0;left:0;width:480px;height:640px';
+            document.body.appendChild(host);
+            fixture.detectChanges();
+            await frames();
+            fixture.detectChanges();
+            return host.querySelector<HTMLElement>('.scroll')!;
+        }
+
+        afterEach(() => host?.remove());
+
+        it('renders the divider as its own labelled separator', async () => {
+            store.conversation.set(withDivider());
+            await mount();
+
+            const divider = host.querySelector('.unread-divider');
+            expect(divider?.getAttribute('role')).toBe('separator');
+            expect(divider?.textContent).toContain('Unread messages');
+        });
+
+        it('lands with the divider at the top of the pane, not at the bottom', async () => {
+            store.openAtUnread.set(true);
+            store.conversation.set(withDivider());
+            const scroll = await mount();
+            // And stays there once the content has settled.
+            await frames(6);
+
+            const offset =
+                host.querySelector('.unread-divider')!.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
+            expect(offset).toBeGreaterThanOrEqual(0);
+            expect(offset).toBeLessThan(40);
+            expect(scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight).toBeGreaterThan(200);
+            // The first unread message is on screen below it.
+            const first = host.querySelector('#msg-' + id(40))!.getBoundingClientRect();
+            expect(first.top).toBeLessThan(scroll.getBoundingClientRect().bottom);
+        });
+
+        it('opens a chat without unread messages at the bottom, as before', async () => {
+            store.conversation.set(Array.from({ length: 60 }, (_, i) => row(id(i))));
+            const scroll = await mount();
+
+            expect(scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight).toBeLessThan(2);
+            expect(host.querySelector('.to-latest')).toBeNull();
+        });
+
+        it('marks read only up to the newest message actually on screen', async () => {
+            store.openAtUnread.set(true);
+            store.conversation.set(withDivider());
+            await mount();
+            await frames();
+
+            expect(store.markReadUpTo).toHaveBeenCalled();
+            const marked = store.markReadUpTo.calls.mostRecent().args[0] as string;
+            expect(marked >= id(40))
+                .withContext('reached the unread messages on screen')
+                .toBeTrue();
+            expect(marked < id(59))
+                .withContext('not the whole chat')
+                .toBeTrue();
+            expect(store.markReadUpTo).not.toHaveBeenCalledWith(id(59));
+        });
+
+        it('does not mark from what was on screen before the landing scroll', async () => {
+            store.openAtUnread.set(true);
+            store.conversation.set(withDivider());
+            // As if the follow-the-newest helper had snapped to the bottom first and the observer
+            // had recorded the newest rows there.
+            await mount(true, (component) =>
+                (component as unknown as { visibleIds: Set<string> }).visibleIds.add(id(59))
+            );
+            await frames();
+
+            expect(store.markReadUpTo).toHaveBeenCalled();
+            expect(store.markReadUpTo).not.toHaveBeenCalledWith(id(59));
+        });
+
+        it('measures a late observer entry against the pane as it is now', async () => {
+            store.openAtUnread.set(true);
+            store.conversation.set(withDivider());
+            await mount();
+            await frames();
+            store.markReadUpTo.calls.reset();
+
+            // An entry computed before the landing scroll, claiming the newest row was in view.
+            const stale = host.querySelector('#msg-' + id(59))!;
+            (
+                fixture.componentInstance as unknown as {
+                    onRowsIntersect(entries: Partial<IntersectionObserverEntry>[]): void;
+                }
+            ).onRowsIntersect([{ target: stale, isIntersecting: true, intersectionRatio: 1 }]);
+
+            expect(store.markReadUpTo).not.toHaveBeenCalledWith(id(59));
+        });
+
+        it('marks more as the reader scrolls down, up to everything at the bottom', async () => {
+            store.openAtUnread.set(true);
+            store.conversation.set(withDivider());
+            const scroll = await mount();
+
+            scroll.scrollTop = scroll.scrollHeight;
+            await frames();
+
+            expect(store.markReadUpTo).toHaveBeenCalledWith(id(59));
+        });
+
+        it('marks nothing while nobody is looking, and catches up on focus', async () => {
+            store.openAtUnread.set(true);
+            store.conversation.set(withDivider());
+            await mount(false);
+            await frames();
+            expect(store.markReadUpTo).not.toHaveBeenCalled();
+
+            reading.and.returnValue(true);
+            window.dispatchEvent(new Event('focus'));
+
+            expect(store.markReadUpTo).toHaveBeenCalled();
+        });
+
+        it('pages forward when a detached window is scrolled to its bottom', async () => {
+            store.detachedFromLatest.set(true);
+            store.openAtUnread.set(true);
+            store.conversation.set(withDivider(80));
+            const scroll = await mount();
+            expect(store.loadNewer).withContext('far from the bottom on landing').not.toHaveBeenCalled();
+
+            scroll.scrollTop = scroll.scrollHeight;
+            fixture.componentInstance.onScroll();
+
+            expect(store.loadNewer).toHaveBeenCalled();
+        });
+
+        it('shows the unread count on the button and returns a detached window to the latest', async () => {
+            store.activeChat.set({ ...CHAT, unread_count: 12 });
+            store.detachedFromLatest.set(true);
+            store.openAtUnread.set(true);
+            store.conversation.set(withDivider());
+            await mount();
+
+            const button = host.querySelector<HTMLButtonElement>('.to-latest')!;
+            expect(button.querySelector('.to-latest-count')?.textContent?.trim()).toBe('12');
+            expect(button.getAttribute('aria-label')).toContain('12 unread');
+
+            button.click();
+            expect(store.returnToLatest).toHaveBeenCalled();
+        });
+
+        it('offers the button once scrolled up, and scrolls down without reloading when attached', async () => {
+            store.conversation.set(Array.from({ length: 60 }, (_, i) => row(id(i))));
+            const scroll = await mount();
+
+            scroll.scrollTop = 0;
+            fixture.componentInstance.onScroll();
+            fixture.detectChanges();
+            const button = host.querySelector<HTMLButtonElement>('.to-latest');
+            expect(button).not.toBeNull();
+            expect(button!.querySelector('.to-latest-count')).toBeNull();
+
+            button!.click();
+            await new Promise((resolve) => setTimeout(resolve, 600));
+            expect(store.returnToLatest).not.toHaveBeenCalled();
+            expect(scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight).toBeLessThan(2);
+        });
+
+        it('does not pull a reader who scrolled up down to a new arrival', async () => {
+            store.conversation.set(Array.from({ length: 60 }, (_, i) => row(id(i))));
+            const scroll = await mount();
+            scroll.scrollTop = 100;
+            fixture.componentInstance.onScroll();
+
+            store.conversation.set([...store.conversation(), row(id(60), true)]);
+            fixture.detectChanges();
+            await frames();
+
+            expect(scroll.scrollTop).toBe(100);
         });
     });
 

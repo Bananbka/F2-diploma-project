@@ -170,6 +170,11 @@ services:
       # all /api, /ws and /objects routing — the frontend container no longer does either of
       # those jobs, it only serves the Angular build, and it is reached only from here.
       - "4200:80"
+    # RAM-only cache for the /map-tiles/ and /map-search/ proxies (see docs/maps.md): which places
+    # were viewed or searched for is never written to a disk, and a restart empties it. Sized above
+    # the 200m + 10m the nginx cache zones are capped at.
+    tmpfs:
+      - /var/cache/nginx/maps:size=256m,mode=1777
     depends_on:
       - frontend
       - api

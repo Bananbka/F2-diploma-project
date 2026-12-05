@@ -70,7 +70,7 @@ app-resizable-panel {
     }
 
     &:focus-visible {
-        outline: 2px solid var(--primary);
+        outline: 2px solid var(--link);
         outline-offset: -2px;
         border-radius: var(--radius-lg);
     }
@@ -114,7 +114,7 @@ app-resizable-panel {
     flex-shrink: 0;
     margin: 0.75rem 0.75rem 0;
     padding: 0.5rem 0.75rem;
-    background: rgb(37 37 45 / 40%);
+    background: color-mix(in srgb, var(--muted) 40%, transparent);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
     color: var(--muted-foreground);
@@ -159,7 +159,7 @@ app-resizable-panel {
         position: absolute;
         inset: 0;
         display: block;
-        background: rgb(0 0 0 / 55%);
+        background: var(--mg-scrim);
     }
 
     .panel {
@@ -171,7 +171,7 @@ app-resizable-panel {
         width: min(24rem, 100%);
         background: var(--card);
         border-left: 1px solid var(--border);
-        box-shadow: -8px 0 24px rgb(0 0 0 / 40%);
+        box-shadow: -8px 0 24px rgb(0 0 0 / calc(40% * var(--mg-shadow-k, 1)));
         animation: slide-in 0.18s ease-out;
     }
 }
@@ -186,5 +186,66 @@ app-resizable-panel {
 @media (prefers-reduced-motion: reduce) {
     :host(.is-overlay) .panel {
         animation: none;
+    }
+}
+
+/* ── Phones ───────────────────────────────────────────────────────────────────────────────────
+   Chat info is a screen of its own: it covers everything, notch and keyboard included. The emoji and
+   sticker picker is the opposite: it docks under the composer, inside the layout, so the field it is
+   typing into stays on screen and the message list simply gets shorter (and stays scrolled to the
+   newest message) instead of being covered. */
+@media (width < 48rem) {
+    :host(.is-overlay.is-profile) {
+        inset: 0 0 auto;
+        height: 100vh;
+        height: var(--app-height, 100dvh);
+        padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+        background: var(--card);
+
+        .backdrop {
+            display: none;
+        }
+
+        .panel {
+            position: static;
+            width: 100%;
+            border-left: none;
+            box-shadow: none;
+            animation: none;
+        }
+    }
+
+    :host(.is-overlay.is-picker) {
+        position: relative;
+        inset: auto;
+        z-index: auto;
+        flex: none;
+        flex-direction: column;
+        width: 100%;
+        height: min(calc(var(--app-height, 100dvh) * 0.45), 24rem);
+        border-top: 1px solid var(--border);
+        border-left: none;
+
+        .backdrop {
+            display: none;
+        }
+
+        .panel {
+            position: static;
+            width: 100%;
+            border-left: none;
+            box-shadow: none;
+            animation: none;
+        }
+    }
+
+    .close {
+        @include ui.icon-button(2.9375rem);
+
+        margin-bottom: 0;
+    }
+
+    .tab {
+        min-height: var(--tap-target);
     }
 }

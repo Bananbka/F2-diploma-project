@@ -30,11 +30,16 @@ describe('FolderEditDialogComponent', () => {
     let store: jasmine.SpyObj<FolderStoreService>;
     let closed: number;
 
-    async function open(folder: Folder | null, focus: 'name' | 'chats' = 'name'): Promise<void> {
+    async function open(
+        folder: Folder | null,
+        focus: 'name' | 'chats' = 'name',
+        preselected: string[] = []
+    ): Promise<void> {
         fixture = TestBed.createComponent(FolderEditDialogComponent);
         fixture.componentRef.setInput('folder', folder);
         fixture.componentRef.setInput('chats', CHATS);
         fixture.componentRef.setInput('focus', focus);
+        fixture.componentRef.setInput('preselected', preselected);
         closed = 0;
         fixture.componentInstance.closed.subscribe(() => closed++);
         fixture.detectChanges();
@@ -73,6 +78,18 @@ describe('FolderEditDialogComponent', () => {
 
         expect(store.create).toHaveBeenCalledWith('Friends', ['a', 'c'], null);
         expect(closed).toBe(1);
+    });
+
+    it('starts a new folder with the preselected chat ticked, and saves it', async () => {
+        await open(null, 'name', ['c']);
+        expect(rows().find((r) => r.checked)).toBeDefined();
+        expect(rows().filter((r) => r.checked).length).toBe(1);
+
+        type(field('input[type="text"]'), 'Fresh');
+        host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+        await fixture.whenStable();
+
+        expect(store.create).toHaveBeenCalledWith('Fresh', ['c'], null);
     });
 
     it('edits an existing folder: name and the complete chat set', async () => {

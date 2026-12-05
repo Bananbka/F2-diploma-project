@@ -47,6 +47,8 @@ export class FolderEditDialogComponent {
     readonly chats = input.required<readonly Chat[]>();
     /** Where focus lands first. */
     readonly focus = input<'name' | 'chats'>('name');
+    /** Chats a new folder starts with (the chat whose menu asked for it). Ignored when editing. */
+    readonly preselected = input<readonly string[]>([]);
 
     readonly closed = output<void>();
 
@@ -87,7 +89,7 @@ export class FolderEditDialogComponent {
             const folder = this.folder();
             this.name.set(folder?.title ?? '');
             this.icon.set(folder?.icon && folder.icon in FOLDER_ICONS ? folder.icon : null);
-            const ids = new Set(folder?.items.map((item) => item.chat_id) ?? []);
+            const ids = new Set(folder ? folder.items.map((item) => item.chat_id) : this.preselected());
             this.initial.set(ids);
             this.picked.set(new Set(ids));
             (this.focus() === 'chats' && folder ? this.searchField() : this.nameField()).nativeElement.focus();

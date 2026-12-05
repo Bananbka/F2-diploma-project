@@ -1,6 +1,7 @@
 import {
     ChangeDetectionStrategy,
     Component,
+    computed,
     DestroyRef,
     effect,
     ElementRef,
@@ -40,6 +41,13 @@ export const BUILT_IN_REACTIONS: readonly string[] = [
     '🐷',
 ];
 
+/** The server's per-user cap on reactions to one message (REACTION_LIMIT_REACHED). */
+export const MAX_REACTIONS_PER_USER = 3;
+/** The server's cap on distinct emoji on one message (REACTION_EMOJI_LIMIT_REACHED). */
+export const MAX_DISTINCT_REACTIONS = 20;
+export const OWN_LIMIT_HINT = `You can add at most ${MAX_REACTIONS_PER_USER} reactions to a message. Remove one of yours first.`;
+export const DISTINCT_LIMIT_HINT = `This message already has ${MAX_DISTINCT_REACTIONS} different reactions. Pick one of the existing ones.`;
+
 const GRID_COLUMNS = 6;
 const POPOVER_Z_INDEX = 100;
 const FALLBACK_SIZE = { width: 260, height: 220 };
@@ -66,6 +74,8 @@ export class ReactionPickerComponent {
     readonly anchor = input.required<HTMLElement>();
     /** Reactions I already have on this message; they stay highlighted and picking one removes it. */
     readonly mine = input<readonly string[]>([]);
+    /** Every emoji already on the message, so the distinct-emoji cap can be told apart from the personal one. */
+    readonly present = input<readonly string[]>([]);
 
     readonly picked = output<string>();
     readonly closed = output<void>();
@@ -138,6 +148,28 @@ export class ReactionPickerComponent {
         return this.mine().includes(emoji);
     }
 
+    /**
+     * Why adding this emoji would be refused by the server, or null when it would not be.
+     *
+     * Taking one of your own back is never blocked: the endpoint toggles, and removes before it
+     * checks any limit, so a user at the cap can still reach it.
+     */
+    blockedReason(emoji: string): string | null {
+        if (this.isMine(emoji)) {
+            return null;
+        }
+        if (this.mine().length >= MAX_REACTIONS_PER_USER) {
+            return OWN_LIMIT_HINT;
+        }
+        if (!this.present().includes(emoji) && this.present().length >= MAX_DISTINCT_REACTIONS) {
+            return DISTINCT_LIMIT_HINT;
+        }
+        return null;
+    }
+
+    /** The standing explanation shown once the personal cap is reached. */
+    readonly limitHint = computed(() => (this.mine().length >= MAX_REACTIONS_PER_USER ? OWN_LIMIT_HINT : null));
+
     expand(): void {
         this.mode.set('grid');
     }
@@ -147,6 +179,10 @@ export class ReactionPickerComponent {
     }
 
     pick(emoji: string): void {
+        // Defensive as well as disabled: the full emoji picker has its own buttons.
+        if (this.blockedReason(emoji)) {
+            return;
+        }
         this.recents.record(emoji);
         this.picked.emit(emoji);
         this.closed.emit();

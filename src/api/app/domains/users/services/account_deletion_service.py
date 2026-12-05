@@ -305,7 +305,12 @@ async def _delete_account_once(
         update(ChatParticipant)
         .where(ChatParticipant.user_id == user_id)
         .values(
-            last_read_message_id=None, muted_until=None, pinned_at=None, marked_unread=False
+            last_read_message_id=None,
+            muted_until=None,
+            pinned_at=None,
+            pin_position=None,
+            is_archived=False,
+            marked_unread=False,
         )
     )
 

@@ -19,7 +19,21 @@
 
     @switch (state()) {
         @case ('loading') {
-            <p class="muted">Loading pack…</p>
+            <app-skeleton-region label="Loading pack…">
+                <app-skeleton
+                    width="40%"
+                    height="1.25rem"
+                />
+                <div class="skeleton-grid">
+                    @for (n of skeletonTiles; track n) {
+                        <app-skeleton
+                            shape="rect"
+                            height="auto"
+                            class="tile-skeleton"
+                        />
+                    }
+                </div>
+            </app-skeleton-region>
         }
         @case ('unavailable') {
             <div

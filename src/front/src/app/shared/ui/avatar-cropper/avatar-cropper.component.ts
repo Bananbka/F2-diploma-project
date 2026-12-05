@@ -16,6 +16,8 @@ import {
 import { LucideAngularModule, RotateCcw, RotateCw, Undo2, ZoomIn, ZoomOut } from 'lucide-angular';
 
 import { trapTab } from '../focus-trap';
+import { SkeletonComponent } from '../skeleton/skeleton.component';
+import { SkeletonRegionComponent } from '../skeleton/skeleton-region.component';
 import {
     clamp,
     CropState,
@@ -56,7 +58,7 @@ type Status = 'loading' | 'ready' | 'error';
  */
 @Component({
     selector: 'app-avatar-cropper',
-    imports: [LucideAngularModule],
+    imports: [SkeletonComponent, SkeletonRegionComponent, LucideAngularModule],
     templateUrl: './avatar-cropper.component.html',
     styleUrl: './avatar-cropper.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,

@@ -12,6 +12,9 @@
     /* The card is a flex column; the form scrolls inside it, the header stays put. */
     display: flex;
     flex-direction: column;
+    --sheet-pad: 0px;
+    --sheet-pad-top: 0px;
+
     gap: 0;
     max-height: min(44rem, calc(100vh - 2rem));
     padding: 0;
@@ -28,6 +31,8 @@
         padding: 1rem 1.25rem 1.25rem;
         overflow-y: auto;
     }
+
+    @include ui.phone-sheet(full);
 }
 
 .close {

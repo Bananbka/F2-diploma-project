@@ -8,6 +8,7 @@ import { DirectoryService } from '../../../core/services/directory.service';
 import { contentOf, DecryptedMessage } from '../../../core/services/message.service';
 import { PollStoreService } from '../../../core/services/poll-store.service';
 import { SessionService } from '../../../core/services/session.service';
+import { HelpTipComponent } from '../../../shared/ui/help-tip/help-tip.component';
 
 /** Voter names listed under an option before collapsing into "+N". */
 const VISIBLE_VOTERS = 4;
@@ -24,7 +25,7 @@ const MAX_TIMER_MS = 2_147_000_000;
  */
 @Component({
     selector: 'app-poll-card',
-    imports: [LucideAngularModule],
+    imports: [HelpTipComponent, LucideAngularModule],
     templateUrl: './poll-card.component.html',
     styleUrl: './poll-card.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -48,13 +49,14 @@ export class PollCardComponent {
     private readonly now = signal(new Date());
     readonly busy = signal(false);
     readonly error = signal<string | null>(null);
-    readonly confirmingClose = signal(false);
     /** A multiple-choice selection not yet sent. `null` follows what the tally says is ours. */
     private readonly draft = signal<number[] | null>(null);
 
     readonly isAuthor = computed(() => this.directory.isMe(this.message().senderId));
 
-    readonly anonymousNote = ANONYMOUS_POLL_NOTE;
+    /** One short line on the card; the full wording is the tooltip. */
+    readonly anonymousNote = 'Anonymous in the interface only. The server can see votes.';
+    readonly fullAnonymousNote = ANONYMOUS_POLL_NOTE;
 
     private readonly heldControls = computed(() => (this.isLocal() ? [] : this.polls.controls(this.message().id)));
 
@@ -103,9 +105,6 @@ export class PollCardComponent {
     });
 
     readonly canVote = computed(() => !this.isLocal() && !this.tally()?.closed && !this.busy() && this.store.canSend());
-    readonly canClose = computed(
-        () => this.isAuthor() && !this.isLocal() && !this.tally()?.closed && !this.busy() && this.store.canSend()
-    );
 
     readonly checkIcon = Check;
     readonly squareIcon = Square;
@@ -194,32 +193,6 @@ export class PollCardComponent {
             this.draft.set(null);
         } catch {
             this.error.set('Your vote could not be sent. Try again.');
-        } finally {
-            this.busy.set(false);
-        }
-    }
-
-    askClose(): void {
-        if (this.canClose()) {
-            this.confirmingClose.set(true);
-        }
-    }
-
-    cancelClose(): void {
-        this.confirmingClose.set(false);
-    }
-
-    async confirmClose(): Promise<void> {
-        if (!this.canClose()) {
-            return;
-        }
-        this.busy.set(true);
-        this.error.set(null);
-        try {
-            await this.store.closePoll(this.message().id);
-            this.confirmingClose.set(false);
-        } catch {
-            this.error.set('The poll could not be closed. Try again.');
         } finally {
             this.busy.set(false);
         }

@@ -516,7 +516,9 @@ export class MessageService {
         chatId: string,
         limit = 50,
         beforeId?: string,
-        knownKeys?: ChatKeys | null
+        knownKeys?: ChatKeys | null,
+        /** Load the window around this message instead of the newest page (`beforeId` is then unused). */
+        aroundId?: string
     ): Promise<LoadedMessages> {
         // A chat need not have crypto settings at all: channels are signed rather than encrypted, and
         // a private chat has none until encryption is enabled for it. Neither is an error — there are
@@ -532,7 +534,10 @@ export class MessageService {
         // ordered, so decrypting newest-first walks a receiver chain backwards and every message
         // after the first reports a consumed index. Rendering and back-pagination both want
         // ascending order too.
-        const raw = (await firstValueFrom(this.chatApi.getMessages(chatId, limit, beforeId))).slice().reverse();
+        const page = aroundId
+            ? this.chatApi.getMessagesAround(chatId, aroundId, limit)
+            : this.chatApi.getMessages(chatId, limit, beforeId);
+        const raw = (await firstValueFrom(page)).slice().reverse();
 
         // Channel posts are verified against the sender's signing key, fetched via the same
         // `keys/batch` endpoint regardless of how many posts in this page share a sender — one
@@ -802,6 +807,17 @@ export class MessageService {
             return result;
         }
         return { ...result, reactions: override.reactions, isPinned: override.isPinned };
+    }
+
+    /**
+     * The plaintext of a message already opened (or sent) this session, or null.
+     *
+     * Read-only: it never touches a ratchet, which is what makes it safe for a chat-list preview of a
+     * conversation that has not been opened. A message that was never opened stays unreadable.
+     */
+    peekOpened(chatId: string, messageId: string): DecryptedMessage | null {
+        const cached = this.opened.get(messageId);
+        return cached && cached.chatId === chatId ? cached : null;
     }
 
     /** Drop retained plaintext. Called when the key store closes; holding it open would outlive it. */

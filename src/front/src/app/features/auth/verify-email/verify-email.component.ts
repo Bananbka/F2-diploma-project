@@ -11,16 +11,18 @@ import {
     viewChildren,
 } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
-import { ArrowLeft, LucideAngularModule, Shield } from 'lucide-angular';
+import { ArrowLeft, LucideAngularModule } from 'lucide-angular';
 
 import { SessionService } from '../../../core/services/session.service';
+import { BrandMarkComponent } from '../../../shared/ui/brand-mark/brand-mark.component';
+import { SignOutActionComponent } from '../sign-out-action/sign-out-action.component';
 
 const CODE_LENGTH = 6;
 const RESEND_SECONDS = 59;
 
 @Component({
     selector: 'app-verify-email',
-    imports: [RouterLink, LucideAngularModule],
+    imports: [BrandMarkComponent, RouterLink, LucideAngularModule, SignOutActionComponent],
     templateUrl: './verify-email.component.html',
     styleUrl: './verify-email.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -46,7 +48,6 @@ export class VerifyEmailComponent {
     private readonly boxes = viewChildren<ElementRef<HTMLInputElement>>('box');
 
     readonly arrowLeftIcon = ArrowLeft;
-    readonly shieldIcon = Shield;
 
     constructor() {
         const timer = setInterval(() => this.countdown.update((c) => Math.max(0, c - 1)), 1000);

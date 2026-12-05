@@ -14,18 +14,14 @@ import pytest
 from app.core.config import settings
 from app.infrastructure.minio import minio_manager
 
+from tests.crypto.images import avatar_png
 from tests.crypto.test_identity_api import _register_user
 
 BASE = "http://localhost:8000"
 
 
 async def _upload_avatar(client, content: bytes = None) -> dict:
-    # A one-pixel PNG, magic-number checked by the upload endpoint.
-    png = bytes.fromhex(
-        "89504e470d0a1a0a0000000d494844520000000100000001080600000"
-        "01f15c4890000000a49444154789c6300010000050001"
-        "0d0a2db40000000049454e44ae426082"
-    )
+    png = avatar_png()
     r = await client.post(
         "/files/upload",
         files={"file": ("avatar.png", content or png, "image/png")},

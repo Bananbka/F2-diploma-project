@@ -5,6 +5,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
 from app.core.config import settings
+from app.core.timeutil import UtcDatetime, make_utc_aware
 from app.domains.chats.models import ChatType, ParticipantRole
 
 
@@ -57,7 +58,7 @@ class GroupChatCreateRequest(BaseModel):
 class ChatParticipantResponse(BaseModel):
     user_id: uuid.UUID
     role: ParticipantRole
-    joined_at: datetime
+    joined_at: UtcDatetime
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -75,11 +76,15 @@ class ChatResponse(BaseModel):
     # Per-user mute state for the calling user. Populated from their `ChatParticipant` row by
     # `get_user_chats`/`enrich_chats_with_mongo_data` for the list endpoint, and attached
     # explicitly by the single-chat `get_chat` route — it is not a property of the chat itself.
-    muted_until: datetime | None = None
+    muted_until: UtcDatetime | None = None
 
     # Per-user pin and manual-unread state, from the caller's own participant row. Same plumbing
     # as `muted_until`. `is_pinned` is derived from `pinned_at` so the two can never disagree.
-    pinned_at: datetime | None = None
+    pinned_at: UtcDatetime | None = None
+    # 0-based place among the caller's pinned chats; null when not pinned.
+    pin_position: int | None = None
+    # Per-user archive flag. Archived chats are still in the list; the client groups them.
+    is_archived: bool = False
     marked_unread: bool = False
     # The caller's own role in this chat, so a client knows whether to offer Leave (non-owner) or
     # Delete (owner). Null only where no caller context exists (e.g. a broadcast chat payload).
@@ -89,12 +94,18 @@ class ChatResponse(BaseModel):
     # sending is refused with 409 PEER_DELETED.
     peer_is_deleted: bool = False
 
-    created_at: datetime
-    updated_at: datetime | None = None
+    created_at: UtcDatetime
+    updated_at: UtcDatetime | None = None
 
     participants: list[ChatParticipantResponse] = []
 
     model_config = ConfigDict(from_attributes=True)
+
+    @field_validator("last_message")
+    @classmethod
+    def _last_message_is_utc(cls, v: Any) -> Any:
+        """`last_message` is a raw Mongo document, whose datetimes come back naive but are UTC."""
+        return make_utc_aware(v)
 
     @computed_field
     @property
@@ -161,7 +172,7 @@ class MuteChatRequest(BaseModel):
     """
     model_config = ConfigDict(extra="forbid")
 
-    muted_until: datetime | None = None
+    muted_until: UtcDatetime | None = None
 
 
 class ParticipantReadState(BaseModel):
@@ -184,7 +195,7 @@ class ParticipantReadState(BaseModel):
 
 class MuteChatResponse(BaseModel):
     chat_id: uuid.UUID
-    muted_until: datetime | None = None
+    muted_until: UtcDatetime | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -203,7 +214,8 @@ class PinChatRequest(BaseModel):
 
 class PinChatResponse(BaseModel):
     chat_id: uuid.UUID
-    pinned_at: datetime | None = None
+    pinned_at: UtcDatetime | None = None
+    pin_position: int | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -211,6 +223,22 @@ class PinChatResponse(BaseModel):
     @property
     def is_pinned(self) -> bool:
         return self.pinned_at is not None
+
+
+class PinnedOrderRequest(BaseModel):
+    """The complete pinned-chat order, first = top. Must be exactly the caller's pinned chats."""
+    model_config = ConfigDict(extra="forbid")
+
+    chat_ids: list[uuid.UUID] = Field(..., max_length=100)
+
+
+class PinnedOrderResponse(BaseModel):
+    chat_ids: list[uuid.UUID]
+
+
+class ArchiveChatResponse(BaseModel):
+    chat_id: uuid.UUID
+    is_archived: bool
 
 
 class MarkUnreadRequest(BaseModel):
