@@ -15,6 +15,7 @@ import { Router } from '@angular/router';
 import {
     AlertTriangle,
     Archive,
+    ArrowDown,
     ArrowLeft,
     CheckCheck,
     Copy,
@@ -81,6 +82,34 @@ const DRAG_SELECT_THRESHOLD_PX = 8;
 /** How long a transient notice stays up before it clears itself. */
 export const NOTICE_MS = 7000;
 
+/**
+ * How much of a message must be on screen before it counts as read. A row taller than the pane can
+ * never show this share of itself, so it counts once it fills this share of the pane instead.
+ */
+export const READ_VISIBLE_RATIO = 0.6;
+
+/**
+ * Whether a message row counts as seen: `READ_VISIBLE_RATIO` of it inside the pane, or - for a row
+ * taller than the pane can show that share of - that share of the pane filled by it.
+ */
+function rowOnScreen(row: HTMLElement, pane: DOMRect): boolean {
+    const rect = row.getBoundingClientRect();
+    if (rect.height <= 0 || pane.height <= 0) {
+        return false;
+    }
+    const shown = Math.min(rect.bottom, pane.bottom) - Math.max(rect.top, pane.top);
+    return shown > 0 && (shown >= rect.height * READ_VISIBLE_RATIO || shown >= pane.height * READ_VISIBLE_RATIO);
+}
+
+/** Gap left above the unread divider when a chat opens on it. */
+const UNREAD_TOP_GAP_PX = 8;
+
+/** Further from the bottom than this, the "to latest" button appears. */
+const TO_LATEST_THRESHOLD_PX = 240;
+
+/** A detached window starts fetching newer messages this close to its bottom. */
+const NEWER_PREFETCH_PX = 400;
+
 @Component({
     selector: 'app-chat-view',
     imports: [HelpTipComponent, SkeletonComponent, SkeletonRegionComponent, NgTemplateOutlet, 
@@ -144,6 +173,14 @@ export class ChatViewComponent {
     readonly jumpLoading = this.store.jumpLoading;
     /** Showing a window around a jumped-to message rather than the newest messages. */
     readonly detached = this.store.detachedFromLatest;
+    /** A detached window is fetching the next page of newer messages. */
+    readonly newerLoading = this.store.newerLoading;
+    /** Messages from others not yet seen; everything above the newest one on screen is read. */
+    readonly unreadBelow = computed(() => this.chat()?.unread_count ?? 0);
+    /** The reader has scrolled away from the newest message. */
+    readonly awayFromLatest = signal(false);
+    /** The round "to latest" button: away from the bottom, or on a window that does not reach it. */
+    readonly showToLatest = computed(() => !this.jumpLoading() && (this.detached() || this.awayFromLatest()));
     readonly hasMoreHistory = this.store.hasMoreHistory;
     readonly isRekeying = this.store.isRekeying;
     readonly canSend = this.store.canSend;
@@ -283,12 +320,22 @@ export class ChatViewComponent {
     readonly composerHeight = signal(0);
     /** Keeps the pane on the newest message while the reader has not scrolled up, through late content growth. */
     private stick: StickToBottom | null = null;
-    /** Set once the opening scroll has actually landed on the newest message. */
-    private atNewest = false;
+    /** Set once the opening scroll has landed - on the newest message, or on the unread divider. */
+    private openingLanded = false;
+    /** Ids of the message rows currently on screen (`READ_VISIBLE_RATIO`), for progressive read. */
+    private readonly visibleIds = new Set<string>();
+    /**
+     * Bumped on every chat switch. The landing callbacks run two frames later and check it, so a
+     * scroll scheduled for one chat can never land, or mark anything read, in the next one.
+     */
+    private openToken = 0;
+    /** Rows on screen when `loadNewer` was last asked for without a scroll, to avoid retrying a failure in a loop. */
+    private newerAttemptRows = -1;
 
     readonly arrowLeftIcon = ArrowLeft;
     readonly infoIcon = Info;
     readonly archiveIcon = Archive;
+    readonly arrowDownIcon = ArrowDown;
     /** True only while the panel is showing chat info, which is what the header button controls. */
     readonly profileOpen = computed(() => this.panel.open() && this.panel.view() === 'profile');
     readonly shieldAlertIcon = ShieldAlert;
@@ -344,7 +391,20 @@ export class ChatViewComponent {
             this.pinnedBannerDismissed.set(false);
             this.pinnedPanelOpen.set(false);
             this.stick?.reset();
-            this.atNewest = false;
+            this.openToken += 1;
+            this.openingLanded = false;
+            this.visibleIds.clear();
+            this.newerAttemptRows = -1;
+            this.awayFromLatest.set(false);
+        });
+
+        // A forward page that settled with the pane still near the window's bottom (it was short, or
+        // the reader never scrolled) must not leave paging stalled until the next scroll.
+        effect(() => {
+            if (this.newerLoading() || !this.detached()) {
+                return;
+            }
+            untracked(() => requestAnimationFrame(() => this.maybeLoadNewer(false)));
         });
 
         // Size the opening skeleton to the pane: enough placeholders to cover it, so the shapes sit
@@ -380,7 +440,55 @@ export class ChatViewComponent {
             });
         });
 
-        // Keep the newest message in view.
+        // Progressive read: a message counts as read once it has actually been on screen, while the
+        // tab is visible and focused - never because the chat was opened. Rows are (re)observed as
+        // they are rendered; a refocused tab re-reports what was on screen while it was away.
+        effect((onCleanup) => {
+            const element = this.scroller()?.nativeElement;
+            if (!element || typeof IntersectionObserver === 'undefined') {
+                return;
+            }
+            const observer = new IntersectionObserver((entries) => this.onRowsIntersect(entries), {
+                root: element,
+                threshold: [0, READ_VISIBLE_RATIO, 1],
+            });
+            const observed = new WeakSet<Element>();
+            const observeRows = (records: readonly MutationRecord[] = []) => {
+                // Rows leaving (a chat switch, a deletion, a reload) are let go of, so the observer
+                // does not hold every bubble ever shown and a gone row is never reported as seen.
+                for (const record of records) {
+                    for (const node of Array.from(record.removedNodes)) {
+                        if (node instanceof HTMLElement && node.id.startsWith('msg-')) {
+                            observer.unobserve(node);
+                            observed.delete(node);
+                            this.visibleIds.delete(node.id.slice('msg-'.length));
+                        }
+                    }
+                }
+                for (const row of Array.from(element.querySelectorAll('app-message-bubble[id^="msg-"]'))) {
+                    if (!observed.has(row)) {
+                        observed.add(row);
+                        observer.observe(row);
+                    }
+                }
+            };
+            const rows = typeof MutationObserver !== 'undefined' ? new MutationObserver(observeRows) : null;
+            rows?.observe(element, { childList: true });
+            observeRows();
+            const refocus = () => this.flushRead();
+            window.addEventListener('focus', refocus);
+            document.addEventListener('visibilitychange', refocus);
+            onCleanup(() => {
+                observer.disconnect();
+                rows?.disconnect();
+                window.removeEventListener('focus', refocus);
+                document.removeEventListener('visibilitychange', refocus);
+                this.visibleIds.clear();
+            });
+        });
+
+        // Keep the newest message in view - or, on a chat opened with unread messages, put the
+        // unread divider at the top once.
         //
         // An effect rather than a lifecycle hook: the scroll pane is inside an @if on the loaded
         // chat, so the checks that run before it exists are useless, and the ones after it appears
@@ -394,11 +502,63 @@ export class ChatViewComponent {
             const arrivedLive = newest !== undefined && 'live' in newest && newest.live;
 
             untracked(() => {
-                if (rows > 0 && (this.stick?.isPinned ?? true)) {
-                    this.scrollToBottomAfterRender(arrivedLive && this.atNewest);
+                if (rows === 0) {
+                    return;
+                }
+                if (
+                    !this.openingLanded &&
+                    this.store.openAtUnread() &&
+                    items.some((item) => item.kind === 'unread-divider')
+                ) {
+                    // Unpinned before the rows render, so following the newest message never
+                    // carries the reader past what they have not read.
+                    this.stick?.unpin();
+                    this.scrollToUnreadAfterRender();
+                    return;
+                }
+                if (this.stick?.isPinned ?? true) {
+                    this.scrollToBottomAfterRender(arrivedLive && this.openingLanded);
                 }
             });
         });
+    }
+
+    /**
+     * Land a freshly opened chat on its unread divider: near the top of the pane, with the first
+     * unread message below it in view. Instant rather than animated - gliding through the history
+     * to get there would only show the reader what they already read - and so the same under
+     * `prefers-reduced-motion`.
+     */
+    private scrollToUnreadAfterRender(): void {
+        const token = this.openToken;
+        requestAnimationFrame(() =>
+            requestAnimationFrame(() => {
+                const element = this.scroller()?.nativeElement;
+                const divider = element?.querySelector<HTMLElement>('.unread-divider');
+                if (!element || token !== this.openToken) {
+                    return;
+                }
+                // Again here: on a first open the follow-the-bottom helper is created after the
+                // effect that scheduled this, pinned, and would drag the pane down as content settles.
+                this.stick?.unpin();
+                if (divider) {
+                    const offset = divider.getBoundingClientRect().top - element.getBoundingClientRect().top;
+                    element.scrollTop = Math.max(0, element.scrollTop + offset - UNREAD_TOP_GAP_PX);
+                }
+                this.openingLanded = true;
+                // Few unread may leave the pane at the bottom anyway: follow new arrivals then.
+                if (!this.detached()) {
+                    this.stick?.onScroll();
+                }
+                this.updateAwayFromLatest(element);
+                // What the observer recorded so far describes where the pane was before this scroll -
+                // at the bottom, if the follow-the-newest helper snapped it there first. Marking from
+                // that would read the whole backlog the reader is about to start on.
+                this.remeasureVisible(element);
+                this.flushRead();
+                this.maybeLoadNewer(false);
+            })
+        );
     }
 
     /**
@@ -408,10 +568,11 @@ export class ChatViewComponent {
      * rendered, so `scrollHeight` is still the old value and scrolling to it lands short.
      */
     private scrollToBottomAfterRender(smooth = false): void {
+        const token = this.openToken;
         requestAnimationFrame(() =>
             requestAnimationFrame(() => {
                 const element = this.scroller()?.nativeElement;
-                if (!element) {
+                if (!element || token !== this.openToken) {
                     return;
                 }
 
@@ -420,9 +581,116 @@ export class ChatViewComponent {
                 } else {
                     this.stick?.scrollToBottomNow();
                 }
-                this.atNewest = true;
+                this.openingLanded = true;
+                this.awayFromLatest.set(false);
+                this.remeasureVisible(element);
+                this.flushRead();
             })
         );
+    }
+
+    /**
+     * Record which message rows are on screen, then report the newest one seen.
+     *
+     * The entries only say *which* rows to look at. Whether each is on screen is measured now:
+     * entries are computed a frame earlier and delivered later, so one taken before a programmatic
+     * scroll can arrive after it and describe a position the pane has already left.
+     */
+    private onRowsIntersect(entries: readonly IntersectionObserverEntry[]): void {
+        const element = this.scroller()?.nativeElement;
+        if (!element) {
+            return;
+        }
+        const pane = element.getBoundingClientRect();
+        for (const entry of entries) {
+            const row = entry.target as HTMLElement;
+            const id = row.id.slice('msg-'.length);
+            if (row.isConnected && rowOnScreen(row, pane)) {
+                this.visibleIds.add(id);
+            } else {
+                this.visibleIds.delete(id);
+            }
+        }
+        this.flushRead();
+    }
+
+    /** Rebuild the on-screen set from the layout as it is right now. */
+    private remeasureVisible(element: HTMLElement): void {
+        const pane = element.getBoundingClientRect();
+        this.visibleIds.clear();
+        for (const row of Array.from(element.querySelectorAll<HTMLElement>('app-message-bubble[id^="msg-"]'))) {
+            if (rowOnScreen(row, pane)) {
+                this.visibleIds.add(row.id.slice('msg-'.length));
+            }
+        }
+    }
+
+    /**
+     * Page forward when a detached window's bottom is near. `force` is a real scroll; otherwise (after
+     * landing, after a page settles) it only asks again when the last attempt changed the list, so a
+     * failing request is not retried in a loop.
+     */
+    private maybeLoadNewer(force: boolean): void {
+        const element = this.scroller()?.nativeElement;
+        if (!element || !this.openingLanded || !this.detached() || this.newerLoading()) {
+            return;
+        }
+        const rows = this.conversation().length;
+        if (!force && rows === this.newerAttemptRows) {
+            return;
+        }
+        const fromBottom = element.scrollHeight - element.scrollTop - element.clientHeight;
+        if (fromBottom < NEWER_PREFETCH_PX) {
+            this.newerAttemptRows = rows;
+            void this.store.loadNewer();
+        }
+    }
+
+    /**
+     * Mark read up to the newest message on screen.
+     *
+     * Not before the opening scroll lands (the pane briefly sits at the top of the history, over
+     * messages nobody looked at), not in a hidden or unfocused tab, and never an unsent row. The
+     * store moves the mark forward only and debounces what it sends.
+     */
+    flushRead(): void {
+        if (!this.openingLanded || !this.readingActive()) {
+            return;
+        }
+        let newest: string | null = null;
+        for (const id of this.visibleIds) {
+            if (!id.startsWith('local-') && (newest === null || id > newest)) {
+                newest = id;
+            }
+        }
+        if (newest !== null) {
+            this.store.markReadUpTo(newest);
+        }
+    }
+
+    /** Someone is actually looking: the tab is visible and the window has focus. */
+    protected readingActive(): boolean {
+        return document.visibilityState === 'visible' && document.hasFocus();
+    }
+
+    private updateAwayFromLatest(element: HTMLElement): void {
+        const fromBottom = element.scrollHeight - element.scrollTop - element.clientHeight;
+        this.awayFromLatest.set(fromBottom > TO_LATEST_THRESHOLD_PX);
+    }
+
+    /**
+     * The round button: to the newest message. From a detached window that means loading the newest
+     * page (`returnToLatest`); otherwise a glide to the bottom (instant under reduced motion). Either
+     * way the view follows new arrivals again, and what scrolls past on the way is marked read.
+     */
+    async scrollToLatest(): Promise<void> {
+        this.awayFromLatest.set(false);
+        this.stick?.reset();
+        if (this.detached()) {
+            await this.store.returnToLatest();
+            return;
+        }
+        this.stick?.scrollToBottomSmooth();
     }
 
     /**
@@ -498,11 +766,20 @@ export class ChatViewComponent {
         // Until the opening scroll has landed we are sitting at the top by accident, not by
         // intention. Reading that as "the user scrolled up" would unpin the view and start paging
         // in older history, which is how a freshly opened chat ends up stuck at its beginning.
-        if (!element || !this.atNewest) {
+        if (!element || !this.openingLanded) {
             return;
         }
 
-        this.stick?.onScroll();
+        // A detached window's bottom is not the newest message. Pinning there would chase each
+        // forward page to its end and carry the reader past everything in it, unread.
+        if (this.detached()) {
+            this.stick?.unpin();
+        } else {
+            this.stick?.onScroll();
+        }
+        this.updateAwayFromLatest(element);
+
+        this.maybeLoadNewer(true);
 
         if (element.scrollTop < 120 && this.hasMoreHistory() && !this.loading()) {
             const before = element.scrollHeight;
@@ -883,11 +1160,6 @@ export class ChatViewComponent {
     jumpToPinned(messageId: string): void {
         this.pinnedPanelOpen.set(false);
         void this.jumpToMessage(messageId);
-    }
-
-    /** Leave a window opened by a jump and show the newest messages again. */
-    backToLatest(): void {
-        void this.store.returnToLatest();
     }
 
     async unpinFromPanel(messageId: string): Promise<void> {

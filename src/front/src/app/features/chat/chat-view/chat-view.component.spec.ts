@@ -70,6 +70,10 @@ function fakeStore() {
         messagesLoading: signal(false),
         jumpLoading: signal(false),
         detachedFromLatest: signal(false),
+        newerLoading: signal(false),
+        openAtUnread: signal(false),
+        markReadUpTo: jasmine.createSpy('markReadUpTo'),
+        loadNewer: jasmine.createSpy('loadNewer').and.resolveTo(undefined),
         revealMessage: jasmine.createSpy('revealMessage').and.resolveTo(true),
         returnToLatest: jasmine.createSpy('returnToLatest').and.resolveTo(undefined),
         hasMoreHistory: signal(false),
@@ -1008,6 +1012,216 @@ describe('ChatViewComponent', () => {
             ]);
             const host = create();
             expect(bodyOf(host)).toBe('Poll: Lunch?');
+        });
+    });
+
+    describe('opening on unread messages (backlog 47)', () => {
+        const row = (id: string, live = false): ConversationItem => ({
+            kind: 'message',
+            message: buildMessage({ id, text: `message ${id}` }),
+            key: id,
+            live,
+        });
+        const id = (n: number) => `m${String(n).padStart(3, '0')}`;
+        /** 40 read rows, the unread divider as the store derives it, then `unread` more. */
+        const withDivider = (unread = 20): ConversationItem[] => [
+            ...Array.from({ length: 40 }, (_, i) => row(id(i))),
+            { kind: 'unread-divider' },
+            ...Array.from({ length: unread }, (_, i) => row(id(40 + i))),
+        ];
+        const frames = async (count = 4) => {
+            for (let i = 0; i < count; i += 1) {
+                await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+            }
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        };
+        let host: HTMLElement;
+        let reading: jasmine.Spy;
+
+        /** Rendered into the page at a real size, since this is all about scroll position and visibility. */
+        async function mount(focused = true, before?: (component: ChatViewComponent) => void): Promise<HTMLElement> {
+            fixture = TestBed.createComponent(ChatViewComponent);
+            before?.(fixture.componentInstance);
+            reading = spyOn(
+                fixture.componentInstance as unknown as { readingActive(): boolean },
+                'readingActive'
+            ).and.returnValue(focused);
+            fixture.componentRef.setInput('chatId', CHAT_ID);
+            host = fixture.nativeElement as HTMLElement;
+            host.style.cssText =
+                'display:flex;flex-direction:column;position:fixed;top:0;left:0;width:480px;height:640px';
+            document.body.appendChild(host);
+            fixture.detectChanges();
+            await frames();
+            fixture.detectChanges();
+            return host.querySelector<HTMLElement>('.scroll')!;
+        }
+
+        afterEach(() => host?.remove());
+
+        it('renders the divider as its own labelled separator', async () => {
+            store.conversation.set(withDivider());
+            await mount();
+
+            const divider = host.querySelector('.unread-divider');
+            expect(divider?.getAttribute('role')).toBe('separator');
+            expect(divider?.textContent).toContain('Unread messages');
+        });
+
+        it('lands with the divider at the top of the pane, not at the bottom', async () => {
+            store.openAtUnread.set(true);
+            store.conversation.set(withDivider());
+            const scroll = await mount();
+            // And stays there once the content has settled.
+            await frames(6);
+
+            const offset =
+                host.querySelector('.unread-divider')!.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
+            expect(offset).toBeGreaterThanOrEqual(0);
+            expect(offset).toBeLessThan(40);
+            expect(scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight).toBeGreaterThan(200);
+            // The first unread message is on screen below it.
+            const first = host.querySelector('#msg-' + id(40))!.getBoundingClientRect();
+            expect(first.top).toBeLessThan(scroll.getBoundingClientRect().bottom);
+        });
+
+        it('opens a chat without unread messages at the bottom, as before', async () => {
+            store.conversation.set(Array.from({ length: 60 }, (_, i) => row(id(i))));
+            const scroll = await mount();
+
+            expect(scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight).toBeLessThan(2);
+            expect(host.querySelector('.to-latest')).toBeNull();
+        });
+
+        it('marks read only up to the newest message actually on screen', async () => {
+            store.openAtUnread.set(true);
+            store.conversation.set(withDivider());
+            await mount();
+            await frames();
+
+            expect(store.markReadUpTo).toHaveBeenCalled();
+            const marked = store.markReadUpTo.calls.mostRecent().args[0] as string;
+            expect(marked >= id(40))
+                .withContext('reached the unread messages on screen')
+                .toBeTrue();
+            expect(marked < id(59))
+                .withContext('not the whole chat')
+                .toBeTrue();
+            expect(store.markReadUpTo).not.toHaveBeenCalledWith(id(59));
+        });
+
+        it('does not mark from what was on screen before the landing scroll', async () => {
+            store.openAtUnread.set(true);
+            store.conversation.set(withDivider());
+            // As if the follow-the-newest helper had snapped to the bottom first and the observer
+            // had recorded the newest rows there.
+            await mount(true, (component) =>
+                (component as unknown as { visibleIds: Set<string> }).visibleIds.add(id(59))
+            );
+            await frames();
+
+            expect(store.markReadUpTo).toHaveBeenCalled();
+            expect(store.markReadUpTo).not.toHaveBeenCalledWith(id(59));
+        });
+
+        it('measures a late observer entry against the pane as it is now', async () => {
+            store.openAtUnread.set(true);
+            store.conversation.set(withDivider());
+            await mount();
+            await frames();
+            store.markReadUpTo.calls.reset();
+
+            // An entry computed before the landing scroll, claiming the newest row was in view.
+            const stale = host.querySelector('#msg-' + id(59))!;
+            (
+                fixture.componentInstance as unknown as {
+                    onRowsIntersect(entries: Partial<IntersectionObserverEntry>[]): void;
+                }
+            ).onRowsIntersect([{ target: stale, isIntersecting: true, intersectionRatio: 1 }]);
+
+            expect(store.markReadUpTo).not.toHaveBeenCalledWith(id(59));
+        });
+
+        it('marks more as the reader scrolls down, up to everything at the bottom', async () => {
+            store.openAtUnread.set(true);
+            store.conversation.set(withDivider());
+            const scroll = await mount();
+
+            scroll.scrollTop = scroll.scrollHeight;
+            await frames();
+
+            expect(store.markReadUpTo).toHaveBeenCalledWith(id(59));
+        });
+
+        it('marks nothing while nobody is looking, and catches up on focus', async () => {
+            store.openAtUnread.set(true);
+            store.conversation.set(withDivider());
+            await mount(false);
+            await frames();
+            expect(store.markReadUpTo).not.toHaveBeenCalled();
+
+            reading.and.returnValue(true);
+            window.dispatchEvent(new Event('focus'));
+
+            expect(store.markReadUpTo).toHaveBeenCalled();
+        });
+
+        it('pages forward when a detached window is scrolled to its bottom', async () => {
+            store.detachedFromLatest.set(true);
+            store.openAtUnread.set(true);
+            store.conversation.set(withDivider(80));
+            const scroll = await mount();
+            expect(store.loadNewer).withContext('far from the bottom on landing').not.toHaveBeenCalled();
+
+            scroll.scrollTop = scroll.scrollHeight;
+            fixture.componentInstance.onScroll();
+
+            expect(store.loadNewer).toHaveBeenCalled();
+        });
+
+        it('shows the unread count on the button and returns a detached window to the latest', async () => {
+            store.activeChat.set({ ...CHAT, unread_count: 12 });
+            store.detachedFromLatest.set(true);
+            store.openAtUnread.set(true);
+            store.conversation.set(withDivider());
+            await mount();
+
+            const button = host.querySelector<HTMLButtonElement>('.to-latest')!;
+            expect(button.querySelector('.to-latest-count')?.textContent?.trim()).toBe('12');
+            expect(button.getAttribute('aria-label')).toContain('12 unread');
+
+            button.click();
+            expect(store.returnToLatest).toHaveBeenCalled();
+        });
+
+        it('offers the button once scrolled up, and scrolls down without reloading when attached', async () => {
+            store.conversation.set(Array.from({ length: 60 }, (_, i) => row(id(i))));
+            const scroll = await mount();
+
+            scroll.scrollTop = 0;
+            fixture.componentInstance.onScroll();
+            fixture.detectChanges();
+            const button = host.querySelector<HTMLButtonElement>('.to-latest');
+            expect(button).not.toBeNull();
+            expect(button!.querySelector('.to-latest-count')).toBeNull();
+
+            button!.click();
+            await new Promise((resolve) => setTimeout(resolve, 600));
+            expect(store.returnToLatest).not.toHaveBeenCalled();
+            expect(scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight).toBeLessThan(2);
+        });
+
+        it('does not pull a reader who scrolled up down to a new arrival', async () => {
+            store.conversation.set(Array.from({ length: 60 }, (_, i) => row(id(i))));
+            const scroll = await mount();
+            scroll.scrollTop = 100;
+            fixture.componentInstance.onScroll();
+
+            store.conversation.set([...store.conversation(), row(id(60), true)]);
+            fixture.detectChanges();
+            await frames();
+
+            expect(scroll.scrollTop).toBe(100);
         });
     });
 

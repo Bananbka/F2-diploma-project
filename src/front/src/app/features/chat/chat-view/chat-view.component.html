@@ -486,6 +486,20 @@
                         </div>
                     }
 
+                    @case ('unread-divider') {
+                        <!-- Where this visit's unread messages begin. Fixed while the chat is open;
+                             gone on the next open once they are read. -->
+                        <div
+                            class="divider is-unread unread-divider"
+                            role="separator"
+                            aria-label="Unread messages"
+                        >
+                            <span class="divider-rule"></span>
+                            <span class="divider-pill">Unread messages</span>
+                            <span class="divider-rule"></span>
+                        </div>
+                    }
+
                     @case ('encryption-boundary') {
                         <div class="divider is-warn">
                             <span class="divider-rule"></span>
@@ -497,6 +511,17 @@
                         </div>
                     }
                 }
+            }
+        }
+
+        @if (detached() && conversation().length > 0) {
+            <!-- A window that does not reach the newest message: scrolling down pages forward. -->
+            @if (newerLoading()) {
+                <app-skeleton-region label="Loading newer messages…">
+                    <ng-container *ngTemplateOutlet="historySkeleton; context: { count: 2 }" />
+                </app-skeleton-region>
+            } @else {
+                <p class="status">Scroll down for newer messages</p>
             }
         }
 
@@ -529,6 +554,33 @@
                 }
             </div>
         }
+
+        @if (showToLatest()) {
+            <!-- Sticky inside the list, so it always sits just above whatever is below the list
+                 (composer, reply bar, selection bar) without measuring any of them. -->
+            <div class="to-latest-dock">
+                <button
+                    type="button"
+                    class="to-latest"
+                    [attr.aria-label]="
+                        unreadBelow() > 0
+                            ? 'Go to latest messages, ' + unreadBelow() + ' unread'
+                            : 'Go to latest messages'
+                    "
+                    title="Go to latest messages"
+                    (click)="scrollToLatest()"
+                >
+                    <lucide-icon [img]="arrowDownIcon" />
+                    @if (unreadBelow() > 0) {
+                        <span
+                            class="to-latest-count"
+                            aria-hidden="true"
+                            >{{ unreadBelow() > 99 ? '99+' : unreadBelow() }}</span
+                        >
+                    }
+                </button>
+            </div>
+        }
     </div>
 
     @if (jumpLoading()) {
@@ -542,14 +594,6 @@
             />
             Finding message…
         </div>
-    } @else if (detached()) {
-        <button
-            type="button"
-            class="jump-status is-action"
-            (click)="backToLatest()"
-        >
-            Back to latest messages
-        </button>
     }
 
     @if (isSelecting()) {

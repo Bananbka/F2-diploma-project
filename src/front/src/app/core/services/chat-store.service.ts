@@ -52,6 +52,25 @@ interface FlightState<T> {
 
 const PAGE_SIZE = 50;
 
+/**
+ * Unread counts up to this open the newest page, as a chat with nothing unread does: the first unread
+ * is almost certainly in it. Above it the chat opens on the window around the read position instead.
+ */
+const UNREAD_FITS_PAGE = PAGE_SIZE / 2;
+
+/**
+ * Extra pages fetched backwards to find the first unread when there is no read position to centre a
+ * window on (the user never read anything here). Bounded: past it the divider marks the oldest unread
+ * loaded, and scrolling up pages the rest in as usual.
+ */
+const UNREAD_SEEK_PAGES = 4;
+
+/**
+ * The window asked for when paging forwards. There is no `after_id`; `GET .../messages/around/{id}`
+ * returns up to `limit // 2` messages newer than its target, so this is a forward page of 50.
+ */
+const NEWER_WINDOW = 100;
+
 /** A forward refused because a verified member of the target chat has a changed key. */
 export const FORWARD_KEY_CHANGED_NOTICE =
     'Not forwarded: the security key of a verified member of that chat changed. Review their safety number first.';
@@ -147,6 +166,47 @@ export interface PendingMessage {
 /** Authors of `messages`, plus whoever a forward names as its origin, for one batch name lookup. */
 export function authorIdsOf(messages: readonly DecryptedMessage[]): string[] {
     return messages.flatMap((m) => (m.forwardedFrom ? [m.senderId, m.forwardedFrom.user_id] : [m.senderId]));
+}
+
+/** History order: ObjectIds sort chronologically, the same key the server pages on. */
+function byId(a: { id: string }, b: { id: string }): number {
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+/** The later of two read positions, either of which may be absent. */
+function laterId(a: string | null, b: string | null): string | null {
+    if (a === null) {
+        return b;
+    }
+    return b !== null && b > a ? b : a;
+}
+
+/**
+ * Where the unread messages start in `loaded` (ascending), or null when nothing in it is unread.
+ *
+ * With a read position inside the loaded range the answer is exact: the first message from someone
+ * else above it, which is what the server's unread count counts. Without one (never read, or the
+ * position is older than what is loaded) it counts back `unread` messages from others instead - or,
+ * when no count is known but the position is older than everything loaded, every message from
+ * others in it is unread.
+ */
+export function firstUnreadId(
+    loaded: readonly DecryptedMessage[],
+    lastRead: string | null,
+    unread: number,
+    isOwn: (senderId: string) => boolean
+): string | null {
+    const others = loaded.filter((m) => !isOwn(m.senderId));
+    if (lastRead !== null && loaded.length > 0 && loaded[0].id <= lastRead) {
+        return others.find((m) => m.id > lastRead)?.id ?? null;
+    }
+    if (others.length === 0) {
+        return null;
+    }
+    if (unread <= 0) {
+        return lastRead !== null && loaded.length > 0 ? others[0].id : null;
+    }
+    return others[Math.max(0, others.length - unread)].id;
 }
 
 /** What the sidebar says about a message we could read, or null when it has no readable summary. */
@@ -253,6 +313,8 @@ export function pinnedPreview(message: DecryptedMessage): PinnedPreview {
 export type ConversationItem =
     | { kind: 'history-floor' }
     | { kind: 'encryption-boundary' }
+    /** Before the first message that was unread when the chat was opened; fixed for that visit. */
+    | { kind: 'unread-divider' }
     | { kind: 'message'; message: DecryptedMessage; key: string; live: boolean }
     | { kind: 'pending'; pending: PendingMessage; key: string; live: boolean };
 
@@ -337,6 +399,59 @@ export class ChatStoreService {
      * user returns to the latest.
      */
     readonly detachedFromLatest = signal(false);
+    /** A detached window is fetching the next page of newer messages (`loadNewer`). */
+    readonly newerLoading = signal(false);
+
+    /**
+     * The first message that was unread when this chat was opened, or null when nothing was.
+     *
+     * Fixed for the visit, like Telegram's divider: reading past it does not move it, and returning
+     * to the latest keeps it. Recomputed only when the chat is opened again, from the read position
+     * the server then holds - so a chat read to the end opens without it.
+     */
+    readonly unreadAnchorId = signal<string | null>(null);
+
+    /**
+     * This open should land on the unread divider rather than the newest message. Set before the
+     * history is published, so the first render that has rows already knows where to scroll.
+     */
+    readonly openAtUnread = signal(false);
+
+    /**
+     * Our own read high-water mark for the open chat: the newest message id we told the server we
+     * have seen (or the server's own value, if further along). Only `markReadUpTo` moves it.
+     */
+    private readonly activeReadMark = signal<string | null>(null);
+
+    /**
+     * Read marks this session sent, per chat. `sendRead` is debounced, so a chat reopened within that
+     * window would otherwise fetch a read-state that does not have the mark yet and show the divider
+     * above messages the user just read.
+     */
+    private readonly sentReadMarks = new Map<string, string>();
+
+    /**
+     * Bumped by every `openChat`. Each open checks it after every await and writes nothing - no
+     * signal, no ciphertext cache - once a later open (another chat, or the same one again via
+     * "to latest" or a key refresh) has started.
+     */
+    private openSeq = 0;
+
+    /**
+     * Bumped whenever the loaded history is replaced wholesale (open, reset, a jump that does not
+     * touch what is loaded). A forward page fetched for one window must not be spliced into another.
+     */
+    private windowSeq = 0;
+
+    /**
+     * Messages that arrived over the socket while the view was detached. They cannot be appended (that
+     * would leave a hole), and a forward page fetched before they were written does not contain them,
+     * so they are held and merged when the window re-attaches. Bounded; a reopen clears it.
+     */
+    private heldArrivals: MessageResponse[] = [];
+
+    /** The `loadChats` request in flight, so a cold deep link can wait for the unread counts. */
+    private chatsInFlight: Promise<void> | null = null;
 
     /**
      * Pinned messages for the open chat, newest pin last. Loaded alongside the conversation and
@@ -555,12 +670,26 @@ export class ChatStoreService {
         let boundaryEmitted = isChannel;
         let sawUnencrypted = false;
 
-        for (const message of messages) {
+        // Before the first loaded message at or after the anchor (the anchor itself may have been
+        // deleted since). Not above the first loaded message unless that is the anchor or nothing
+        // older exists: otherwise unloaded history sits between it and the real first unread.
+        const anchor = this.unreadAnchorId();
+        let unreadEmitted = anchor === null;
+        const moreAbove = this.hasMoreHistory();
+
+        for (const [index, message] of messages.entries()) {
             const unencrypted = message.status === 'plaintext' || message.status === 'legacy';
 
             if (!boundaryEmitted && sawUnencrypted && !unencrypted) {
                 items.push({ kind: 'encryption-boundary' });
                 boundaryEmitted = true;
+            }
+
+            if (!unreadEmitted && message.id >= anchor!) {
+                unreadEmitted = true;
+                if (index > 0 || message.id === anchor || !moreAbove) {
+                    items.push({ kind: 'unread-divider' });
+                }
             }
 
             sawUnencrypted ||= unencrypted;
@@ -796,6 +925,12 @@ export class ChatStoreService {
      * scroll context survive. Safe to run alongside replayed events, which are idempotent by id.
      */
     async reloadAfterGap(): Promise<void> {
+        // A read frame "sent" while the socket was down went nowhere. The server only moves a mark
+        // forward, so sending each again is harmless, and it is the only way the read survives.
+        for (const [chatId, mark] of this.sentReadMarks) {
+            this.ws.sendRead(chatId, mark);
+        }
+
         await this.loadChats();
 
         const chatId = this.activeChatId();
@@ -813,9 +948,13 @@ export class ChatStoreService {
             await this.directory.resolveMissing(authorIdsOf(fresh));
 
             const oldest = fresh[0]?.id;
-            this.messages.update((current) =>
-                oldest === undefined ? current : [...current.filter((m) => m.id < oldest), ...fresh]
-            );
+            // A detached window does not reach the newest page; merging it in would leave a silent
+            // gap between the two. Paging forward or "back to latest" fetches it instead.
+            if (!this.detachedFromLatest()) {
+                this.messages.update((current) =>
+                    oldest === undefined ? current : [...current.filter((m) => m.id < oldest), ...fresh]
+                );
+            }
             this.cachePreview(chatId, fresh);
             this.scheduleGrantRetry(chatId);
             void this.loadPinned(chatId);
@@ -872,6 +1011,18 @@ export class ChatStoreService {
     }
 
     async loadChats(): Promise<void> {
+        const run = this.fetchChats();
+        this.chatsInFlight = run;
+        try {
+            await run;
+        } finally {
+            if (this.chatsInFlight === run) {
+                this.chatsInFlight = null;
+            }
+        }
+    }
+
+    private async fetchChats(): Promise<void> {
         this.chatsLoading.set(true);
         this.chatsError.set(null);
 
@@ -879,6 +1030,9 @@ export class ChatStoreService {
             const chats = await firstValueFrom(this.chatApi.getChats());
             const merged = this.preserveKnownParticipants(chats);
             this.chats.set(merged);
+            // The server's count can lag what this session has read (`sendRead` is debounced, and a
+            // frame sent while the socket was down never arrived): recount the open chat locally.
+            this.recountActiveUnread();
             // Every listed private chat and group is recorded as encrypted now, not when it is first
             // opened: otherwise one never opened here could be relabelled as a channel unnoticed.
             this.membership.noteEncryptedChats(chats);
@@ -970,15 +1124,194 @@ export class ChatStoreService {
         this.typingUserIds.set([]);
         this.hasMoreHistory.set(false);
         this.detachedFromLatest.set(false);
+        this.newerLoading.set(false);
         this.jumpLoading.set(false);
+        this.unreadAnchorId.set(null);
+        this.openAtUnread.set(false);
+        this.activeReadMark.set(null);
+        this.heldArrivals = [];
+        this.windowSeq += 1;
     }
 
-    /** Leave a jump window and show the newest messages again. */
+    /**
+     * Leave a jump or unread window and show the newest messages again.
+     *
+     * Always the newest page, never the unread position: this is what "back to latest" and sending
+     * from a window ask for. The unread divider of this visit stays where it was.
+     */
     async returnToLatest(): Promise<void> {
         const chatId = this.activeChatId();
         if (chatId) {
-            await this.openChat(chatId);
+            await this.openChat(chatId, true);
         }
+    }
+
+    /**
+     * Page forwards from a detached window, towards the newest message.
+     *
+     * The API has no `after_id`, so this asks for the window around the newest loaded message: its
+     * newer half is the next page, its older half is already held and is dropped by id. A newer half
+     * shorter than the server's cap means the newest message has been reached, and the view
+     * re-attaches - new arrivals are appended again from then on.
+     */
+    async loadNewer(): Promise<void> {
+        const chatId = this.activeChatId();
+        const newest = this.messages().at(-1);
+        if (
+            !chatId ||
+            !newest ||
+            !this.detachedFromLatest() ||
+            this.newerLoading() ||
+            this.messagesLoading() ||
+            this.jumpLoading()
+        ) {
+            return;
+        }
+
+        // Still the same window, still ending where it did: anything else replaced or extended it
+        // while this page was in flight, and splicing the page in would be wrong.
+        const windowSeq = this.windowSeq;
+        const unchanged = () =>
+            this.activeChatId() === chatId &&
+            this.windowSeq === windowSeq &&
+            this.detachedFromLatest() &&
+            this.messages().at(-1)?.id === newest.id;
+
+        this.newerLoading.set(true);
+        try {
+            const { raw, messages: window } = await this.messages_.loadMessages(
+                chatId,
+                NEWER_WINDOW,
+                undefined,
+                undefined,
+                newest.id
+            );
+            if (!unchanged()) {
+                return;
+            }
+            const candidates = window.filter((m) => m.id > newest.id && !m.isControl);
+            await this.directory.resolveMissing(authorIdsOf(candidates));
+            if (!unchanged()) {
+                return;
+            }
+
+            raw.forEach((message) => this.rawMessages.set(message._id, message));
+            const known = new Set(this.messages().map((m) => m.id));
+            const newer = candidates.filter((m) => !known.has(m.id) && !this.deletedIds.has(m.id));
+            if (newer.length > 0) {
+                this.messages.update((current) => [...current, ...newer].sort(byId));
+            }
+            if (raw.filter((m) => m._id > newest.id).length < NEWER_WINDOW / 2) {
+                await this.reattach(chatId, windowSeq);
+            }
+            this.scheduleGrantRetry(chatId);
+        } catch {
+            // Still detached; the next scroll to the bottom tries again.
+        } finally {
+            this.newerLoading.set(false);
+        }
+    }
+
+    /**
+     * The forward pages reached the newest message: follow new arrivals again, after merging the
+     * ones that came in while detached. Those were never appended, and a page fetched before they
+     * were written does not hold them either, so without this they would be a silent gap.
+     */
+    private async reattach(chatId: string, windowSeq: number): Promise<void> {
+        const held = this.heldArrivals.sort((a, b) => (a._id < b._id ? -1 : a._id > b._id ? 1 : 0));
+        this.heldArrivals = [];
+        for (const raw of held) {
+            if (this.activeChatId() !== chatId || this.windowSeq !== windowSeq) {
+                return;
+            }
+            if (this.deletedIds.has(raw._id) || this.messages().some((m) => m.id === raw._id)) {
+                continue;
+            }
+            this.rawMessages.set(raw._id, raw);
+            // Sequential and oldest first: the ratchet is ordered.
+            const decrypted = await this.messages_.decrypt(chatId, raw);
+            if (this.activeChatId() !== chatId || this.windowSeq !== windowSeq) {
+                return;
+            }
+            this.messages.update((current) =>
+                current.some((m) => m.id === decrypted.id) ? current : [...current, decrypted].sort(byId)
+            );
+        }
+        this.detachedFromLatest.set(false);
+        this.cachePreview(chatId, this.messages());
+        this.recountActiveUnread();
+    }
+
+    /**
+     * The user has seen everything up to `messageId` (the view reports the newest message actually
+     * on screen). Moves the read mark forward only - never back - sends it through the debounced
+     * `sendRead`, and recounts what is still unread.
+     *
+     * Attached to the newest message, the count is exact: everything newer than the mark is loaded,
+     * and the server counts the same thing (others' messages above the mark). Detached, the messages
+     * just passed are subtracted instead.
+     */
+    markReadUpTo(messageId: string): void {
+        const chatId = this.activeChatId();
+        // Only a message of the open conversation: an id reported for a row of another chat (a late
+        // observer callback across a switch) must never move this chat's mark.
+        if (!chatId || messageId.startsWith('local-') || !this.messages().some((m) => m.id === messageId)) {
+            return;
+        }
+        const previous = this.activeReadMark();
+        if (previous !== null && messageId <= previous) {
+            return;
+        }
+
+        this.activeReadMark.set(messageId);
+        this.sentReadMarks.set(chatId, messageId);
+        this.ws.sendRead(chatId, messageId);
+
+        if (!this.detachedFromLatest()) {
+            this.recountActiveUnread();
+            return;
+        }
+        // Detached, newer messages are not loaded, so subtract the ones just passed. With no earlier
+        // mark there is no lower bound to count from; leave the count for the re-attach to correct.
+        if (previous === null) {
+            return;
+        }
+        const chat = this.chats().find((c) => c.id === chatId);
+        const passed = this.messages().filter(
+            (m) => m.id > previous && m.id <= messageId && !this.isOwnSender(m.senderId)
+        ).length;
+        this.setUnread(chatId, Math.max(0, (chat?.unread_count ?? 0) - passed));
+    }
+
+    /**
+     * Attached to the newest message, what is unread is exactly the loaded messages from others above
+     * the read mark - the same thing the server counts. A no-op detached or before a mark is known.
+     */
+    private recountActiveUnread(): void {
+        const chatId = this.activeChatId();
+        const mark = this.activeReadMark();
+        if (!chatId || mark === null || this.detachedFromLatest() || this.messagesLoading()) {
+            return;
+        }
+        this.setUnread(chatId, this.messages().filter((m) => m.id > mark && !this.isOwnSender(m.senderId)).length);
+    }
+
+    private setUnread(chatId: string, count: number): void {
+        const chat = this.chats().find((c) => c.id === chatId);
+        if (chat && chat.unread_count !== count) {
+            this.chats.update((list) => list.map((c) => (c.id === chatId ? { ...c, unread_count: count } : c)));
+        }
+    }
+
+    /** In the open chat: already on the list, or at or below the read mark (a replay after reconnect). */
+    private alreadySeen(messageId: string): boolean {
+        const mark = this.activeReadMark();
+        return (mark !== null && messageId <= mark) || this.messages().some((m) => m.id === messageId);
+    }
+
+    private isOwnSender(senderId: string): boolean {
+        const me = this.keyStore.currentIdentity?.userId ?? this.session.user()?.id;
+        return !!me && senderId === me;
     }
 
     /**
@@ -1029,6 +1362,7 @@ export class ChatStoreService {
                 }
             } else {
                 this.liveIds.set(new Set());
+                this.windowSeq += 1;
                 this.messages.set(incoming);
                 this.hasMoreHistory.set(window.length >= PAGE_SIZE);
                 this.detachedFromLatest.set(true);
@@ -1047,12 +1381,41 @@ export class ChatStoreService {
         }
     }
 
-    private async openChat(chatId: string): Promise<void> {
+    /**
+     * Load a conversation.
+     *
+     * Unless `latest` is asked for, it finds our read position first and opens on the first unread
+     * message rather than on the newest one (`loadUnreadWindow`). `latest` forces the newest page, for
+     * "back to latest" and a key refresh, and keeps this visit's divider.
+     *
+     * Every await is followed by a check that this is still the current open: a slow open of one chat
+     * must not write its history, keys or read position into another, and two opens of the same chat
+     * (a refresh racing "to latest") must not interleave.
+     */
+    private async openChat(chatId: string, latest = false): Promise<void> {
+        const seq = ++this.openSeq;
+        const current = () => seq === this.openSeq && this.activeChatId() === chatId;
+        const keptAnchor = latest ? this.unreadAnchorId() : null;
+        const keptMark = latest ? this.activeReadMark() : null;
         this.resetConversation();
+        this.unreadAnchorId.set(keptAnchor);
+        this.activeReadMark.set(keptMark);
         this.messagesLoading.set(true);
 
         try {
+            // A cold deep link can get here before the chat list: `GET /chats/{id}` carries no unread
+            // count, so wait for the list rather than read a 0 that only means "not loaded yet".
+            if (!latest && this.chatsInFlight && !this.chats().some((c) => c.id === chatId)) {
+                await this.chatsInFlight;
+                if (!current()) {
+                    return;
+                }
+            }
+
             const chat = await this.hydrateChat(chatId);
+            if (!current()) {
+                return;
+            }
 
             // Channels are signed rather than encrypted, so they have no epochs, no roster and no
             // grants. Asking for their keys always 404s.
@@ -1066,6 +1429,9 @@ export class ChatStoreService {
                 // Fetched before the history so the roster and grants are in place; otherwise every
                 // message from a sender we have not ingested yet would report no_key on first paint.
                 knownKeys = await this.ensureEncryptionEnabled(chatId);
+                if (!current()) {
+                    return;
+                }
                 this.chatKeys.set(knownKeys);
                 if (knownKeys && (chat?.chat_type === 'private' || chat?.chat_type === 'group')) {
                     // Seen with keys: from here on this chat can never receive a readable channel
@@ -1080,34 +1446,203 @@ export class ChatStoreService {
                 void this.verifyRosterOnOpen(chatId, chat);
             }
 
-            // Pass through what `ensureEncryptionEnabled` just fetched instead of asking
-            // `loadMessages` to fetch the same chat's keys again — this used to fire the identical
-            // `GET /crypto/chats/{id}/keys` request twice on every chat open.
-            const { raw, messages: page } = await this.messages_.loadMessages(chatId, PAGE_SIZE, undefined, knownKeys);
-            raw.forEach((message) => this.rawMessages.set(message._id, message));
-            // The server never returns control messages here; a vote that slipped through is dropped
-            // rather than shown as a message.
-            const decrypted = page.filter((m) => !m.isControl);
+            // Opening never marks the chat read: the view reports what actually scrolls into sight
+            // (`markReadUpTo`). Marking the newest message here is how a thousand unread messages
+            // used to vanish the moment the chat was clicked, unseen.
+            const opened = latest
+                ? { ...(await this.loadLatestPage(chatId, knownKeys)), anchor: null, detached: false }
+                : await this.loadUnreadWindow(chatId, knownKeys, current);
+            if (!current()) {
+                return;
+            }
+            const decrypted = opened.messages;
 
             // Authors who have since left (or deleted their account) are no longer participants, so
             // the roster lookup in `hydrateChat` never named them.
             await this.directory.resolveMissing(authorIdsOf(decrypted));
+            if (!current()) {
+                return;
+            }
 
+            opened.raw.forEach((message) => this.rawMessages.set(message._id, message));
+            if ('readRows' in opened && opened.readRows) {
+                this.readState.set(new Map(opened.readRows.map((row) => [row.user_id, row.last_read_message_id])));
+            }
+            if ('lastRead' in opened) {
+                this.activeReadMark.set(opened.lastRead);
+            }
             // The first render of history is never animated, including anything that raced it.
             this.liveIds.set(new Set());
+            // The divider and the scroll intent go first, so the first render with rows has both.
+            if (!latest) {
+                this.unreadAnchorId.set(opened.anchor);
+                this.openAtUnread.set(opened.anchor !== null);
+            }
+            this.hasMoreHistory.set(opened.hasMore);
+            this.detachedFromLatest.set(opened.detached);
+            this.windowSeq += 1;
             this.messages.set(decrypted);
-            this.hasMoreHistory.set(page.length === PAGE_SIZE);
-            this.cachePreview(chatId, decrypted);
+            if (!opened.detached) {
+                this.cachePreview(chatId, decrypted);
+            }
             this.scheduleGrantRetry(chatId);
             void this.loadPinned(chatId);
-            void this.loadReadState(chatId);
+            if (latest) {
+                // The unread path already fetched it, to find the read position.
+                void this.loadReadState(chatId);
+            }
 
-            await this.markRead(chatId, decrypted);
+            await this.clearManualUnread(chatId);
         } catch {
-            this.messages.set([]);
+            if (current()) {
+                this.messages.set([]);
+            }
         } finally {
-            this.messagesLoading.set(false);
+            if (seq === this.openSeq) {
+                this.messagesLoading.set(false);
+            }
         }
+    }
+
+    /**
+     * The newest page, as every open without unread messages loads it. Writes nothing: the caller
+     * stores the ciphertext once it knows the open is still current.
+     *
+     * Passes through what `ensureEncryptionEnabled` just fetched instead of asking `loadMessages` to
+     * fetch the same chat's keys again — this used to fire the identical `GET /crypto/chats/{id}/keys`
+     * request twice on every chat open.
+     */
+    private async loadLatestPage(
+        chatId: string,
+        keys: ChatKeys | null | undefined
+    ): Promise<{ raw: MessageResponse[]; messages: DecryptedMessage[]; hasMore: boolean }> {
+        const { raw, messages: page } = await this.messages_.loadMessages(chatId, PAGE_SIZE, undefined, keys);
+        // The server never returns control messages here; a vote that slipped through is dropped
+        // rather than shown as a message.
+        return { raw, messages: page.filter((m) => !m.isControl), hasMore: page.length === PAGE_SIZE };
+    }
+
+    /**
+     * The history to open a chat on, and where its unread messages start (null when nothing is).
+     *
+     * Decided from our read position and the messages themselves, not from the list's unread count
+     * alone, which a cold deep link may not have yet: a message from someone else above the read
+     * position is unread whatever the count says.
+     *
+     * Many unread: the window around our read position (`GET .../messages/around/{id}`), decrypted
+     * oldest first like any page. It reaches the newest message only when its newer half came back
+     * short; otherwise the view is detached and `loadNewer` pages forwards. Otherwise - few unread,
+     * no read position, or one the server no longer has (deleted, below a cleared history) - the
+     * newest page, paged back a bounded number of times until the first unread is in it.
+     *
+     * Writes nothing; `current` stops it as soon as the open is superseded.
+     */
+    private async loadUnreadWindow(
+        chatId: string,
+        keys: ChatKeys | null | undefined,
+        current: () => boolean
+    ): Promise<{
+        raw: MessageResponse[];
+        messages: DecryptedMessage[];
+        hasMore: boolean;
+        detached: boolean;
+        anchor: string | null;
+        lastRead: string | null;
+        readRows: ParticipantReadState[] | null;
+    }> {
+        const { lastRead, rows: readRows } = await this.fetchOwnReadMark(chatId);
+        const unread = this.chats().find((c) => c.id === chatId)?.unread_count ?? 0;
+        const isOwn = (senderId: string) => this.isOwnSender(senderId);
+        const superseded = { raw: [], messages: [], hasMore: false, detached: false, anchor: null, lastRead, readRows };
+        if (!current()) {
+            return superseded;
+        }
+
+        if (lastRead !== null && unread > UNREAD_FITS_PAGE) {
+            try {
+                const { raw, messages: page } = await this.messages_.loadMessages(
+                    chatId,
+                    PAGE_SIZE,
+                    undefined,
+                    keys,
+                    lastRead
+                );
+                if (!current()) {
+                    return superseded;
+                }
+                const window = page.filter((m) => !m.isControl);
+                const anchor = firstUnreadId(window, lastRead, unread, isOwn);
+                if (anchor !== null) {
+                    const newer = raw.filter((m) => m._id > lastRead).length;
+                    const older = raw.filter((m) => m._id < lastRead).length;
+                    const olderCap = PAGE_SIZE - 1 - newer;
+                    return {
+                        raw,
+                        messages: window,
+                        hasMore: olderCap > 0 && older >= olderCap,
+                        detached: newer >= PAGE_SIZE / 2,
+                        anchor,
+                        lastRead,
+                        readRows,
+                    };
+                }
+            } catch (error) {
+                if (!(error instanceof HttpErrorResponse && error.status === 404)) {
+                    throw error;
+                }
+            }
+        }
+
+        const latestPage = await this.loadLatestPage(chatId, keys);
+        let { messages, hasMore } = latestPage;
+        const raw = [...latestPage.raw];
+        // Paging back only when the count says there is unread to find above the page: a read position
+        // older than it, or (without one) more unread than it holds.
+        const reached = () =>
+            lastRead !== null
+                ? messages.length > 0 && messages[0].id <= lastRead
+                : messages.filter((m) => !isOwn(m.senderId)).length >= unread;
+        for (
+            let pages = 0;
+            unread > 0 && hasMore && messages.length > 0 && !reached() && pages < UNREAD_SEEK_PAGES;
+            pages += 1
+        ) {
+            if (!current()) {
+                return superseded;
+            }
+            const older = await this.messages_.loadMessages(chatId, PAGE_SIZE, messages[0].id, keys);
+            raw.push(...older.raw);
+            messages = [...older.messages.filter((m) => !m.isControl), ...messages];
+            hasMore = older.messages.length === PAGE_SIZE;
+        }
+        return {
+            raw,
+            messages,
+            hasMore,
+            detached: false,
+            anchor: firstUnreadId(messages, lastRead, unread, isOwn),
+            lastRead,
+            readRows,
+        };
+    }
+
+    /**
+     * Our own read position in `chatId`: the server's, or the one this session last sent if that is
+     * further along (it may still be inside `sendRead`'s debounce). Writes nothing.
+     */
+    private async fetchOwnReadMark(
+        chatId: string
+    ): Promise<{ lastRead: string | null; rows: ParticipantReadState[] | null }> {
+        let server: string | null = null;
+        let rows: ParticipantReadState[] | null = null;
+        try {
+            rows = await firstValueFrom(this.chatApi.getReadState(chatId));
+            const me = this.keyStore.currentIdentity?.userId ?? this.session.user()?.id;
+            server = rows.find((row) => row.user_id === me)?.last_read_message_id ?? null;
+        } catch {
+            // Unknown: the open falls back to counting back from the newest message.
+        }
+        return { lastRead: laterId(server, this.sentReadMarks.get(chatId) ?? null), rows };
     }
 
     /**
@@ -2458,6 +2993,12 @@ export class ChatStoreService {
             this.readState.set(
                 new Map(rows.map((row: ParticipantReadState) => [row.user_id, row.last_read_message_id]))
             );
+            if (chatId === this.activeChatId()) {
+                // Another device may have read further; nothing at or below that needs sending again.
+                const me = this.keyStore.currentIdentity?.userId ?? this.session.user()?.id;
+                const own = rows.find((row) => row.user_id === me)?.last_read_message_id ?? null;
+                this.activeReadMark.update((mark) => laterId(mark, own));
+            }
         } catch {
             this.readState.set(new Map());
         }
@@ -2547,7 +3088,8 @@ export class ChatStoreService {
 
         this.memberVerificationError.set(null);
         this.memberVerificationCode.set(null);
-        await this.openChat(chatId);
+        // The newest page, as before: a key refresh must not move the reader to the unread divider.
+        await this.openChat(chatId, true);
     }
 
     /**
@@ -2694,17 +3236,14 @@ export class ChatStoreService {
         }
     }
 
-    private async markRead(chatId: string, decrypted: DecryptedMessage[]): Promise<void> {
-        const newest = decrypted.at(-1);
+    /**
+     * Opening a chat clears the manual "unread" flag - and only that. The read position moves as
+     * messages are actually seen (`markReadUpTo`), never on open.
+     */
+    private async clearManualUnread(chatId: string): Promise<void> {
         const flagged = this.chats().find((c) => c.id === chatId)?.marked_unread === true;
 
-        if (newest) {
-            this.ws.sendRead(chatId, newest.id);
-            this.chats.update((list) => list.map((c) => (c.id === chatId ? { ...c, unread_count: 0 } : c)));
-        }
-
-        // The manual flag is cleared by the server's answer, never assumed locally. An empty page has
-        // no read frame to send, so the flag is cleared explicitly there; the call is idempotent.
+        // Cleared by the server's answer, never assumed locally; the call is idempotent.
         if (flagged) {
             await this.setMarkedUnread(chatId, false);
         }
@@ -2726,24 +3265,20 @@ export class ChatStoreService {
         }
 
         this.bumpChatPreview(chatId, raw);
+        const active = chatId === this.activeChatId();
 
-        // Viewing an old window: appending would leave a hole between it and the newest message. It is
-        // fetched with the rest when the user returns to the latest.
-        if (chatId === this.activeChatId() && this.detachedFromLatest()) {
-            return;
-        }
-
-        if (chatId !== this.activeChatId()) {
-            // Our own message (the echo of a forward into this chat, or a send from another device)
-            // is never unread. If its plaintext is already held it also gives the row a real preview.
-            if (this.isOwnMessage(raw)) {
+        // Our own message (the echo of a forward into this chat, or a send from another device) is
+        // never unread. In a closed chat, if its plaintext is already held, it also gives the row a
+        // real preview.
+        if (this.isOwnMessage(raw)) {
+            if (!active) {
                 this.previewFromOpened(chatId, raw);
                 return;
             }
-            // A replayed event must not count twice towards the unread badge.
-            if (this.countedUnread.has(raw._id)) {
-                return;
-            }
+        } else if (!this.countedUnread.has(raw._id) && !(active && this.alreadySeen(raw._id))) {
+            // Unread until it is seen - in the open chat too, where it is what the "to latest"
+            // button counts. The view marks it read once it is actually on screen. A replayed event
+            // must not count twice.
             this.countedUnread.add(raw._id);
             if (this.countedUnread.size > 2000) {
                 this.countedUnread.delete(this.countedUnread.values().next().value as string);
@@ -2751,6 +3286,17 @@ export class ChatStoreService {
             this.chats.update((list) =>
                 list.map((c) => (c.id === chatId ? { ...c, unread_count: c.unread_count + 1 } : c))
             );
+        }
+
+        // Viewing an old window: appending would leave a hole between it and the newest message. It is
+        // fetched when paging forward reaches it, or with the rest when the user returns to the latest.
+        if (!active) {
+            return;
+        }
+        if (this.detachedFromLatest()) {
+            if (this.heldArrivals.length < 1000 && !this.heldArrivals.some((held) => held._id === raw._id)) {
+                this.heldArrivals.push(raw);
+            }
             return;
         }
 
@@ -2768,7 +3314,6 @@ export class ChatStoreService {
             this.adoptPending(raw._id, echoOf.localId);
         }
         this.appendDecrypted(decrypted);
-        this.ws.sendRead(chatId, raw._id);
         // A forward names someone who may never have been in a roster we loaded.
         void this.directory.resolveMissing(authorIdsOf([decrypted]));
 

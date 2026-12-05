@@ -110,6 +110,55 @@ many messages could not be read.
   tick's tooltip ("Read by N of M") - no "N/M" number is drawn next to the time. `MessageDocument.is_read` — a
   single boolean per message — is not the source for any of this: one member reading a group
   message used to flip it for everyone, which is why this used to be sent-tick-only.
+- **Unread messages** (backlog 47) - a chat opened with `unread_count > 0` opens on its first unread
+  message, never on the newest one, and opening marks **nothing** read. An "Unread messages" divider
+  (`unread-divider` in `ChatStoreService.conversation`) sits before the first message from someone
+  else above our read position, and the pane lands with the divider near the top, instantly (no
+  animation, reduced motion or not). Our own messages are never unread, so the divider goes after
+  them. How the window is loaded:
+  - Read position from `GET /chats/{id}/read-state` (our row), or the mark this session last sent if
+    that is further along (`sendRead` is debounced, so a quick reopen would otherwise show read
+    messages as unread). Fetched on every open, and the divider is decided from it and the messages
+    themselves (any message from someone else above it is unread), not from the list's count alone:
+    a cold deep link can open before the chat list has loaded, and `GET /chats/{id}` carries no
+    count. A list request already in flight is awaited first.
+  - More than 25 unread: `GET .../messages/around/{last_read}?limit=50`. If its newer half came back
+    at the server's cap (25), the window does not reach the newest message and the view is
+    **detached**, as for a jump. Scrolling to its bottom pages forward with the around endpoint on the
+    newest loaded id and `limit=100` (there is no `after_id`), merging by id; a newer half under 50
+    means the newest message was reached and the view re-attaches. New arrivals while detached are
+    not appended (that would leave a hole) but count as unread and are held (up to 1000); on
+    re-attach the held ones newer than the window are decrypted oldest first and merged by id, since
+    a forward page fetched before they were written does not contain them. Paging also runs once after
+    landing and after each page settles, not only on a scroll event, and a page that comes back for
+    a window a jump has since replaced is dropped.
+  - 25 or fewer, no read position at all (never read anything here), or one the server answers 404
+    for (deleted, below a cleared history): the newest page, paged back at most 4 times until the
+    position (or, without one, `unread_count` messages from others) is loaded; then counted back
+    from the newest. Past the bound, the divider marks the oldest unread loaded.
+  - **Progressive read.** The view watches message rows with an `IntersectionObserver` (60% of the
+    row, or 60% of the pane for a taller row) and sends the newest one on screen through the
+    debounced `sendRead` - only once the opening scroll has landed, and only while the tab is
+    visible and focused; refocusing re-reports what is on screen. The observer only says which rows
+    to look at; whether a row is on screen is measured at that moment (and the whole set is
+    re-measured after the landing scroll), because an entry computed before a programmatic scroll can
+    arrive after it - at open that would read the backlog from the bottom position the pane briefly
+    had. The mark only moves forward, and only to a message of the open conversation.
+    `unread_count` is recounted as the mark moves (exactly, from the loaded messages, when attached;
+    by subtracting what was passed when detached), so reaching the bottom reads everything. A message
+    arriving in the open chat counts as unread until it is seen, and the old "read on arrival" frame
+    is gone. A mark recorded while the socket was down is sent again on reconnect (the server only
+    moves marks forward), and the open chat's count is recounted locally after every list reload.
+    Every open checks after each await that it is still the current one, so a slow open of one chat
+    never writes its history or read position into another.
+  - **"To latest" button** - a round button at the bottom right of the list whenever the reader is
+    away from the bottom or on a detached window, with the unread count as a badge (99+ above 99).
+    Attached, it glides to the bottom (instant under reduced motion); detached, it loads the newest
+    page (`returnToLatest`), keeping this visit's divider. New arrivals never pull a reader who has
+    scrolled up; they raise the count instead.
+  - The divider stays where it was for the whole visit, including after "to latest". The next open
+    recomputes it: a chat read to the end opens at the bottom with no divider; one still partly
+    unread opens on what is left. A chat with nothing unread opens at the bottom exactly as before.
 
 ## Security-critical states
 
@@ -235,7 +284,7 @@ Pinned-message bar, reply quotes and search results can point at a message older
 `GET /chats/{chat_id}/messages/around/{message_id}?limit=50` (limit 1..100, default 50)
 
 - Returns the usual `SuccessResponse[list[MessageResponse]]`, **newest first**, same as `GET /chats/{id}/messages`. The target is always in the list. Up to `limit // 2` newer messages are included; the rest of the budget is older messages, so near the newest end the window is older-heavy and near the oldest end it is shorter.
-- Merge by `_id` with the loaded history (the client already dedups and orders by ObjectId); continue paging older with `before_id` = the oldest `_id` returned. To page newer there is no `after_id`; reload the window or rely on the websocket.
+- Merge by `_id` with the loaded history (the client already dedups and orders by ObjectId); continue paging older with `before_id` = the oldest `_id` returned. To page newer there is no `after_id`; the client asks for the window around its newest loaded message with `limit=100` and keeps the newer half (see *Unread messages*).
 - Same history floor and control-message exclusion as the plain listing. Errors: 403 if not a participant, 400 `INVALID_ID` for a malformed id, 404 `MESSAGE_NOT_FOUND` for a message that does not exist, is in another chat, is a control message or lies below the caller's history floor (one answer for all, so it cannot be used to probe other chats).
 
 ## Help tips and the help centre
@@ -247,3 +296,13 @@ Long explanations do not sit in the interface any more: a surface keeps ONE shor
 - **Help centre** (`features/help`, mounted once in the app root): `/help` and `/help/:slug` open it over the chat shell like the other deep-link dialogs (cancelled from inside the shell, redirected to `/chats` on a cold load, under `authGuard`); the tips open it directly through `HelpService`, so it also works over the unlock screen. Search box (title, summary and body, every word required), articles grouped by category, an article view with a Back button and a close button. An unknown slug shows the index and a toast. Full screen on a phone with the header kept in place (`phone-sheet(full)`). Reachable from the account menu ("Help"), the Settings header and every tip.
 - **What was shortened to one line plus a tip:** Security (the change-password note, devices and prekey, the pointer to safety numbers), Privacy & data, the profile avatar hint, the safety-number notice, the poll anonymity line, the channel notice, the encryption panel's channel and status lines, the join-invite channel tag, the "add member rotates keys" note in chat info, and the unlock hint about reset.
 - **What was deliberately NOT hidden:** every blocking or dangerous warning stays visible and keeps its full text: the key-changed banner and send block, the member-set and roster alarms (chat view, chat info, encryption panel), the safety-number alarms, the account deletion consequences list, the owner-cannot-leave note and the reset consequence on the unlock screen. Some of these gained a tip as an addition, never as a replacement.
+
+## Theme: dark, light, system
+
+The palette has a light variant (see `docs/brand.md`, Tokens and Theme). Nothing about the security states changes with it: every `DecryptStatus` keeps its own placeholder, explanation and tone, and the tones stay accents on top of the bubble rather than fills, so they hold on either theme.
+
+- **Text contrast is 4.5:1 on both themes**, checked by `core/services/theme-tokens.spec.ts`, which reads the tokens the browser resolves for each theme: primary, secondary and placeholder text on every surface, links, the status colours as text and on their tinted panels, the default bubbles, and custom bubble colours on each theme's backdrop.
+- **The status colours as text are one step darker on light** (`--mg-danger-text`, `--mg-warning-text`), so a warning, a key-change banner or a member-set alarm is as legible on white as on near-black.
+- **A custom bubble colour is judged against the active theme's background.** Text, muted text, accent and the warn and danger colours inside a bubble are derived from the colour composited over the chat background, so switching theme recomputes them (translucent white gets dark text on a light chat and white text on a dark one). The Appearance tab's readability warning uses the same backdrop.
+- **The map keeps its tiles at full brightness on light** (dimmed on dark); the safety-number QR card, the media viewer and image overlays do not change with the theme.
+- **Per device.** The choice is in `localStorage` (`mg.theme.v1`), not in the account, so it does not follow the user to another device. Signing out does not reset it. The server's appearance document has no theme field.

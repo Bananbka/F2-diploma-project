@@ -1835,6 +1835,379 @@ describe('ChatStoreService', () => {
         });
     });
 
+    describe('opening on unread messages (backlog 47)', () => {
+        let chatApi: jasmine.SpyObj<ChatApiService>;
+        let messages: jasmine.SpyObj<MessageService>;
+        let sendRead: jasmine.Spy;
+
+        const KEYS = { current_epoch: 1, epochs: [], distributions: [] } as unknown as ChatKeys;
+        /** A 24-hex ObjectId-shaped id: these compare in history order, as the real ones do. */
+        const oid = (n: number) => n.toString(16).padStart(24, '0');
+        const peerMessage = (n: number): DecryptedMessage => ({ ...decrypted(oid(n), 'ok'), senderId: PEER });
+        const range = (from: number, to: number) =>
+            Array.from({ length: to - from + 1 }, (_, i) => peerMessage(from + i));
+        /** `loadMessages` hands back ciphertext too; the store reads `_id` from it to size the window. */
+        const page = (list: DecryptedMessage[]) => ({
+            raw: list.map((m) => messageResponse({ _id: m.id, sender_id: m.senderId })),
+            messages: list,
+        });
+        const shape = () => store.conversation().map((item) => (item.kind === 'message' ? item.message.id : item.kind));
+        const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+        async function open(unread: number, lastRead: string | null): Promise<void> {
+            store.chats.set([chat({ unread_count: unread })]);
+            chatApi.getReadState.and.returnValue(
+                of([
+                    { user_id: ME, last_read_message_id: lastRead },
+                    { user_id: PEER, last_read_message_id: null },
+                ])
+            );
+            store.activeChatId.set(CHAT);
+            await settle();
+        }
+
+        beforeEach(() => {
+            sessionUser = { id: ME };
+            chatApi = TestBed.inject(ChatApiService) as jasmine.SpyObj<ChatApiService>;
+            messages = TestBed.inject(MessageService) as jasmine.SpyObj<MessageService>;
+            const cryptoApi = TestBed.inject(CryptoApiService) as jasmine.SpyObj<CryptoApiService>;
+            chatApi.getChat.and.returnValue(of(chat()));
+            chatApi.getPinnedMessages.and.returnValue(of([]));
+            cryptoApi.getChatKeys.and.returnValue(of(KEYS));
+            cryptoApi.getRoster.and.returnValue(throwError(() => new Error('offline')));
+            sendRead = spyOn(TestBed.inject(WebSocketService), 'sendRead');
+        });
+
+        it('loads the window around the read position and puts the divider before the first unread', async () => {
+            // 80 unread after #100: the server's window is 24 older, the target and 25 newer.
+            messages.loadMessages.and.resolveTo(page(range(76, 125)));
+
+            await open(80, oid(100));
+
+            expect(messages.loadMessages).toHaveBeenCalledOnceWith(CHAT, 50, undefined, KEYS, oid(100));
+            const items = shape();
+            expect(items[items.indexOf('unread-divider') - 1]).toBe(oid(100));
+            expect(items[items.indexOf('unread-divider') + 1]).toBe(oid(101));
+            expect(store.unreadAnchorId()).toBe(oid(101));
+            expect(store.openAtUnread()).toBeTrue();
+            // 25 newer came back, the server's cap: there may be more, so the window is detached.
+            expect(store.detachedFromLatest()).toBeTrue();
+            expect(store.hasMoreHistory()).toBeTrue();
+        });
+
+        it('never marks the chat read on open', async () => {
+            messages.loadMessages.and.resolveTo(page(range(76, 125)));
+
+            await open(80, oid(100));
+
+            expect(sendRead).not.toHaveBeenCalled();
+            expect(store.chats()[0].unread_count).toBe(80);
+        });
+
+        it('opens the newest page when few are unread, still with the divider', async () => {
+            messages.loadMessages.and.resolveTo(page(range(51, 100)));
+
+            await open(3, oid(97));
+
+            expect(messages.loadMessages).toHaveBeenCalledOnceWith(CHAT, 50, undefined, KEYS);
+            expect(shape().slice(-6)).toEqual([oid(96), oid(97), 'unread-divider', oid(98), oid(99), oid(100)]);
+            expect(store.detachedFromLatest()).toBeFalse();
+            expect(sendRead).not.toHaveBeenCalled();
+        });
+
+        it('places the divider after our own messages, which are never unread', async () => {
+            const own = (n: number): DecryptedMessage => ({ ...peerMessage(n), senderId: ME });
+            messages.loadMessages.and.resolveTo(page([...range(1, 5), own(6), own(7), peerMessage(8)]));
+
+            await open(1, oid(5));
+
+            expect(shape()).toEqual([oid(1), oid(2), oid(3), oid(4), oid(5), oid(6), oid(7), 'unread-divider', oid(8)]);
+        });
+
+        it('opens a chat with nothing unread on the newest page, with no divider', async () => {
+            messages.loadMessages.and.resolveTo(page(range(51, 100)));
+
+            await open(0, oid(100));
+
+            expect(messages.loadMessages).toHaveBeenCalledOnceWith(CHAT, 50, undefined, KEYS);
+            expect(shape()).not.toContain('unread-divider');
+            expect(store.openAtUnread()).toBeFalse();
+            expect(store.detachedFromLatest()).toBeFalse();
+        });
+
+        it('counts back from the newest when the read position is gone', async () => {
+            messages.loadMessages.and.callFake(async (...args: unknown[]) => {
+                if (args[4] !== undefined) {
+                    throw new HttpErrorResponse({ status: 404, error: { error_code: 'MESSAGE_NOT_FOUND' } });
+                }
+                // The history was cleared below #61, taking the read position with it.
+                return page(range(61, 100));
+            });
+
+            await open(30, oid(10));
+
+            // Counted back from the newest instead: 30 unread start at #71.
+            expect(store.unreadAnchorId()).toBe(oid(71));
+            expect(store.detachedFromLatest()).toBeFalse();
+        });
+
+        it('pages back to find the start when there is no read position at all', async () => {
+            messages.loadMessages.and.callFake(async (...args: unknown[]) =>
+                args[2] === undefined ? page(range(51, 100)) : page(range(1, 50))
+            );
+
+            await open(70, null);
+
+            expect(messages.loadMessages.calls.mostRecent().args[2]).toBe(oid(51));
+            expect(store.messages().length).toBe(100);
+            expect(store.unreadAnchorId()).toBe(oid(31));
+        });
+
+        it('decides from the read position on a cold deep link, before the list has a count', async () => {
+            store.chats.set([]);
+            chatApi.getReadState.and.returnValue(of([{ user_id: ME, last_read_message_id: oid(97) }]));
+            messages.loadMessages.and.resolveTo(page(range(51, 100)));
+
+            store.activeChatId.set(CHAT);
+            await settle();
+
+            expect(store.unreadAnchorId()).toBe(oid(98));
+            expect(store.openAtUnread()).toBeTrue();
+            expect(sendRead).not.toHaveBeenCalled();
+        });
+
+        it('waits for a chat list already in flight to learn how much is unread', async () => {
+            const list = new Subject<Chat[]>();
+            chatApi.getChats.and.returnValue(list);
+            store.chats.set([]);
+            chatApi.getReadState.and.returnValue(of([{ user_id: ME, last_read_message_id: oid(100) }]));
+            messages.loadMessages.and.resolveTo(page(range(76, 125)));
+
+            const loading = store.loadChats();
+            store.activeChatId.set(CHAT);
+            await settle();
+            expect(messages.loadMessages).not.toHaveBeenCalled();
+
+            list.next([chat({ unread_count: 80 })]);
+            list.complete();
+            await loading;
+            await settle();
+
+            expect(messages.loadMessages).toHaveBeenCalledOnceWith(CHAT, 50, undefined, KEYS, oid(100));
+            expect(store.unreadAnchorId()).toBe(oid(101));
+        });
+
+        it('writes nothing of a chat whose open was overtaken by another', async () => {
+            const OTHER_CHAT = 'd0000000-0000-4000-8000-000000000004';
+            store.chats.set([chat({ unread_count: 3 }), chat({ id: OTHER_CHAT, unread_count: 0 })]);
+            chatApi.getChat.and.callFake((chatId: string) => of(chat({ id: chatId })));
+            chatApi.getReadState.and.callFake((chatId: string) =>
+                of(chatId === CHAT ? [{ user_id: ME, last_read_message_id: oid(97) }] : [])
+            );
+            let releaseFirst!: () => void;
+            messages.loadMessages.and.callFake(async (chatId: string) => {
+                if (chatId === CHAT) {
+                    await new Promise<void>((resolve) => (releaseFirst = resolve));
+                    return page(range(51, 100));
+                }
+                return page(range(200, 210));
+            });
+
+            store.activeChatId.set(CHAT);
+            await settle();
+            store.activeChatId.set(OTHER_CHAT);
+            await settle();
+            releaseFirst();
+            await settle();
+
+            expect(store.messages()[0].id).toBe(oid(200));
+            expect(store.unreadAnchorId()).toBeNull();
+            expect(store.readState().has(ME)).toBeFalse();
+            store.markReadUpTo(oid(98));
+            expect(sendRead).not.toHaveBeenCalled();
+        });
+
+        it('sends the read mark again after a reconnect, since a frame sent while offline was lost', async () => {
+            messages.loadMessages.and.resolveTo(page(range(51, 100)));
+            await open(3, oid(97));
+            store.markReadUpTo(oid(98));
+            sendRead.calls.reset();
+            chatApi.getChats.and.returnValue(of([chat({ unread_count: 3 })]));
+
+            await store.reloadAfterGap();
+
+            expect(sendRead).toHaveBeenCalledWith(CHAT, oid(98));
+            // The list's count predates the lost frame; the open chat is recounted locally.
+            expect(store.chats()[0].unread_count).toBe(2);
+        });
+
+        describe('reading progressively', () => {
+            beforeEach(async () => {
+                messages.loadMessages.and.resolveTo(page(range(51, 100)));
+                await open(3, oid(97));
+            });
+
+            it('sends the newest seen id and recounts what is still unread', () => {
+                store.markReadUpTo(oid(98));
+
+                expect(sendRead).toHaveBeenCalledOnceWith(CHAT, oid(98));
+                expect(store.chats()[0].unread_count).toBe(2);
+            });
+
+            it('never moves the mark backwards', () => {
+                store.markReadUpTo(oid(99));
+                store.markReadUpTo(oid(98));
+                store.markReadUpTo(oid(97));
+
+                expect(sendRead).toHaveBeenCalledTimes(1);
+                expect(store.chats()[0].unread_count).toBe(1);
+            });
+
+            it('reads everything once the newest message is seen', () => {
+                store.markReadUpTo(oid(100));
+
+                expect(store.chats()[0].unread_count).toBe(0);
+            });
+
+            it('ignores an unsent row', () => {
+                store.markReadUpTo('local-1');
+
+                expect(sendRead).not.toHaveBeenCalled();
+            });
+
+            it('keeps the divider in place while the chat stays open', () => {
+                store.markReadUpTo(oid(100));
+
+                expect(shape().indexOf('unread-divider')).toBe(shape().indexOf(oid(98)) - 1);
+            });
+
+            it('counts a new message from someone else as unread rather than reading it', async () => {
+                const incoming = (
+                    store as unknown as { onIncomingMessage(c: string, r: Record<string, unknown>): Promise<void> }
+                ).onIncomingMessage.bind(store);
+                messages.decrypt.and.resolveTo(peerMessage(101));
+
+                await incoming(CHAT, messageResponse({ _id: oid(101), sender_id: PEER }) as never);
+
+                expect(store.messages().at(-1)?.id).toBe(oid(101));
+                expect(store.chats()[0].unread_count).toBe(4);
+                expect(sendRead).not.toHaveBeenCalled();
+            });
+
+            it('reopens on what is still unread, counting reads the debounce has not sent yet', async () => {
+                store.markReadUpTo(oid(98));
+                store.activeChatId.set(null);
+                await settle();
+
+                // The server still says #97: the read for #98 may be inside sendRead's debounce.
+                await open(store.chats()[0].unread_count, oid(97));
+
+                expect(store.unreadAnchorId()).toBe(oid(99));
+            });
+
+            it('opens with no divider once everything was read', async () => {
+                store.markReadUpTo(oid(100));
+                store.activeChatId.set(null);
+                await settle();
+
+                await open(store.chats()[0].unread_count, oid(100));
+
+                expect(shape()).not.toContain('unread-divider');
+            });
+        });
+
+        describe('a detached unread window', () => {
+            beforeEach(async () => {
+                messages.loadMessages.and.resolveTo(page(range(76, 125)));
+                await open(80, oid(100));
+                messages.loadMessages.calls.reset();
+            });
+
+            it('pages forward from the newest loaded message, merging by id', async () => {
+                // Around #125 with a limit of 100: up to 50 newer. 15 came back, so this is the end.
+                messages.loadMessages.and.resolveTo(page(range(76, 140)));
+
+                await store.loadNewer();
+
+                expect(messages.loadMessages).toHaveBeenCalledOnceWith(CHAT, 100, undefined, undefined, oid(125));
+                const loadedIds = store.messages().map((m) => m.id);
+                expect(loadedIds.length).toBe(new Set(loadedIds).size);
+                expect(loadedIds.at(-1)).toBe(oid(140));
+                expect(store.detachedFromLatest()).toBeFalse();
+            });
+
+            it('stays detached while the forward page is full', async () => {
+                messages.loadMessages.and.resolveTo(page(range(76, 175)));
+
+                await store.loadNewer();
+
+                expect(store.messages().at(-1)?.id).toBe(oid(175));
+                expect(store.detachedFromLatest()).toBeTrue();
+            });
+
+            it('merges arrivals held while detached when the forward pages reach the newest', async () => {
+                const incoming = (
+                    store as unknown as { onIncomingMessage(c: string, r: Record<string, unknown>): Promise<void> }
+                ).onIncomingMessage.bind(store);
+                await incoming(CHAT, messageResponse({ _id: oid(141), sender_id: PEER }) as never);
+                messages.decrypt.and.resolveTo(peerMessage(141));
+                // Fetched before #141 was written, so it does not hold it.
+                messages.loadMessages.and.resolveTo(page(range(76, 140)));
+
+                await store.loadNewer();
+
+                expect(store.messages().at(-1)?.id).toBe(oid(141));
+                expect(store.detachedFromLatest()).toBeFalse();
+            });
+
+            it('does not splice a forward page into a window a jump swapped in meanwhile', async () => {
+                let release!: () => void;
+                messages.loadMessages.and.callFake(async () => {
+                    await new Promise<void>((resolve) => (release = resolve));
+                    return page(range(76, 140));
+                });
+                const paging = store.loadNewer();
+                await Promise.resolve();
+                messages.loadMessages.and.resolveTo(page(range(1, 10)));
+                const pagingRelease = release;
+                await store.revealMessage(oid(5));
+
+                pagingRelease();
+                await paging;
+
+                expect(store.messages().map((m) => m.id)).toEqual(range(1, 10).map((m) => m.id));
+            });
+
+            it('subtracts what was read from the count, since newer messages are not loaded', () => {
+                store.markReadUpTo(oid(110));
+
+                expect(store.chats()[0].unread_count).toBe(70);
+            });
+
+            it('counts arrivals on the button without appending them to the window', async () => {
+                const incoming = (
+                    store as unknown as { onIncomingMessage(c: string, r: Record<string, unknown>): Promise<void> }
+                ).onIncomingMessage.bind(store);
+
+                await incoming(CHAT, messageResponse({ _id: oid(500), sender_id: PEER }) as never);
+
+                expect(store.chats()[0].unread_count).toBe(81);
+                expect(store.messages().at(-1)?.id).toBe(oid(125));
+            });
+
+            it('returns to the newest page, keeping the divider of this visit', async () => {
+                messages.loadMessages.and.resolveTo(page(range(151, 200)));
+
+                await store.returnToLatest();
+
+                expect(messages.loadMessages).toHaveBeenCalledOnceWith(CHAT, 50, undefined, KEYS);
+                expect(store.detachedFromLatest()).toBeFalse();
+                expect(store.openAtUnread()).toBeFalse();
+                expect(store.unreadAnchorId()).toBe(oid(101));
+            });
+        });
+    });
+
     describe('editMessage', () => {
         it('threads the caller-supplied attachment list through to MessageService.editText', async () => {
             const messages = TestBed.inject(MessageService) as jasmine.SpyObj<MessageService>;
@@ -2197,7 +2570,7 @@ describe('ChatStoreService', () => {
             chatApi.markChatUnread.and.returnValue(of({ chat_id: CHAT, marked_unread: false }));
             store.chats.set([chat({ marked_unread: true })]);
 
-            await store['markRead'](CHAT, []);
+            await store['clearManualUnread'](CHAT);
 
             expect(chatApi.markChatUnread).toHaveBeenCalledWith(CHAT, false);
             expect(store.chats()[0].marked_unread).toBeFalse();
