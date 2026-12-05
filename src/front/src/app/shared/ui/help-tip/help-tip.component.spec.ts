@@ -58,11 +58,19 @@ describe('HelpTipComponent', () => {
         }).compileComponents();
         fixture = TestBed.createComponent(HostComponent);
         root = fixture.nativeElement as HTMLElement;
+        // Isolated from whatever other specs left in <body>: a fixed layer at the viewport's origin, so
+        // where the tip lands never depends on the page's flow. Placement is measured against the viewport,
+        // and leaked fixtures earlier in a random-order run once pushed this host ~23000px below the fold.
+        root.style.cssText = 'position:fixed;top:0;left:0;width:100%;z-index:1';
         document.body.appendChild(root);
         fixture.detectChanges();
     });
 
-    afterEach(() => root.remove());
+    afterEach(() => {
+        fixture.destroy();
+        root.remove();
+        document.querySelectorAll('[popover].pop').forEach((el) => el.remove());
+    });
 
     it('is a labelled button that starts closed', () => {
         expect(trigger().getAttribute('aria-label')).toBe(`Help: ${HELP_TOPICS.devices.topic}`);
@@ -255,6 +263,8 @@ describe('HelpTipComponent', () => {
         });
 
         it('flips above the button when there is no room below', async () => {
+            // A known place with room below, whatever the page around it looks like.
+            tipHost().style.cssText = 'position:fixed;left:40px;top:40px';
             trigger().click();
             await settle();
             const below = pop()!.getBoundingClientRect().top;

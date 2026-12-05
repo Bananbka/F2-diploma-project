@@ -85,6 +85,14 @@ describe('MessageBubbleComponent', () => {
         }).compileComponents();
     });
 
+    // TestBed hosts each fixture in a `<div id="rootN">` and, at teardown, removes only elements whose id
+    // still starts with "root". The bubble's `[attr.id]` host binding renames that div to `msg-<id>`, so
+    // without this every fixture would stay in <body> for the rest of the run, pushing anything a later
+    // spec lays out in normal flow thousands of pixels below the viewport.
+    afterEach(() => {
+        document.querySelectorAll('body > app-message-bubble, body > div[id^="msg-"]').forEach((el) => el.remove());
+    });
+
     describe('appearance custom properties', () => {
         it('uses --bubble-own-bg on an outgoing bubble', () => {
             (TestBed.inject(DirectoryService).isMe as jasmine.Spy).and.returnValue(true);
