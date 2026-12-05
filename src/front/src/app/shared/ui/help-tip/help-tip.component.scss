@@ -32,7 +32,7 @@
     }
 
     &:focus-visible {
-        outline: 2px solid var(--primary);
+        outline: 2px solid var(--link);
         outline-offset: 1px;
     }
 
@@ -55,7 +55,7 @@
     background: var(--card);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
-    box-shadow: 0 12px 32px rgb(0 0 0 / 50%);
+    box-shadow: 0 12px 32px rgb(0 0 0 / calc(50% * var(--mg-shadow-k, 1)));
     color: var(--foreground);
     font-size: 0.8125rem;
     font-weight: 400;
@@ -83,7 +83,7 @@
     }
 
     &:focus-visible {
-        outline: 2px solid var(--primary);
+        outline: 2px solid var(--link);
         outline-offset: 2px;
     }
 }

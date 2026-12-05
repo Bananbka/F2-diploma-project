@@ -137,7 +137,7 @@
 
     &:hover,
     &:focus-visible {
-        background: rgb(163 88 249 / 12%);
+        background: color-mix(in srgb, var(--accent-tint) 12%, transparent);
         outline: none;
     }
 
@@ -186,7 +186,7 @@
 
     &:hover,
     &:focus-visible {
-        background: rgb(163 88 249 / 12%);
+        background: color-mix(in srgb, var(--accent-tint) 12%, transparent);
         outline: none;
     }
 

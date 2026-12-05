@@ -70,7 +70,7 @@ app-resizable-panel {
     }
 
     &:focus-visible {
-        outline: 2px solid var(--primary);
+        outline: 2px solid var(--link);
         outline-offset: -2px;
         border-radius: var(--radius-lg);
     }
@@ -114,7 +114,7 @@ app-resizable-panel {
     flex-shrink: 0;
     margin: 0.75rem 0.75rem 0;
     padding: 0.5rem 0.75rem;
-    background: rgb(37 37 45 / 40%);
+    background: color-mix(in srgb, var(--muted) 40%, transparent);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
     color: var(--muted-foreground);
@@ -159,7 +159,7 @@ app-resizable-panel {
         position: absolute;
         inset: 0;
         display: block;
-        background: rgb(0 0 0 / 55%);
+        background: var(--mg-scrim);
     }
 
     .panel {
@@ -171,7 +171,7 @@ app-resizable-panel {
         width: min(24rem, 100%);
         background: var(--card);
         border-left: 1px solid var(--border);
-        box-shadow: -8px 0 24px rgb(0 0 0 / 40%);
+        box-shadow: -8px 0 24px rgb(0 0 0 / calc(40% * var(--mg-shadow-k, 1)));
         animation: slide-in 0.18s ease-out;
     }
 }

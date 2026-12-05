@@ -71,8 +71,8 @@
 }
 
 .confirmed {
-    background: rgb(52 211 153 / 8%);
-    border: 1px solid rgb(52 211 153 / 22%);
+    background: color-mix(in srgb, var(--ok) 8%, transparent);
+    border: 1px solid color-mix(in srgb, var(--ok) 22%, transparent);
 
     > lucide-icon {
         color: var(--ok);
@@ -192,7 +192,7 @@
 .full {
     margin-top: 1.5rem;
     padding: 0.75rem 1rem;
-    background: rgb(37 37 45 / 40%);
+    background: color-mix(in srgb, var(--muted) 40%, transparent);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
 }

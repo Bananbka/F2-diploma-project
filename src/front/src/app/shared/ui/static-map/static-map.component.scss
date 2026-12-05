@@ -1,7 +1,7 @@
 :host {
     display: block;
     /* Same dim as the interactive map. */
-    --map-tile-filter: brightness(0.82) contrast(0.95) saturate(0.85);
+    --map-tile-filter: var(--mg-map-filter);
     --static-map-height: 8.75rem;
 }
 
@@ -41,7 +41,7 @@
     top: 50%;
     left: 50%;
     fill: var(--primary);
-    filter: drop-shadow(0 2px 3px rgb(0 0 0 / 50%));
+    filter: drop-shadow(0 2px 3px rgb(0 0 0 / calc(50% * var(--mg-shadow-k, 1))));
     stroke: var(--background);
     stroke-width: 1.5;
     transform: translate(-50%, -100%);
@@ -87,7 +87,7 @@
     z-index: 3;
     max-width: 100%;
     padding: 0.0625rem 0.3125rem;
-    background: rgb(10 10 12 / 85%);
+    background: color-mix(in srgb, var(--background) 85%, transparent);
     border-top-left-radius: var(--radius-sm);
     color: var(--foreground);
     font-size: 0.625rem;

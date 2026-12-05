@@ -20,6 +20,7 @@ import { ContactsStoreService } from '../../../core/services/contacts-store.serv
 import { DirectoryService } from '../../../core/services/directory.service';
 import { FolderStoreService } from '../../../core/services/folder-store.service';
 import { SessionService } from '../../../core/services/session.service';
+import { ThemeService } from '../../../core/services/theme.service';
 import { ResizablePanelComponent } from '../../../shared/ui/resizable-panel/resizable-panel.component';
 import { ChatPanelComponent } from '../chat-panel/chat-panel.component';
 import { ChatSidebarComponent } from '../chat-sidebar/chat-sidebar.component';
@@ -64,13 +65,16 @@ const NARROW_QUERY = '(width < 48rem)';
 })
 export class ChatShellComponent {
     private readonly appearance = inject(AppearanceStore);
+    private readonly theme = inject(ThemeService);
 
     /** The user's chat appearance as custom properties scoped to the chat, not to the whole page. */
     private readonly backgroundImages = inject(BackgroundImageService);
     /** Average colour of the background picture, sampled once per version; null until known. */
     private readonly imageColor = signal<string | null>(null);
 
-    readonly appearanceStyle = computed(() => appearanceVars(this.appearance.value(), this.imageColor()));
+    readonly appearanceStyle = computed(() =>
+        appearanceVars(this.appearance.value(), this.imageColor(), this.theme.backdrop())
+    );
 
     private readonly store = inject(ChatStoreService);
     private readonly directory = inject(DirectoryService);

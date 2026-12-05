@@ -10,8 +10,8 @@
     // The primary-tinted glow is from the design — it lifts the menu off a dark surface where a
     // plain black shadow would be invisible.
     box-shadow:
-        0 8px 32px rgb(163 88 249 / 20%),
-        0 2px 8px rgb(0 0 0 / 60%);
+        0 8px 32px color-mix(in srgb, var(--accent-tint) 20%, transparent),
+        0 2px 8px rgb(0 0 0 / calc(60% * var(--mg-shadow-k, 1)));
     outline: none;
 }
 
@@ -34,7 +34,7 @@
     &:hover,
     &:focus,
     &.is-open {
-        background: rgb(163 88 249 / 20%);
+        background: color-mix(in srgb, var(--accent-tint) 20%, transparent);
         outline: none;
     }
 
@@ -43,7 +43,7 @@
 
         &:hover,
         &:focus {
-            background: rgb(239 68 68 / 12%);
+            background: color-mix(in srgb, var(--danger) 12%, transparent);
         }
     }
 

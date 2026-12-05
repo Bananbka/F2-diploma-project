@@ -12,7 +12,7 @@
             name="viewport"
             content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
         />
-        <!-- The palette is dark-only, so the browser chrome and the pre-render canvas match it: no white flash. -->
+        <!-- Dark by default; /theme-init.js (below) and ThemeService switch these to the saved or system theme. -->
         <meta
             name="theme-color"
             content="#0a090d"
@@ -41,10 +41,18 @@
             name="format-detection"
             content="telephone=no"
         />
+        <!-- Blocking and external on purpose: the CSP forbids an inline script, and the theme has to be on
+             <html> before anything is painted. -->
+        <script src="theme-init.js"></script>
         <style>
             html,
             body {
-                background: #0a0a0c;
+                background: #0a090d;
+            }
+
+            html[data-theme='light'],
+            html[data-theme='light'] body {
+                background: #ffffff;
             }
         </style>
         <link

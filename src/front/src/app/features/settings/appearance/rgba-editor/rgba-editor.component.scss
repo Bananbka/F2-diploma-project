@@ -69,7 +69,7 @@
     }
 
     &:focus-visible {
-        outline: 2px solid var(--primary);
+        outline: 2px solid var(--link);
         outline-offset: 1px;
     }
 }
@@ -100,7 +100,7 @@
     }
 
     &:focus-visible {
-        outline: 2px solid var(--primary);
+        outline: 2px solid var(--link);
         outline-offset: 2px;
     }
 }
@@ -112,7 +112,7 @@
     cursor: crosshair;
 
     &:focus-visible {
-        outline: 2px solid var(--primary);
+        outline: 2px solid var(--link);
         outline-offset: 2px;
     }
 }
@@ -136,7 +136,7 @@
     transform: translate(-50%, -50%);
     border: 2px solid #fff;
     border-radius: 50%;
-    box-shadow: 0 0 0 1px rgb(0 0 0 / 0.5);
+    box-shadow: 0 0 0 1px rgb(0 0 0 / calc(0.5 * var(--mg-shadow-k, 1)));
     pointer-events: none;
 }
 
@@ -188,7 +188,7 @@
     }
 
     &:focus-visible {
-        outline: 2px solid var(--primary);
+        outline: 2px solid var(--link);
         outline-offset: 3px;
     }
 }
@@ -213,7 +213,7 @@
     text-align: right;
 
     &:focus-visible {
-        outline: 2px solid var(--primary);
+        outline: 2px solid var(--link);
         outline-offset: 1px;
     }
 }

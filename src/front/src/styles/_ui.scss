@@ -22,13 +22,13 @@
     }
 
     &:focus {
-        border-color: rgb(163 88 249 / 60%);
+        border-color: color-mix(in srgb, var(--accent-tint) 60%, transparent);
     }
 
     /* Driven off aria-invalid so the visual state and the announced state cannot drift apart. */
     &[aria-invalid='true'] {
         border-color: var(--danger);
-        background: rgb(239 68 68 / 6%);
+        background: color-mix(in srgb, var(--danger) 6%, transparent);
 
         &:focus {
             border-color: var(--danger);
@@ -91,7 +91,7 @@
         background-color 0.15s ease;
 
     &:hover:not(:disabled) {
-        background: rgb(37 37 45 / 50%);
+        background: color-mix(in srgb, var(--muted) 50%, transparent);
         color: var(--foreground);
     }
 
@@ -509,7 +509,7 @@
             }
 
             &:focus {
-                border-color: rgb(163 88 249 / 60%);
+                border-color: color-mix(in srgb, var(--accent-tint) 60%, transparent);
             }
         }
     }
@@ -528,14 +528,14 @@
         align-items: center;
         gap: 0.375rem;
         padding: 0.25rem 0.625rem;
-        background: rgb(163 88 249 / 15%);
-        border: 1px solid rgb(163 88 249 / 25%);
+        background: color-mix(in srgb, var(--accent-tint) 15%, transparent);
+        border: 1px solid color-mix(in srgb, var(--accent-tint) 25%, transparent);
         border-radius: 999px;
         color: var(--foreground);
         font-size: 0.75rem;
 
         &:hover {
-            background: rgb(163 88 249 / 25%);
+            background: color-mix(in srgb, var(--accent-tint) 25%, transparent);
         }
     }
 
@@ -557,12 +557,12 @@
         text-align: left;
 
         &:hover {
-            background: rgb(37 37 45 / 30%);
+            background: color-mix(in srgb, var(--muted) 30%, transparent);
         }
 
         &.is-selected {
-            background: rgb(163 88 249 / 10%);
-            border-color: rgb(163 88 249 / 20%);
+            background: color-mix(in srgb, var(--accent-tint) 10%, transparent);
+            border-color: color-mix(in srgb, var(--accent-tint) 20%, transparent);
         }
     }
 
@@ -591,9 +591,9 @@
         flex-shrink: 0;
         width: 1.25rem;
         height: 1.25rem;
-        border: 2px solid rgb(139 139 154 / 40%);
+        border: 2px solid color-mix(in srgb, var(--muted-foreground) 40%, transparent);
         border-radius: 50%;
-        color: #fff;
+        color: var(--primary-foreground);
 
         &.is-on {
             background: var(--primary);
@@ -615,7 +615,7 @@
     position: fixed;
     inset: 0;
     z-index: 70;
-    background: rgb(0 0 0 / 55%);
+    background: var(--mg-scrim);
 }
 
 /* Phones: the width below which a dialog stops being a floating card. 40rem = 600px at the 15px root. */
@@ -697,7 +697,7 @@ $phone-query: '(width < 40rem)';
     background: var(--card);
     border: 1px solid var(--border);
     border-radius: var(--radius-2xl);
-    box-shadow: 0 24px 60px rgb(0 0 0 / 60%);
+    box-shadow: 0 24px 60px rgb(0 0 0 / calc(60% * var(--mg-shadow-k, 1)));
     transform: translate(-50%, -50%);
     overflow-y: auto;
 }

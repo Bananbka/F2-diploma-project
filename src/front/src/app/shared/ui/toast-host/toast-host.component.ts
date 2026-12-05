@@ -58,7 +58,7 @@ import { ToastService } from '../../../core/services/toast.service';
             background: var(--surface);
             border: 1px solid var(--border);
             border-radius: var(--radius-lg);
-            box-shadow: 0 16px 40px rgb(0 0 0 / 45%);
+            box-shadow: 0 16px 40px rgb(0 0 0 / calc(45% * var(--mg-shadow-k, 1)));
             color: var(--foreground);
             font-size: 0.8125rem;
             line-height: 1.5;

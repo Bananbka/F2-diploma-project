@@ -98,7 +98,11 @@ export function baseColorOf(a: Appearance, imageColor: string | null): string | 
  * single representative colour. Lets a readability check see the light end and the dark end of a
  * gradient rather than only its average.
  */
-export function backdropSamples(a: Appearance, imageColor: string | null): string[] {
+export function backdropSamples(
+    a: Appearance,
+    imageColor: string | null,
+    defaultBackdrop: string = DEFAULT_BACKDROP
+): string[] {
     const bg = a.background;
     if (bg.kind === 'gradient' && bg.gradient) {
         const stops = GRADIENT_CSS[bg.gradient].match(/#[0-9a-f]{6}/gi);
@@ -106,14 +110,18 @@ export function backdropSamples(a: Appearance, imageColor: string | null): strin
             return stops;
         }
     }
-    return [baseColorOf(a, imageColor) ?? DEFAULT_BACKDROP];
+    return [baseColorOf(a, imageColor) ?? defaultBackdrop];
 }
 
 /**
  * CSS custom properties for an appearance. Colours and background are emitted only when set, so an
  * untouched profile leaves every `var(--x, fallback)` on its fallback and the look is unchanged.
  */
-export function appearanceVars(a: Appearance, imageColor: string | null = null): Record<string, string> {
+export function appearanceVars(
+    a: Appearance,
+    imageColor: string | null = null,
+    defaultBackdrop: string = DEFAULT_BACKDROP
+): Record<string, string> {
     const vars: Record<string, string> = {
         '--chat-font-size': `${a.font_size}px`,
         '--chat-font-scale': String(a.font_size / 15),
@@ -127,7 +135,9 @@ export function appearanceVars(a: Appearance, imageColor: string | null = null):
     }
     // Bubble colours may carry alpha, so everything inside a bubble is derived from the colour laid
     // over what is actually behind it, not from the colour alone.
-    const backdrop = baseColorOf(a, imageColor) ?? DEFAULT_BACKDROP;
+    // With no background chosen the chat shows the active theme's own background, so that is what a
+    // translucent bubble sits on, and what text contrast is judged against.
+    const backdrop = baseColorOf(a, imageColor) ?? defaultBackdrop;
     if (a.own_bubble_color) {
         Object.assign(vars, bubbleVars('--bubble-own', a.own_bubble_color, backdrop));
     }

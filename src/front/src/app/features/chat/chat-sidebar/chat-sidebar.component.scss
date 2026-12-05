@@ -58,7 +58,7 @@
         width: 100%;
         height: var(--head-control);
         padding: 0 1rem 0 2.25rem;
-        background: rgb(37 37 45 / 60%);
+        background: color-mix(in srgb, var(--muted) 60%, transparent);
         border: 1px solid transparent;
         border-radius: var(--radius-lg);
         color: var(--foreground);
@@ -78,7 +78,7 @@
 
         &:focus {
             background: var(--muted);
-            border-color: rgb(163 88 249 / 30%);
+            border-color: color-mix(in srgb, var(--accent-tint) 30%, transparent);
         }
     }
 }
@@ -91,7 +91,7 @@
 .new-trigger {
     @include ui.icon-button(var(--head-control));
 
-    background: rgb(37 37 45 / 60%);
+    background: color-mix(in srgb, var(--muted) 60%, transparent);
 
     lucide-icon {
         width: 1rem;
@@ -109,7 +109,7 @@
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
-    box-shadow: 0 16px 40px rgb(0 0 0 / 55%);
+    box-shadow: 0 16px 40px rgb(0 0 0 / calc(55% * var(--mg-shadow-k, 1)));
 }
 
 .menu-item {
@@ -127,7 +127,7 @@
     text-align: left;
 
     &:hover {
-        background: rgb(255 255 255 / 5%);
+        background: color-mix(in srgb, var(--foreground) 5%, transparent);
     }
 
     lucide-icon {
@@ -174,11 +174,11 @@
     transition: background-color 0.15s ease;
 
     &:hover {
-        background: rgb(37 37 45 / 30%);
+        background: color-mix(in srgb, var(--muted) 30%, transparent);
     }
 
     &.is-active {
-        background: rgb(163 88 249 / 10%);
+        background: var(--selected);
         border-left-color: var(--primary);
     }
 }
@@ -288,7 +288,7 @@
     padding: 0 0.25rem;
     background: var(--primary);
     border-radius: 999px;
-    color: #fff;
+    color: var(--primary-foreground);
     font-size: 0.625rem;
     font-weight: 600;
 }
@@ -355,7 +355,7 @@
     flex-shrink: 0;
     width: 2.5rem;
     height: 2.5rem;
-    background: rgb(255 255 255 / 6%);
+    background: color-mix(in srgb, var(--foreground) 6%, transparent);
     border-radius: 50%;
     color: var(--muted-foreground);
 
@@ -407,7 +407,7 @@
     /* A finger has picked the row up: it must read as lifted, not as a dead press. */
     @media (pointer: coarse) {
         &.is-dragging {
-            background: rgb(163 88 249 / 12%);
+            background: color-mix(in srgb, var(--accent-tint) 12%, transparent);
             opacity: 0.85;
         }
     }

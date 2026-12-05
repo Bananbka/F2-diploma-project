@@ -18,11 +18,11 @@
         border-color 0.12s ease;
 
     &:hover:not(:disabled) {
-        border-color: var(--chat-chip-mine-border, rgb(163 88 249 / 60%));
+        border-color: var(--chat-chip-mine-border, color-mix(in srgb, var(--accent-tint) 60%, transparent));
     }
 
     &.is-mine {
-        background: var(--chat-chip-mine-bg, rgb(163 88 249 / 18%));
+        background: var(--chat-chip-mine-bg, color-mix(in srgb, var(--accent-tint) 18%, transparent));
         border-color: var(--chat-chip-mine-border, var(--primary));
     }
 

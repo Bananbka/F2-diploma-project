@@ -7,8 +7,8 @@ const WHITE: Rgb = { r: 255, g: 255, b: 255 };
 const NEAR_BLACK: Rgb = { r: 17, g: 17, b: 17 };
 const BLACK: Rgb = { r: 0, g: 0, b: 0 };
 
-/** The default look of the chat when no background is chosen. */
-export const DEFAULT_BACKDROP = '#0a0a0c';
+/** The default chat background of the dark theme (`--mg-bg`); the light one is `THEME_BACKGROUND.light`. */
+export const DEFAULT_BACKDROP = '#0a090d';
 
 const WARN: Rgb = { r: 251, g: 191, b: 36 };
 const DANGER: Rgb = { r: 248, g: 113, b: 113 };

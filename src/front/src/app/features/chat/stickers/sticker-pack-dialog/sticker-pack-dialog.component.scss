@@ -4,7 +4,7 @@
     position: fixed;
     inset: 0;
     z-index: 70;
-    background: rgb(0 0 0 / 55%);
+    background: var(--mg-scrim);
 }
 
 .dialog {
@@ -21,7 +21,7 @@
     background: var(--card);
     border: 1px solid var(--border);
     border-radius: var(--radius-2xl);
-    box-shadow: 0 24px 60px rgb(0 0 0 / 60%);
+    box-shadow: 0 24px 60px rgb(0 0 0 / calc(60% * var(--mg-shadow-k, 1)));
     transform: translate(-50%, -50%);
     overflow-y: auto;
 

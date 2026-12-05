@@ -1,5 +1,6 @@
 import { normalizeBubbleColor } from './rgba-color';
 
+// `inter` is the stored key of the default family and stays so (it is persisted server-side); the default face is now Onest.
 export const FONT_FAMILIES = ['inter', 'system', 'serif', 'mono', 'rounded'] as const;
 export type AppearanceFontFamily = (typeof FONT_FAMILIES)[number];
 
@@ -127,7 +128,7 @@ export const FONT_STACKS: Record<AppearanceFontFamily, string> = {
 };
 
 export const FONT_LABELS: Record<AppearanceFontFamily, string> = {
-    inter: 'Inter (default)',
+    inter: 'Onest (default)',
     system: 'System',
     serif: 'Serif',
     mono: 'Monospace',
@@ -143,5 +144,5 @@ export const GRADIENT_CSS: Record<AppearanceGradient, string> = {
     sunset: 'linear-gradient(135deg, #2b1030 0%, #7a2a3f 55%, #b8573a 100%)',
 };
 
-export const BUBBLE_SWATCHES: readonly string[] = ['#a358f9', '#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#ec4899'];
-export const BACKGROUND_SWATCHES: readonly string[] = ['#0a0a0c', '#111827', '#1e1b2e', '#10231c', '#2a1a1a'];
+export const BUBBLE_SWATCHES: readonly string[] = ['#7c3aed', '#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#ec4899'];
+export const BACKGROUND_SWATCHES: readonly string[] = ['#0a090d', '#111827', '#1e1b2e', '#10231c', '#2a1a1a'];

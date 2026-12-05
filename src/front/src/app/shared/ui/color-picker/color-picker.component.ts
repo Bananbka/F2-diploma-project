@@ -38,7 +38,7 @@ export class ColorPickerComponent {
     /** The current colour as `#rrggbb`, or null when the default is in use. */
     readonly color = input<string | null>(null);
     /** Where the picker starts when there is no colour yet. */
-    readonly fallback = input('#a358f9');
+    readonly fallback = input('#7c3aed');
     readonly swatches = input<readonly string[]>([]);
     readonly label = input.required<string>();
 

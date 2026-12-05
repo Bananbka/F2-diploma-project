@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
+import { LucideAngularModule, LucideIconData, Monitor, Moon, Sun } from 'lucide-angular';
 
 import {
     AppearanceFontFamily,
@@ -21,6 +22,7 @@ import { appearanceVars, backdropSamples } from '../../../core/services/appearan
 import { AppearanceStore } from '../../../core/services/appearance-store.service';
 import { BackgroundImageService } from '../../../core/services/background-image.service';
 import { bubbleReadability, TEXT_CONTRAST } from '../../../core/services/bubble-theme';
+import { ThemeMode, ThemeService } from '../../../core/services/theme.service';
 import { ColorPickerComponent } from '../../../shared/ui/color-picker/color-picker.component';
 import { ConfirmService } from '../../../shared/ui/confirm-dialog/confirm.service';
 import { SelectComponent, SelectOption } from '../../../shared/ui/select/select.component';
@@ -29,9 +31,9 @@ import { ReactionChipComponent } from '../../chat/reaction-chip/reaction-chip.co
 import { BackgroundEditorComponent } from './background-editor/background-editor.component';
 import { RgbaEditorComponent } from './rgba-editor/rgba-editor.component';
 
-const DEFAULT_OWN_PICKER = '#a358f9';
-const DEFAULT_OTHER_PICKER = '#1e1e26';
-const DEFAULT_BG_PICKER = '#0a0a0c';
+const DEFAULT_OWN_PICKER = '#7c3aed';
+const DEFAULT_OTHER_PICKER = '#1b1824';
+const DEFAULT_BG_PICKER = '#0a090d';
 
 /**
  * The Appearance tab. Every control writes straight to `AppearanceStore`, which applies the change
@@ -47,6 +49,7 @@ const DEFAULT_BG_PICKER = '#0a0a0c';
         BackgroundEditorComponent,
         ReactionChipComponent,
         RgbaEditorComponent,
+        LucideAngularModule,
     ],
     templateUrl: './appearance.component.html',
     styleUrl: './appearance.component.scss',
@@ -55,11 +58,36 @@ const DEFAULT_BG_PICKER = '#0a0a0c';
 export class AppearanceComponent {
     private readonly store = inject(AppearanceStore);
     private readonly confirm = inject(ConfirmService);
+    protected readonly theme = inject(ThemeService);
 
     readonly value = this.store.value;
     private readonly images = inject(BackgroundImageService);
     private readonly imageColor = signal<string | null>(null);
-    readonly previewStyle = computed(() => appearanceVars(this.value(), this.imageColor()));
+    readonly previewStyle = computed(() => appearanceVars(this.value(), this.imageColor(), this.theme.backdrop()));
+
+    readonly themeOptions: readonly { value: ThemeMode; label: string; icon: LucideIconData }[] = [
+        { value: 'dark', label: 'Dark', icon: Moon },
+        { value: 'light', label: 'Light', icon: Sun },
+        { value: 'system', label: 'System', icon: Monitor },
+    ];
+
+    /** Arrow keys move the choice within the radiogroup, as a native radio set would. */
+    onThemeKey(event: KeyboardEvent): void {
+        const step =
+            event.key === 'ArrowRight' || event.key === 'ArrowDown'
+                ? 1
+                : event.key === 'ArrowLeft' || event.key === 'ArrowUp'
+                  ? -1
+                  : 0;
+        if (!step) {
+            return;
+        }
+        event.preventDefault();
+        const i = this.themeOptions.findIndex((o) => o.value === this.theme.mode());
+        const next = this.themeOptions[(i + step + this.themeOptions.length) % this.themeOptions.length];
+        this.theme.setMode(next.value);
+        (event.currentTarget as HTMLElement).querySelector<HTMLElement>(`[data-theme-mode="${next.value}"]`)?.focus();
+    }
 
     readonly radiusMin = BUBBLE_RADIUS_MIN;
     readonly radiusMax = BUBBLE_RADIUS_MAX;
@@ -212,7 +240,7 @@ export class AppearanceComponent {
         if (!color) {
             return null;
         }
-        const ratio = bubbleReadability(color, backdropSamples(this.value(), this.imageColor()));
+        const ratio = bubbleReadability(color, backdropSamples(this.value(), this.imageColor(), this.theme.backdrop()));
         if (ratio === null || ratio >= TEXT_CONTRAST) {
             return null;
         }

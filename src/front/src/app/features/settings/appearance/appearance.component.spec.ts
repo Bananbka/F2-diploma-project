@@ -4,6 +4,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Appearance, DEFAULT_APPEARANCE } from '../../../core/models/appearance.model';
 import { AppearanceStore } from '../../../core/services/appearance-store.service';
 import { BackgroundImageService } from '../../../core/services/background-image.service';
+import { THEME_STORAGE_KEY, ThemeService } from '../../../core/services/theme.service';
 import { ConfirmService } from '../../../shared/ui/confirm-dialog/confirm.service';
 import { AppearanceComponent } from './appearance.component';
 
@@ -14,6 +15,8 @@ describe('AppearanceComponent', () => {
     let confirm: jasmine.SpyObj<ConfirmService>;
 
     beforeEach(() => {
+        // Headless Chromium prefers a light scheme; pin the theme so the backdrop under the bubbles is known.
+        localStorage.setItem(THEME_STORAGE_KEY, 'dark');
         store = {
             value: signal<Appearance>(DEFAULT_APPEARANCE),
             update: jasmine.createSpy('update'),
@@ -36,6 +39,11 @@ describe('AppearanceComponent', () => {
         fixture = TestBed.createComponent(AppearanceComponent);
         root = fixture.nativeElement as HTMLElement;
         fixture.detectChanges();
+    });
+
+    afterEach(() => {
+        localStorage.removeItem(THEME_STORAGE_KEY);
+        document.documentElement.removeAttribute('data-theme');
     });
 
     it('updates the font size from the slider and the stepper', () => {
@@ -239,6 +247,47 @@ describe('AppearanceComponent', () => {
             expect(preview.style.getPropertyValue('--bubble-own-bg')).toBe('#ffffff4d');
             expect(preview.style.getPropertyValue('--bubble-own-fg')).toBe('#ffffff');
             expect(preview.style.getPropertyValue('--bubble-own-surface')).toContain('/ 10%');
+        });
+    });
+
+    describe('theme', () => {
+        const option = (mode: string) => root.querySelector<HTMLElement>(`[data-theme-mode="${mode}"]`)!;
+
+        it('offers Dark, Light and System as one radiogroup with the current mode checked', () => {
+            const group = root.querySelector('[role="radiogroup"][aria-labelledby="theme-label"]');
+            expect(group).not.toBeNull();
+            const options = Array.from(group!.querySelectorAll('[role="radio"]'));
+            expect(options.map((o) => o.textContent!.trim())).toEqual(['Dark', 'Light', 'System']);
+            expect(option('dark').getAttribute('aria-checked')).toBe('true');
+            expect(option('light').getAttribute('aria-checked')).toBe('false');
+            expect(option('light').tabIndex).toBe(-1);
+            expect(option('dark').tabIndex).toBe(0);
+        });
+
+        it('applies a choice at once and remembers it', () => {
+            option('light').click();
+            fixture.detectChanges();
+            expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+            expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
+            expect(option('light').getAttribute('aria-checked')).toBe('true');
+        });
+
+        it('moves the choice with the arrow keys', () => {
+            const group = root.querySelector('[role="radiogroup"]')!;
+            group.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+            fixture.detectChanges();
+            expect(TestBed.inject(ThemeService).mode()).toBe('light');
+            group.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+            expect(TestBed.inject(ThemeService).mode()).toBe('dark');
+        });
+
+        it('judges a translucent bubble against the light backdrop once the theme is light', () => {
+            store.value.set({ ...DEFAULT_APPEARANCE, own_bubble_color: '#ffffff4d' });
+            TestBed.inject(ThemeService).setMode('light');
+            fixture.detectChanges();
+            const preview = root.querySelector<HTMLElement>('.preview')!;
+            // 30% white over white is white, so the text has to be dark, not the white that suits a dark chat.
+            expect(preview.style.getPropertyValue('--bubble-own-fg')).toBe('#111111');
         });
     });
 });

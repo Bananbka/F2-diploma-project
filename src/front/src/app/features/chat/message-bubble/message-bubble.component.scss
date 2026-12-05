@@ -44,12 +44,12 @@
     user-select: none;
 
     &:hover {
-        background: rgb(255 255 255 / 3%);
+        background: color-mix(in srgb, var(--foreground) 3%, transparent);
     }
 }
 
 :host(.is-selected) {
-    background: rgb(163 88 249 / 10%);
+    background: color-mix(in srgb, var(--accent-tint) 10%, transparent);
 }
 
 .pick {
@@ -60,9 +60,9 @@
     align-self: center;
     width: 1.125rem;
     height: 1.125rem;
-    border: 2px solid rgb(139 139 154 / 40%);
+    border: 2px solid color-mix(in srgb, var(--muted-foreground) 40%, transparent);
     border-radius: 50%;
-    color: #fff;
+    color: var(--primary-foreground);
     animation: pick-in 0.18s ease-out;
     transition:
         background-color 0.15s ease,
@@ -149,7 +149,7 @@
 
         &:hover,
         &:focus-visible {
-            background: var(--chat-chip-bg, rgb(163 88 249 / 10%));
+            background: var(--chat-chip-bg, color-mix(in srgb, var(--accent-tint) 10%, transparent));
             outline: none;
         }
     }
@@ -206,9 +206,9 @@
     --bubble-fg: var(--bubble-other-fg, var(--foreground));
     --bubble-muted: var(--bubble-other-fg-muted, var(--muted-foreground));
     --bubble-accent: var(--bubble-other-accent, var(--primary));
-    --bubble-accent-fg: var(--bubble-other-accent-fg, #fff);
-    --bubble-surface: var(--bubble-other-surface, rgb(255 255 255 / 6%));
-    --bubble-border: var(--bubble-other-border, rgb(255 255 255 / 16%));
+    --bubble-accent-fg: var(--bubble-other-accent-fg, var(--primary-foreground));
+    --bubble-surface: var(--bubble-other-surface, color-mix(in srgb, var(--foreground) 6%, transparent));
+    --bubble-border: var(--bubble-other-border, color-mix(in srgb, var(--foreground) 16%, transparent));
     --bubble-warn: var(--bubble-other-warn, var(--warn));
     --bubble-danger: var(--bubble-other-danger, var(--danger));
 
@@ -221,24 +221,25 @@
     border-radius: var(--bubble-radius, var(--radius-2xl));
     color: var(--bubble-fg);
     font-family: var(--chat-font-family, inherit);
-    border-top-left-radius: min(var(--radius-sm), var(--bubble-radius, var(--radius-sm)));
+    /* The tail corner, per the design code: 18px corners and a 6px one at the bottom, on the sender's side. */
+    border-bottom-left-radius: min(var(--mg-r-bubble-tail), var(--bubble-radius, var(--mg-r-bubble-tail)));
 }
 
 :host(.is-outgoing) .bubble {
     /* Grey on the default purple is under 2:1; white is the most legible text the bubble can carry. */
-    --bubble-bg: var(--bubble-own-bg, var(--primary));
-    --bubble-fg: var(--bubble-own-fg, #fff);
-    --bubble-muted: var(--bubble-own-fg-muted, #fff);
-    --bubble-accent: var(--bubble-own-accent, #fff);
-    --bubble-accent-fg: var(--bubble-own-accent-fg, var(--primary));
-    --bubble-surface: var(--bubble-own-surface, rgb(255 255 255 / 16%));
-    --bubble-border: var(--bubble-own-border, rgb(255 255 255 / 38%));
-    --bubble-warn: var(--bubble-own-warn, #fff);
-    --bubble-danger: var(--bubble-own-danger, #fff);
+    --bubble-bg: var(--bubble-own-bg, var(--mg-bubble-out));
+    --bubble-fg: var(--bubble-own-fg, var(--mg-on-bubble-out));
+    --bubble-muted: var(--bubble-own-fg-muted, var(--mg-on-bubble-out));
+    --bubble-accent: var(--bubble-own-accent, var(--mg-on-bubble-out));
+    --bubble-accent-fg: var(--bubble-own-accent-fg, var(--mg-bubble-out));
+    --bubble-surface: var(--bubble-own-surface, color-mix(in srgb, var(--mg-on-bubble-out) 16%, transparent));
+    --bubble-border: var(--bubble-own-border, color-mix(in srgb, var(--mg-on-bubble-out) 38%, transparent));
+    --bubble-warn: var(--bubble-own-warn, var(--mg-on-bubble-out));
+    --bubble-danger: var(--bubble-own-danger, var(--mg-on-bubble-out));
 
     border-color: transparent;
-    border-top-left-radius: var(--bubble-radius, var(--radius-2xl));
-    border-top-right-radius: min(var(--radius-sm), var(--bubble-radius, var(--radius-sm)));
+    border-bottom-left-radius: var(--bubble-radius, var(--radius-2xl));
+    border-bottom-right-radius: min(var(--mg-r-bubble-tail), var(--bubble-radius, var(--mg-r-bubble-tail)));
 }
 
 .content {
@@ -549,7 +550,7 @@
         border-radius: var(--radius-lg);
 
         &:focus-visible {
-            outline: 2px solid var(--primary);
+            outline: 2px solid var(--link);
             outline-offset: 2px;
         }
     }
@@ -1002,7 +1003,7 @@
     cursor: zoom-in;
 
     &:focus-visible {
-        outline: 2px solid var(--primary);
+        outline: 2px solid var(--link);
         outline-offset: -2px;
     }
 }

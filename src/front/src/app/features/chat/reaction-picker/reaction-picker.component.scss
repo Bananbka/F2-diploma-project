@@ -6,7 +6,7 @@
     background: var(--card);
     border: 1px solid var(--border);
     border-radius: var(--radius-xl);
-    box-shadow: 0 8px 24px rgb(0 0 0 / 45%);
+    box-shadow: 0 8px 24px rgb(0 0 0 / calc(45% * var(--mg-shadow-k, 1)));
     white-space: nowrap;
     overflow-x: hidden;
     overflow-y: auto;
@@ -61,7 +61,7 @@
     }
 
     &.is-mine {
-        background: rgb(163 88 249 / 22%);
+        background: color-mix(in srgb, var(--accent-tint) 22%, transparent);
         box-shadow: inset 0 0 0 1px var(--primary);
     }
 
@@ -111,7 +111,7 @@
     }
 
     &:focus-visible {
-        outline: 2px solid var(--primary);
+        outline: 2px solid var(--link);
     }
 }
 

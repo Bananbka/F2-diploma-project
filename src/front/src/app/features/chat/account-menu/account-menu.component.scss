@@ -16,7 +16,7 @@
     cursor: pointer;
 
     &:focus-visible {
-        outline: 2px solid var(--primary);
+        outline: 2px solid var(--link);
         outline-offset: 2px;
     }
 }
@@ -31,7 +31,7 @@
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
-    box-shadow: 0 16px 40px rgb(0 0 0 / 55%);
+    box-shadow: 0 16px 40px rgb(0 0 0 / calc(55% * var(--mg-shadow-k, 1)));
 }
 
 .menu-head {
@@ -70,7 +70,7 @@
 
     &:hover,
     &:focus-visible {
-        background: rgb(255 255 255 / 5%);
+        background: color-mix(in srgb, var(--foreground) 5%, transparent);
     }
 
     &.is-danger {

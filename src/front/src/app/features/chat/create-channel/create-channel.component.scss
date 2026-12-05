@@ -83,7 +83,7 @@
 }
 
 .badge {
-    @include ui.badge(var(--warn), rgb(245 158 11 / 15%), var(--warn-border));
+    @include ui.badge(var(--warn), color-mix(in srgb, var(--warn) 15%, transparent), var(--warn-border));
 }
 
 .declaration-note {

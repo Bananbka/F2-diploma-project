@@ -154,6 +154,6 @@ describe('appearance-css', () => {
                 null
             ).length
         ).toBe(3);
-        expect(backdropSamples(DEFAULT_APPEARANCE, null)).toEqual(['#0a0a0c']);
+        expect(backdropSamples(DEFAULT_APPEARANCE, null)).toEqual(['#0a090d']);
     });
 });

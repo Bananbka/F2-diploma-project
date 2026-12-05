@@ -19,7 +19,9 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 const KEEP = new Set(['latin', 'latin-ext', 'cyrillic', 'cyrillic-ext']);
 
 const FAMILIES = [
-    { name: 'Inter', spec: 'Inter:wght@400;500;600;700', slug: 'inter' },
+    // Onest is a variable font: Google serves the same file for every weight, so it is kept once per
+    // subset with a weight range instead of once per weight.
+    { name: 'Onest', spec: 'Onest:wght@400;500;600;700', slug: 'onest', variable: '400 700' },
     { name: 'JetBrains Mono', spec: 'JetBrains+Mono:wght@400;500;600', slug: 'jetbrains-mono' },
     // Brand wordmark and the auth/404 headings only (docs/brand.md) — never body text.
     { name: 'Unbounded', spec: 'Unbounded:wght@600;700', slug: 'unbounded' },
@@ -46,7 +48,8 @@ for (const family of FAMILIES) {
         const range = /unicode-range:\s*([^;]+);/.exec(block)?.[1];
         if (!weight || !src) continue;
 
-        const file = `${family.slug}-${weight}-${subset}.woff2`;
+        if (family.variable && out.some((o) => o.includes(`/fonts/${family.slug}-${subset}.woff2`))) continue;
+        const file = family.variable ? `${family.slug}-${subset}.woff2` : `${family.slug}-${weight}-${subset}.woff2`;
         const bytes = Buffer.from(await (await fetch(src, { headers: { 'User-Agent': UA } })).arrayBuffer());
         writeFileSync(join('public/fonts', file), bytes);
         downloaded += 1;

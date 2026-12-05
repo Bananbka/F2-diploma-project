@@ -1,4 +1,39 @@
 <section class="group">
+    <p
+        class="section"
+        id="theme-label"
+    >
+        Theme
+    </p>
+    <div
+        class="seg"
+        role="radiogroup"
+        aria-labelledby="theme-label"
+        (keydown)="onThemeKey($event)"
+    >
+        @for (t of themeOptions; track t.value) {
+            <button
+                type="button"
+                role="radio"
+                class="seg-option"
+                [attr.data-theme-mode]="t.value"
+                [attr.aria-checked]="theme.mode() === t.value"
+                [tabindex]="theme.mode() === t.value ? 0 : -1"
+                (click)="theme.setMode(t.value)"
+            >
+                <lucide-icon
+                    [img]="t.icon"
+                    [size]="16"
+                    aria-hidden="true"
+                />
+                {{ t.label }}
+            </button>
+        }
+    </div>
+    <p class="hint">System follows your device. Saved on this device only; it does not follow your account.</p>
+</section>
+
+<section class="group">
     <p class="section">Preview</p>
     <div
         class="preview"

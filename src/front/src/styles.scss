@@ -1,43 +1,178 @@
 @use 'fonts';
 
 /**
- * Design tokens ported from the Figma design (Web-based Messenger Dashboard).
+ * Design tokens, taken from the Mess&Gags design code ("Дизайн-код" on the logo page of the design
+ * project; docs/brand.md has the table).
  *
- * The palette is dark-only on purpose: the design has no light variant, and inventing one would
- * mean guessing at the contrast of the security states — which are the one thing in this UI that
- * must not be ambiguous.
+ * Two layers:
+ *
+ *  1. `--mg-*`: the design's own tokens, verbatim. Dark is the default (`:root`); light is selected
+ *     by `data-theme="light"` on <html>, set by `ThemeService` (and, before first paint, by
+ *     /theme-init.js). Do not edit values here without editing the design code too.
+ *  2. The application's historical names (`--background`, `--card`, `--primary` ...) are aliases of
+ *     the `--mg-*` layer, so components keep reading the names they always did and follow the theme
+ *     for free. New code may use either; derived tints are `color-mix()` of a token and
+ *     `transparent`, never a literal rgb(), so they follow the theme as well.
  */
 
+:root,
+[data-theme='dark'] {
+    /* brand */
+    --mg-brand: #8b5cf6;
+    --mg-primary: #7c3aed;
+    --mg-primary-hover: #8b5cf6;
+    --mg-primary-pressed: #6d28d9;
+    --mg-on-primary: #ffffff;
+    --mg-link: #a78bfa;
+    --mg-glow: #c4b5fd;
+    --mg-deep: #4c1d95;
+    --mg-deepest: #1e0b4b;
+    /* bubbles: the colour is the user's; these are only the defaults. A custom colour is written to
+       --bubble-own-* / --bubble-other-* by appearanceVars and wins over these. */
+    --mg-bubble-out: var(--mg-primary);
+    --mg-on-bubble-out: #ffffff;
+    /* surfaces */
+    --mg-bg: #0a090d;
+    --mg-bg-rail: #0c0b10;
+    --mg-bg-panel: #121117;
+    --mg-bg-card: #16141c;
+    --mg-bubble-in: #1b1824;
+    --mg-bg-selected: #221d30;
+    --mg-border-subtle: #1c1a24;
+    --mg-border: #2a2635;
+    --mg-border-strong: #3a3546;
+    /* text */
+    --mg-text: #ece9f2;
+    --mg-text-2: #9a94a8;
+    --mg-text-3: #7d778c;
+    /* status */
+    --mg-success: #34d399;
+    --mg-warning: #fbbf24;
+    --mg-danger: #f87171;
+    --mg-info: #60a5fa;
+}
+
+[data-theme='light'] {
+    --mg-primary: #6d28d9;
+    --mg-primary-hover: #7c3aed;
+    --mg-primary-pressed: #5b21b6;
+    --mg-link: #6d28d9;
+    --mg-bg: #ffffff;
+    --mg-bg-rail: #f2f0f5;
+    --mg-bg-panel: #f7f5fb;
+    --mg-bg-card: #ffffff;
+    --mg-bubble-in: #f2f0f5;
+    --mg-bg-selected: #ede9fe;
+    --mg-border-subtle: #e4e0ec;
+    --mg-border: #d6d0e2;
+    --mg-border-strong: #b9b2c9;
+    --mg-text: #0a090d;
+    --mg-text-2: #5c566b;
+    --mg-text-3: #6b6580;
+    --mg-success: #047857;
+    --mg-warning: #b45309;
+    --mg-danger: #dc2626;
+    --mg-info: #1d4ed8;
+}
+
 :root {
-    --font-sans: 'Twemoji', 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    /* type */
+    --mg-font-display: 'Unbounded', system-ui, sans-serif;
+    --mg-font-ui: 'Onest', system-ui, sans-serif;
+    --mg-text-xs: 12px;
+    --mg-text-sm: 14px;
+    --mg-text-md: 15px;
+    --mg-text-lg: 17px;
+    /* radii */
+    --mg-r-sm: 8px;
+    --mg-r-md: 14px;
+    --mg-r-lg: 20px;
+    --mg-r-bubble: 18px;
+    --mg-r-bubble-tail: 6px;
+    --mg-r-pill: 999px;
+    /* spacing, 4px grid */
+    --mg-s-1: 4px;
+    --mg-s-2: 8px;
+    --mg-s-3: 12px;
+    --mg-s-4: 16px;
+    --mg-s-6: 24px;
+    --mg-s-8: 32px;
+}
+
+/* Roles the design code does not name but the application needs, per theme. Kept apart from the
+   verbatim layer above so that layer can be diffed against the design as it is. */
+:root,
+[data-theme='dark'] {
+    --mg-danger-strong: #fca5a5;
+    /* Status colours as TEXT. The design's light-theme values are 4.8:1 / 5:1 on white only; on the tinted
+       panels and the off-white card they dip below 4.5:1, so light text uses one step darker. */
+    --mg-danger-text: var(--mg-danger);
+    --mg-warning-text: var(--mg-warning);
+    --mg-shadow-k: 1;
+    --mg-scrim: rgb(0 0 0 / 55%);
+    /* Map tiles are dimmed on the dark theme so they do not glare; on light they are shown as they are. */
+    --mg-map-filter: brightness(0.82) contrast(0.95) saturate(0.85);
+    color-scheme: dark;
+}
+
+[data-theme='light'] {
+    --mg-danger-strong: #b91c1c;
+    --mg-danger-text: #b91c1c;
+    --mg-warning-text: #92400e;
+    --mg-shadow-k: 0.4;
+    --mg-scrim: rgb(10 9 13 / 45%);
+    --mg-map-filter: none;
+    color-scheme: light;
+}
+
+:root {
+    --font-sans: 'Twemoji', 'Onest', system-ui, -apple-system, 'Segoe UI', sans-serif;
     --font-brand: 'Unbounded', var(--font-sans);
-    --brand-accent: #8b5cf6;
+    --brand-accent: var(--mg-brand);
     --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', 'Cascadia Mono', monospace;
 
-    --background: #0a0a0c;
-    --foreground: #e8e8ec;
-    --card: #0f0f13;
-    --surface: #1a1a1e;
-    --surface-raised: #1e1e26;
-    --primary: #a358f9;
-    --primary-foreground: #ffffff;
-    --secondary: #1a1a1e;
-    --muted: #25252d;
-    --muted-foreground: #8b8b9a;
-    --placeholder: #4a4a5a;
-    --border: rgb(255 255 255 / 7%);
-    --switch-off: #3d3d4a;
+    --background: var(--mg-bg);
+    --foreground: var(--mg-text);
+    --card: var(--mg-bg-panel);
+    --rail: var(--mg-bg-rail);
+    --surface: var(--mg-bg-card);
+    --surface-raised: var(--mg-bubble-in);
+    --selected: var(--mg-bg-selected);
+    --primary: var(--mg-primary);
+    --primary-hover: var(--mg-primary-hover);
+    --primary-pressed: var(--mg-primary-pressed);
+    --primary-foreground: var(--mg-on-primary);
+    --link: var(--mg-link);
+    --glow: var(--mg-glow);
+    --info: var(--mg-info);
+    --secondary: var(--mg-bg-card);
+    --muted: color-mix(in srgb, var(--mg-text) 12%, var(--mg-bg-card));
+    --muted-foreground: var(--mg-text-2);
+    /* The design's tertiary text is 4.6:1 on the base colour only; a touch towards the primary text keeps
+       placeholders at 4.5:1 on cards and input fields as well. */
+    --placeholder: color-mix(in srgb, var(--mg-text-3), var(--mg-text) 12%);
+    --border: var(--mg-border);
+    --border-subtle: var(--mg-border-subtle);
+    --border-strong: var(--mg-border-strong);
+    --switch-off: var(--mg-border-strong);
+
+    /* Hover and pressed washes: the foreground colour at low alpha, so they lighten a dark surface and
+       darken a light one. */
+    --hover: color-mix(in srgb, var(--mg-text) 5%, transparent);
+    --hover-strong: color-mix(in srgb, var(--mg-text) 9%, transparent);
+    /* The accent tint: a wash of the link colour behind a selected or active control. */
+    --accent-tint: var(--mg-link);
 
     /* Security-state accents. Deliberately distinct from --primary: an unverified signature or a
        forged member set must never read as ordinary chrome. */
-    --danger: #f87171;
-    --danger-strong: #fca5a5;
-    --danger-surface: rgb(239 68 68 / 10%);
-    --danger-border: rgb(239 68 68 / 25%);
-    --warn: #fbbf24;
-    --warn-surface: rgb(245 158 11 / 10%);
-    --warn-border: rgb(245 158 11 / 20%);
-    --ok: #34d399;
+    --danger: var(--mg-danger-text);
+    --danger-strong: var(--mg-danger-strong);
+    --danger-surface: color-mix(in srgb, var(--mg-danger) 10%, transparent);
+    --danger-border: color-mix(in srgb, var(--mg-danger) 25%, transparent);
+    --warn: var(--mg-warning-text);
+    --warn-surface: color-mix(in srgb, var(--mg-warning) 10%, transparent);
+    --warn-border: color-mix(in srgb, var(--mg-warning) 20%, transparent);
+    --ok: var(--mg-success);
 
     --radius: 0.75rem;
     --radius-sm: calc(var(--radius) - 4px);
@@ -47,8 +182,8 @@
 
     /* Skeleton placeholders (shared/ui/skeleton). Neutral on purpose: a placeholder must never read
        as content, least of all as decrypted text. */
-    --skeleton-base: rgb(255 255 255 / 6%);
-    --skeleton-highlight: rgb(255 255 255 / 9%);
+    --skeleton-base: color-mix(in srgb, var(--mg-text) 6%, transparent);
+    --skeleton-highlight: color-mix(in srgb, var(--mg-text) 9%, transparent);
     --skeleton-duration: 1.5s;
 
     /* The smallest comfortable touch target (WCAG 2.5.5 / platform guidelines). */
@@ -59,14 +194,12 @@
     --safe-left: env(safe-area-inset-left, 0px);
     /* The home-indicator inset is dropped while the keyboard covers it (see ViewportService). */
     --safe-bottom: calc(env(safe-area-inset-bottom, 0px) * (1 - var(--keyboard-open, 0)));
-
-    color-scheme: dark;
 }
 
 * {
     box-sizing: border-box;
     scrollbar-width: thin;
-    scrollbar-color: rgb(255 255 255 / 10%) transparent;
+    scrollbar-color: color-mix(in srgb, var(--mg-text) 18%, transparent) transparent;
 }
 
 html,
@@ -193,8 +326,12 @@ svg {
     }
 }
 
+::selection {
+    background: color-mix(in srgb, var(--mg-primary) 35%, transparent);
+}
+
 a {
-    color: var(--primary);
+    color: var(--link);
 }
 
 ::-webkit-scrollbar {
@@ -207,14 +344,14 @@ a {
 }
 
 ::-webkit-scrollbar-thumb {
-    background: rgb(255 255 255 / 8%);
+    background: color-mix(in srgb, var(--mg-text) 14%, transparent);
     border: 3px solid transparent;
     border-radius: 999px;
     background-clip: content-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-    background: rgb(255 255 255 / 16%);
+    background: color-mix(in srgb, var(--mg-text) 26%, transparent);
     background-clip: content-box;
 }
 
