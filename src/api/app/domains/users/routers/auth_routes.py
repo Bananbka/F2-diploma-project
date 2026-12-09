@@ -46,7 +46,7 @@ from app.domains.users.services.user_service import (
     get_user_by_email_and_username,
     get_user_by_username,
 )
-from app.domains.users.tasks import EmailTasks, send_email
+from app.domains.users.tasks import EmailTasks, enqueue_email
 from app.infrastructure.mongo import get_mongo_db
 from app.infrastructure.postgres import get_db
 from app.infrastructure.redis import get_redis
@@ -114,7 +114,7 @@ async def register(
     user = await user_service.create_user(db, user_in)
 
     otp = await generate_otp(redis, "email-verification", user_in.email)
-    send_email.delay(EmailTasks.EMAIL_VERIFICATION.value, user_in.email, otp=otp)
+    enqueue_email(EmailTasks.EMAIL_VERIFICATION, user_in.email, otp)
 
     access_token = create_access_token(data={"sub": str(user.id)})
     refresh_token = create_refresh_token(data={"sub": str(user.id)})
@@ -144,7 +144,9 @@ async def verify_email(
     if not is_valid:
         raise AppException(400, "INVALID_OTP", "Invalid or expired code.")
 
-    user = await get_user_by_email(db, email=data.email)
+    # Row-locked so the unverified-account purge cannot remove the account between this read and
+    # the commit; whichever of the two gets the lock first wins.
+    user = await get_user_by_email(db, email=data.email, for_update=True)
     if not user:
         raise AppException(404, "USER_DOESNT_EXIST", "User does not exist.")
 
@@ -173,7 +175,7 @@ async def get_verification_email(
     )
 
     otp = await generate_otp(redis, "email-verification", user.email)
-    send_email.delay(EmailTasks.EMAIL_VERIFICATION.value, user.email, otp=otp)
+    enqueue_email(EmailTasks.EMAIL_VERIFICATION, user.email, otp)
 
     return SuccessResponse(data={"message": "Mail was successfully sent."})
 
@@ -217,14 +219,17 @@ async def login(
     )
 
     if not user or not password_ok:
-        # Recorded with the attempted username rather than a user id, since there may be no such
-        # user — that is the difference between a typo and someone walking the directory.
+        # A known account is identified by its id. An unknown name leaves only a keyed digest:
+        # enough to tell a repeated typo from someone walking the directory, without keeping what
+        # was typed.
         await audit.record(
             mongo_db,
             AuditEvent.LOGIN_FAILED,
             user_id=user.id if user else None,
             client_ip=caller,
-            details={"username": user_in.username},
+            details={}
+            if user
+            else {"username_hmac": audit.username_digest(user_in.username)},
         )
         raise AppException(401, "INVALID_CREDENTIALS", "Incorrect username or password")
 
@@ -416,7 +421,7 @@ async def forgot_password(
 
     if user is not None:
         otp = await generate_otp(redis, "password_reset", user.id)
-        send_email.delay(EmailTasks.PASSWORD_RESET.value, user.email, otp=otp)
+        enqueue_email(EmailTasks.PASSWORD_RESET, user.email, otp)
 
     return SuccessResponse(
         data={
@@ -457,6 +462,15 @@ async def reset_password(
     if not is_valid:
         raise AppException(400, "INVALID_OTP", "Invalid or expired code.")
 
+    if not user.is_verified:
+        # Locked like `verify-email`, so the unverified-account purge cannot remove the row while
+        # it is being verified here.
+        user = await user_service.lock_user(db, user.id)
+        if user is None or user.deleted_at is not None:
+            raise AppException(400, "INVALID_OTP", "Invalid or expired code.")
+
+    # The code reached the account's mailbox, which is all that email verification establishes.
+    user.is_verified = True
     user.hashed_password = await get_password_hash_async(user_data.new_password)
     user.public_key = user_data.new_public_key
     user.encrypted_private_key = user_data.new_encrypted_private_key

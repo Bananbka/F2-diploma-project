@@ -18,6 +18,25 @@ class InterceptHandler(logging.Handler):
         logger.opt(depth=depth, exception=record.exc_info).log(level, record.getMessage())
 
 
+# `diagnose` prints the value of every local variable in a traceback (passwords, one-time codes,
+# addresses) and `backtrace` extends the trace beyond the catching frame. Loguru enables both by
+# default, so every sink has to turn them off explicitly.
+SAFE_TRACEBACKS = {"diagnose": False, "backtrace": False}
+
+
+def harden_default_sink() -> None:
+    """Replace loguru's built-in stderr sink with one that never prints local variables.
+
+    A Celery worker never goes through `app.main`, so it would otherwise keep the default sink.
+    Does nothing once that sink is gone.
+    """
+    try:
+        logger.remove(0)
+    except ValueError:
+        return
+    logger.add(sys.stderr, level="DEBUG", **SAFE_TRACEBACKS)
+
+
 def setup_logging(is_production: bool = False):
     logger.remove()
 
@@ -26,14 +45,16 @@ def setup_logging(is_production: bool = False):
             sys.stdout,
             format="{message}",
             serialize=True,
-            level="INFO"
+            level="INFO",
+            **SAFE_TRACEBACKS,
         )
     else:
         logger.add(
             sys.stdout,
             colorize=True,
             format="<green>{time:YYYY-MM-DD HH:mm:ss}</green> | <level>{level: <8}</level> | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>",
-            level="DEBUG"
+            level="DEBUG",
+            **SAFE_TRACEBACKS,
         )
 
     # Deliberately does NOT touch "uvicorn.access". `app.main`'s own `log_requests` middleware

@@ -128,6 +128,10 @@ class Settings(BaseSettings):
     DB_POOL_TIMEOUT: int = 30
     DB_POOL_RECYCLE: int = 1800
 
+    # An account that never confirms its email is removed this many hours after registration, so
+    # an abandoned or mistyped sign-up does not hold someone's address and phone number for ever.
+    UNVERIFIED_ACCOUNT_TTL_HOURS: int = Field(default=72, ge=1)
+
     # EMAIL
     SMTP_HOST: str = "smtp.gmail.com"
     SMTP_PORT: int = 587

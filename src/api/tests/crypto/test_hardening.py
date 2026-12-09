@@ -29,6 +29,7 @@ from app.domains.messages.schemas.messages_schemas import (
     MessageCreateRequest,
     MessageUpdateRequest,
 )
+from app.domains.users.services.mail_payload import seal_mail
 from app.domains.users import tasks as user_tasks
 from app.domains.users.services.auth_service import (
     MAX_OTP_ATTEMPTS,
@@ -298,15 +299,14 @@ def _smtp_configured(monkeypatch):
 def test_send_email_retries_transient_failures_then_fails(monkeypatch, _smtp_configured, error):
     calls = []
 
-    async def failing(email_to, **kwargs):
+    async def failing(email_to, otp):
         calls.append(email_to)
         raise error
 
     monkeypatch.setattr(user_tasks, "send_password_reset_email", failing)
 
     result = user_tasks.send_email.apply(
-        args=(user_tasks.EmailTasks.PASSWORD_RESET.value, "a@example.com"),
-        kwargs={"otp": "123456"},
+        args=(user_tasks.EmailTasks.PASSWORD_RESET.value, seal_mail("a@example.com", "123456")),
     )
 
     assert len(calls) == 4  # first attempt + max_retries=3
@@ -323,15 +323,14 @@ def test_send_email_retries_transient_failures_then_fails(monkeypatch, _smtp_con
 def test_send_email_does_not_retry_permanent_rejections(monkeypatch, _smtp_configured, error):
     calls = []
 
-    async def rejected(email_to, **kwargs):
+    async def rejected(email_to, otp):
         calls.append(email_to)
         raise error
 
     monkeypatch.setattr(user_tasks, "send_password_reset_email", rejected)
 
     result = user_tasks.send_email.apply(
-        args=(user_tasks.EmailTasks.PASSWORD_RESET.value, "a@example.com"),
-        kwargs={"otp": "123456"},
+        args=(user_tasks.EmailTasks.PASSWORD_RESET.value, seal_mail("a@example.com", "123456")),
     )
 
     assert len(calls) == 1
@@ -341,15 +340,14 @@ def test_send_email_does_not_retry_permanent_rejections(monkeypatch, _smtp_confi
 def test_send_email_retries_smtp_4xx(monkeypatch, _smtp_configured):
     calls = []
 
-    async def greylisted(email_to, **kwargs):
+    async def greylisted(email_to, otp):
         calls.append(email_to)
         raise aiosmtplib.SMTPResponseException(451, "try again later")
 
     monkeypatch.setattr(user_tasks, "send_password_reset_email", greylisted)
 
     result = user_tasks.send_email.apply(
-        args=(user_tasks.EmailTasks.PASSWORD_RESET.value, "a@example.com"),
-        kwargs={"otp": "123456"},
+        args=(user_tasks.EmailTasks.PASSWORD_RESET.value, seal_mail("a@example.com", "123456")),
     )
 
     assert len(calls) == 4
@@ -359,7 +357,7 @@ def test_send_email_retries_smtp_4xx(monkeypatch, _smtp_configured):
 def test_send_email_recovers_when_a_retry_succeeds(monkeypatch, _smtp_configured):
     calls = []
 
-    async def flaky(email_to, **kwargs):
+    async def flaky(email_to, otp):
         calls.append(email_to)
         if len(calls) < 3:
             raise SMTPException("transient")
@@ -367,8 +365,7 @@ def test_send_email_recovers_when_a_retry_succeeds(monkeypatch, _smtp_configured
     monkeypatch.setattr(user_tasks, "send_password_reset_email", flaky)
 
     result = user_tasks.send_email.apply(
-        args=(user_tasks.EmailTasks.PASSWORD_RESET.value, "a@example.com"),
-        kwargs={"otp": "123456"},
+        args=(user_tasks.EmailTasks.PASSWORD_RESET.value, seal_mail("a@example.com", "123456")),
     )
 
     assert len(calls) == 3

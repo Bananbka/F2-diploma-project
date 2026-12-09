@@ -45,6 +45,7 @@ from sqlalchemy import delete, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import audit
 from app.core.exceptions import AppException
 from app.core.security import get_password_hash_async
 from app.domains.chats.models import (
@@ -68,6 +69,8 @@ from app.domains.crypto.services import epoch_service, identity_service
 from app.domains.stickers.models import Sticker, StickerPack, StickerPackSubscription
 from app.domains.users.models import User
 from app.domains.users.schemas.user_schemas import DELETED_USER_FULL_NAME
+from app.infrastructure.services import redis_service
+from app.infrastructure.services.event_publisher import EventPublisher
 
 
 @dataclass
@@ -119,17 +122,20 @@ def _tombstone_identifiers(token: str) -> dict[str, str]:
 
 
 async def delete_account(
-    db: AsyncSession, user_id: uuid.UUID, mongo_db=None
+    db: AsyncSession, user_id: uuid.UUID, mongo_db=None, *, only_if_unverified: bool = False
 ) -> DeletionOutcome:
     """Anonymise the account and detach it from everything, in one transaction. Commits.
 
     A unique-index collision on the placeholders (only possible if someone planted a colliding row
     by hand) is retried once with a random suffix.
+
+    `only_if_unverified` is for the automatic purge: the account is refused with
+    `ACCOUNT_VERIFIED` if it has been verified by the time its row is locked.
     """
     for attempt in (0, 1):
         token = user_id.hex if attempt == 0 else uuid.uuid4().hex
         try:
-            return await _delete_account_once(db, user_id, mongo_db, token)
+            return await _delete_account_once(db, user_id, mongo_db, token, only_if_unverified)
         except IntegrityError:
             await db.rollback()
             if attempt == 1:
@@ -177,7 +183,7 @@ async def _lock_memberships(db: AsyncSession, user_id: uuid.UUID) -> list:
 
 
 async def _delete_account_once(
-    db: AsyncSession, user_id: uuid.UUID, mongo_db, token: str
+    db: AsyncSession, user_id: uuid.UUID, mongo_db, token: str, only_if_unverified: bool
 ) -> DeletionOutcome:
     # Chat locks come before the user row lock everywhere (add/remove/join take a chat lock and then
     # reference the user), so the two cannot deadlock against each other.
@@ -195,6 +201,8 @@ async def _delete_account_once(
     # Two concurrent deletions serialise on the locks above; the loser finds a tombstone.
     if user.deleted_at is not None:
         raise AppException(409, "ACCOUNT_ALREADY_DELETED", "This account is already deleted.")
+    if only_if_unverified and user.is_verified:
+        raise AppException(409, "ACCOUNT_VERIFIED", "This account has been verified.")
 
     outcome = DeletionOutcome(
         user_id=user_id,
@@ -411,17 +419,73 @@ async def purge_outside_postgres(mongo_db, minio, settings, outcome: DeletionOut
         messages.update_many({**scope, "pinned_by": user_id}, {"$set": {"pinned_by": None}}),
     )
 
-    # The audit log is retained for a year but must not keep where the account signed in from, nor
-    # the name it used. The `account_deleted` record itself carries neither.
+    await scrub_audit_log(mongo_db, user_id, outcome.old_username)
+
+
+async def scrub_audit_log(mongo_db, user_id: uuid.UUID, old_username: str) -> None:
+    """Strip a removed account out of the security audit log. Never raises.
+
+    The log is retained for a year but must not keep where the account signed in from, nor failed
+    sign-ins that identify it. The `account_deleted` record itself carries neither.
+    """
     audit_log = mongo_db["security_audit"]
     await safely(
         "audit client_ip",
         audit_log.update_many({"user_id": user_id}, {"$unset": {"client_ip": ""}}),
     )
-    if outcome.old_username:
-        await safely(
-            "audit failed logins",
-            audit_log.delete_many(
-                {"event": "login_failed", "details.username": outcome.old_username}
-            ),
-        )
+
+    matches: list[dict] = [{"user_id": user_id}]
+    if old_username:
+        # By digest for attempts that matched no account (a different letter case), and by the raw
+        # name for records written before digests.
+        matches.append({"details.username_hmac": audit.username_digest(old_username)})
+        matches.append({"details.username": old_username})
+    await safely(
+        "audit failed logins",
+        audit_log.delete_many({"event": "login_failed", "$or": matches}),
+    )
+
+
+async def notify_chats(publisher: EventPublisher, outcome: DeletionOutcome) -> None:
+    """Tell the other members what changed. Delivery is best-effort, like every other fan-out."""
+    for effect in outcome.effects:
+        try:
+            if effect.kind == "deleted":
+                await redis_service.send_chat_deleted(
+                    publisher, effect.chat_id, effect.recipient_ids
+                )
+                continue
+
+            if effect.kind == "left":
+                await redis_service.send_participants_removed(
+                    publisher,
+                    chat_id=effect.chat_id,
+                    removed_ids=[outcome.user_id],
+                    recipient_ids=effect.recipient_ids,
+                )
+                if effect.new_owner_id is not None:
+                    await redis_service.send_chat_updated(
+                        publisher,
+                        chat_id=effect.chat_id,
+                        recipient_ids=effect.recipient_ids,
+                        payload={"owner_id": str(effect.new_owner_id)},
+                    )
+            else:
+                await redis_service.send_chat_updated(
+                    publisher,
+                    chat_id=effect.chat_id,
+                    recipient_ids=effect.recipient_ids,
+                    payload={"peer_deleted": True, "user_id": str(outcome.user_id)},
+                )
+
+            if effect.epoch is not None:
+                await redis_service.send_key_epoch_started(
+                    publisher,
+                    chat_id=effect.chat_id,
+                    epoch=effect.epoch.epoch,
+                    member_set_hash=effect.epoch.member_set_hash,
+                    reason=effect.epoch.reason.value,
+                    recipient_ids=effect.recipient_ids,
+                )
+        except Exception as exc:
+            logger.error(f"account deletion notice failed for chat {effect.chat_id}: {exc}")

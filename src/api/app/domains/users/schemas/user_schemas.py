@@ -109,6 +109,14 @@ class UserSearchResponse(BaseModel):
         return data
 
 
+class UserLookupRequest(BaseModel):
+    """Exact username, or a phone number starting with `+`. In a body so it is never in a URL."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    query: str = Field(..., min_length=1, max_length=50)
+
+
 class UserBatchRequest(BaseModel):
     """Resolve ids to display names. Bounded like the crypto keys batch it mirrors."""
     model_config = ConfigDict(extra="forbid")

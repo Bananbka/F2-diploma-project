@@ -2,6 +2,10 @@ from celery import Celery
 from celery.schedules import crontab
 
 from app.core.config import settings
+from app.core.logger import harden_default_sink
+
+# Workers and beat import this module but never `app.main`, so the logging setup happens here.
+harden_default_sink()
 
 celery_app = Celery(
     "worker",
@@ -37,6 +41,11 @@ celery_app.conf.beat_schedule = {
     "prune-security-audit": {
         "task": "app.domains.users.tasks.prune_security_audit_task",
         "schedule": crontab(hour=5, minute=0),
+    },
+    # An address or phone number held by a never-verified account blocks its real owner.
+    "purge-unverified-accounts": {
+        "task": "app.domains.users.tasks.purge_unverified_accounts_task",
+        "schedule": crontab(minute=15),
     },
 }
 

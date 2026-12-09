@@ -8,6 +8,7 @@ passes on; private chats with a deleted peer become read-only.
 import asyncio
 import contextlib
 import uuid
+from datetime import datetime, timezone
 
 import httpx
 import pytest
@@ -15,6 +16,7 @@ from motor.motor_asyncio import AsyncIOMotorClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.core import audit
 from app.core.config import settings as app_settings
 from app.domains.crypto.reference.envelope import open_message
 from app.domains.crypto.reference.grants import unwrap_chain_key, verify_distribution
@@ -886,9 +888,29 @@ async def test_existing_audit_rows_lose_client_ip_and_failed_logins_for_the_old_
         assert await audit_log.count_documents(
             {"user_id": alice_id, "client_ip": {"$ne": None}}
         ) >= 1
+        # A known account is identified by its id only; the typed name is not stored.
+        failed = await audit_log.find_one({"event": "login_failed", "user_id": alice_id})
+        assert failed is not None and failed["details"] == {}
+
+        # Rows that carry no user id: an attempt in another letter case (digest), and a record
+        # written before digests (raw name).
+        digest = audit.username_digest(former["username"])
+        async with httpx.AsyncClient(base_url=BASE, headers=rate_limit_bypass_headers()) as anon:
+            await anon.post(
+                "/auth/login",
+                json={"username": former["username"].upper(), "password": "wrong-pass"},
+            )
+        await audit_log.insert_one(
+            {
+                "event": "login_failed",
+                "user_id": None,
+                "details": {"username": former["username"]},
+                "created_at": datetime.now(timezone.utc),
+            }
+        )
         assert await audit_log.count_documents(
-            {"event": "login_failed", "details.username": former["username"]}
-        ) >= 1
+            {"event": "login_failed", "details.username_hmac": digest}
+        ) == 1
 
         assert (await _delete_account(alice)).status_code == 200
 
@@ -896,7 +918,14 @@ async def test_existing_audit_rows_lose_client_ip_and_failed_logins_for_the_old_
             {"user_id": alice_id, "client_ip": {"$exists": True, "$ne": None}}
         ) == 0
         assert await audit_log.count_documents(
-            {"event": "login_failed", "details.username": former["username"]}
+            {
+                "event": "login_failed",
+                "$or": [
+                    {"user_id": alice_id},
+                    {"details.username_hmac": digest},
+                    {"details.username": former["username"]},
+                ],
+            }
         ) == 0
         assert await audit_log.count_documents(
             {"event": "account_deleted", "user_id": alice_id}

@@ -32,7 +32,7 @@ GRANT_RETENTION_DAYS = 30
 
 
 def _session_factory():
-    engine = create_async_engine(app_settings.DATABASE_URL)
+    engine = create_async_engine(app_settings.DATABASE_URL, hide_parameters=True)
     return engine, async_sessionmaker(bind=engine, expire_on_commit=False)
 
 

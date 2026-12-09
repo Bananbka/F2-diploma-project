@@ -83,7 +83,9 @@ async def cleanup_minio_avatar_orphans():
     print("MINIO GARBAGE COLLECTOR: START AVATAR CLEANUP")
 
     # Short-lived engine created fresh every beat tick — no need for a pooled connection.
-    engine = create_async_engine(settings.DATABASE_URL, poolclass=NullPool)
+    engine = create_async_engine(
+        settings.DATABASE_URL, poolclass=NullPool, hide_parameters=True
+    )
     Session = async_sessionmaker(bind=engine, expire_on_commit=False)
 
     active_keys: set[str] = set()
@@ -121,7 +123,9 @@ async def cleanup_minio_sticker_orphans():
     print("MINIO GARBAGE COLLECTOR: START STICKER CLEANUP")
 
     # Short-lived engine created fresh every beat tick — no need for a pooled connection.
-    engine = create_async_engine(settings.DATABASE_URL, poolclass=NullPool)
+    engine = create_async_engine(
+        settings.DATABASE_URL, poolclass=NullPool, hide_parameters=True
+    )
     Session = async_sessionmaker(bind=engine, expire_on_commit=False)
 
     active_keys: set[str] = set()

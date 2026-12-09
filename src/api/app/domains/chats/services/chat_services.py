@@ -3,7 +3,7 @@ import uuid
 
 from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorDatabase
-from sqlalchemy import Integer, Row, and_, case, collate, delete, func, insert, select, update
+from sqlalchemy import Integer, Row, and_, case, collate, delete, func, insert, or_, select, update
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
@@ -72,16 +72,28 @@ async def purge_chat_messages(mongo_db, chat_ids: list[uuid.UUID]) -> None:
 
 
 async def _reject_deleted_users(db: AsyncSession, user_ids) -> None:
-    """A deleted account is a tombstone with no devices; putting it in a chat would only break the roster."""
+    """A deleted account is a tombstone with no devices; putting it in a chat would only break the roster.
+
+    An unverified account is refused too: it is not discoverable and is removed if it never
+    verifies, so to everyone else it does not exist yet.
+    """
     ids = set(user_ids)
     if not ids:
         return
 
-    deleted = await db.scalar(
-        select(func.count()).select_from(User).where(User.id.in_(ids), User.deleted_at.is_not(None))
-    )
-    if deleted:
+    unavailable = (
+        await db.execute(
+            select(User.deleted_at).where(
+                User.id.in_(ids),
+                or_(User.deleted_at.is_not(None), User.is_verified.is_(False)),
+            )
+        )
+    ).scalars().all()
+
+    if any(deleted_at is not None for deleted_at in unavailable):
         raise AppException(400, "USER_DELETED", "One or more of these users have deleted their account.")
+    if unavailable:
+        raise AppException(400, "UNKNOWN_USER", "One or more of those users do not exist.")
 
 
 async def get_or_create_private_chat(
@@ -93,7 +105,7 @@ async def get_or_create_private_chat(
         )
 
     target_user = await get_user_by_id(db, target_user_id)
-    if not target_user or not target_user.is_active:
+    if not target_user or not target_user.is_active or not target_user.is_verified:
         raise AppException(400, "INVALID_TARGET", "User does not exist")
 
     # Serialise on the unordered pair, so two people opening a chat with each other at the same
