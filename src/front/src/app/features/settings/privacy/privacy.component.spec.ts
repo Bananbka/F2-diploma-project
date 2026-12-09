@@ -46,6 +46,7 @@ describe('PrivacyComponent (Privacy & data tab)', () => {
 
     it('states what is private and offers account deletion, and nothing that has no backend', () => {
         expect(root.textContent).toContain('end-to-end encrypted');
+        expect(root.textContent).toContain('signed, not encrypted');
         expect(root.textContent).toContain('Delete account');
         expect(root.textContent).not.toContain('Read receipts');
     });

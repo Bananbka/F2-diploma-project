@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { inject, Injectable, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
@@ -6,6 +7,10 @@ import { UserSearchResult } from '../models/chat.model';
 import { ChatApiService } from './chat-api.service';
 import { ContactsApiService } from './contacts-api.service';
 import { SessionService } from './session.service';
+
+/** A whole E.164 number, once the spaces and punctuation people type are removed. */
+const PHONE_NUMBER = /^\+\d{7,15}$/;
+const PHONE_SEPARATORS = /[\s().-]/g;
 
 export interface DisplayIdentity {
     userId: string;
@@ -25,7 +30,7 @@ export interface DisplayIdentity {
 /**
  * Maps user ids to something displayable.
  *
- * This exists because the API has no way to fetch a profile by user id: `GET /users/{query}`
+ * This exists because the API has no way to fetch a profile by user id: `POST /users/lookup`
  * matches on username or phone only, and neither the chat participant list nor the crypto roster
  * carries names. So the directory is assembled from the sources that *are* keyed by id — the signed
  * in user and `GET /contacts` — and warmed opportunistically from search results.
@@ -99,10 +104,37 @@ export class DirectoryService {
         }
     }
 
+    /**
+     * Find people by username fragment, or one person by a whole phone number.
+     *
+     * Anything starting with `+` is a phone number, and a phone number must never travel in a URL,
+     * where server and proxy logs would keep it. So it goes in the body of the exact lookup, and a
+     * half-typed one is not sent anywhere.
+     */
     async search(query: string, limit = 10): Promise<UserSearchResult[]> {
-        const results = await firstValueFrom(this.chatApi.searchUsers(query, limit));
+        const results = query.trim().startsWith('+')
+            ? await this.searchByPhone(query)
+            : await firstValueFrom(this.chatApi.searchUsers(query, limit));
         this.rememberSearchResults(results);
         return results;
+    }
+
+    /** At most one result. Like the username search, it never offers the caller themselves. */
+    private async searchByPhone(query: string): Promise<UserSearchResult[]> {
+        const phone = query.replace(PHONE_SEPARATORS, '');
+        if (!PHONE_NUMBER.test(phone)) {
+            return [];
+        }
+
+        try {
+            const found = await firstValueFrom(this.chatApi.lookupUser(phone));
+            return this.isMe(found.id) ? [] : [found];
+        } catch (error) {
+            if (error instanceof HttpErrorResponse && error.status === 404) {
+                return [];
+            }
+            throw error;
+        }
     }
 
     /**

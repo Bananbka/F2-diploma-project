@@ -274,6 +274,16 @@ export class ChatApiService {
             .pipe(map((r) => r.data));
     }
 
+    /**
+     * Exact match on a username or a `+` phone number. A POST so that the number stays out of URLs
+     * and therefore out of access logs. 404 `USER_NOT_FOUND` when nobody matches.
+     */
+    lookupUser(query: string): Observable<UserSearchResult> {
+        return this.http
+            .post<SuccessResponse<UserSearchResult>>(`${this.configService.apiUrl}users/lookup`, { query })
+            .pipe(map((r) => r.data));
+    }
+
     searchUsers(query: string, limit = 10): Observable<UserSearchResult[]> {
         return this.http
             .get<SuccessResponse<UserSearchResult[]>>(`${this.configService.apiUrl}users/search`, {

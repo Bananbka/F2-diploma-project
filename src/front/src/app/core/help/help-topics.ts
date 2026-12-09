@@ -36,7 +36,7 @@ export const HELP_TOPICS = {
     },
     privacyOverview: {
         topic: 'what others can see',
-        text: 'Your name, username, bio and avatar are public; your email and phone are not. Messages stay encrypted.',
+        text: 'Your name, username, bio and avatar are public; your email and phone are not. Private and group messages are encrypted; channel posts are not.',
         slug: 'what-others-see',
     },
     avatarPublic: {
