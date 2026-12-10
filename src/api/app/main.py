@@ -1,9 +1,11 @@
-﻿import time
+﻿import re
+import time
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 from contextlib import asynccontextmanager
 from loguru import logger
+from sqlalchemy.exc import IntegrityError
 
 from app.core.config import settings
 from app.core.responses import ErrorResponse
@@ -12,7 +14,8 @@ from app.core.exceptions import (
     AppException,
     app_exception_handler,
     validation_exception_handler,
-    global_exception_handler
+    global_exception_handler,
+    integrity_error_handler,
 )
 from app.domains.users.routers.auth_routes import router as auth_router
 from app.domains.users.routers.profile_routes import router as profile_router
@@ -61,12 +64,21 @@ app = FastAPI(
 
 app.add_exception_handler(AppException, app_exception_handler)
 app.add_exception_handler(RequestValidationError, validation_exception_handler)
+app.add_exception_handler(IntegrityError, integrity_error_handler)
 app.add_exception_handler(Exception, global_exception_handler)
 
 
+_PHONE_LIKE_USER_PATH = re.compile(r"^/+users/+[+\s\d(]")
+
+
 def _loggable_path(path: str) -> str:
-    """Redact the token segment of `/invite-links/{token}` (the preview endpoint) before it
-    reaches any log line.
+    """Redact secrets and personal data carried in a path before it reaches any log line.
+
+    A phone number can still arrive as `/users/+380...` from an old client (the request is
+    refused, but it would be logged first). Usernames start with a letter, so any other first
+    character marks the segment as phone-like.
+
+    The token segment of `/invite-links/{token}` (the preview endpoint) is redacted too.
 
     Join and revoke already keep their tokens out of the URL entirely (see
     `invite_link_routes.py`), but preview is meant to be a clickable, shareable link, so the
@@ -74,6 +86,9 @@ def _loggable_path(path: str) -> str:
     not restructuring the route. `security_audit`'s own `INVITE_LINK_*` events never take this
     path; this only affects the plain request-timing log below.
     """
+    if _PHONE_LIKE_USER_PATH.match(path):
+        return "/users/<redacted>"
+
     prefix = "/invite-links/"
     if path.startswith(prefix):
         rest = path[len(prefix):]

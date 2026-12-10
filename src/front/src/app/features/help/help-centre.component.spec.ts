@@ -78,7 +78,7 @@ describe('HelpCentreComponent', () => {
         });
 
         it('drops a category with no match and says so when nothing matches', async () => {
-            search('voice');
+            search('microphone');
             await settle();
             expect(root.querySelectorAll('.group').length).toBe(1);
 

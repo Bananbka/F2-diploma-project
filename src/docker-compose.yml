@@ -1,7 +1,15 @@
 ﻿name: mess_and_gags
 
+# Docker's default json-file driver keeps container logs without limit. Rotate them everywhere.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   postgres:
+    logging: *default-logging
     image: postgres:17-alpine
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -22,6 +30,7 @@ services:
       retries: 5
 
   mongodb:
+    logging: *default-logging
     image: mongo:8.0
     restart: always
     environment:
@@ -33,6 +42,7 @@ services:
       - mongo_data:/data/db
 
   redis:
+    logging: *default-logging
     image: redis:8-alpine
     restart: always
     # Redis carries the access-token denylist, force-logout cutoffs, OTPs, rate limits, presence and
@@ -70,6 +80,7 @@ services:
   # No persistence on purpose (`--save ""`, no AOF): a restart empties it, every client then gets
   # `resync_required` and reloads over HTTP, and deleted content cannot outlive its TTL on disk.
   redis-events:
+    logging: *default-logging
     image: redis:8-alpine
     restart: always
     command: >
@@ -92,6 +103,7 @@ services:
   # (app/infrastructure/minio.py) already talks over aiobotocore, so this is an endpoint/credential
   # swap, not an application-code rewrite — the Python client class is still named `MinioClient`.
   rustfs:
+    logging: *default-logging
     image: rustfs/rustfs:latest
     restart: always
     environment:
@@ -111,6 +123,7 @@ services:
     # mismatch is the first thing to check.
 
   api:
+    logging: *default-logging
     build:
       context: ./api
       dockerfile: Dockerfile
@@ -144,6 +157,7 @@ services:
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --no-access-log
 
   frontend:
+    logging: *default-logging
     build:
       context: ./front
       dockerfile: Dockerfile
@@ -161,6 +175,7 @@ services:
       - api
 
   gateway:
+    logging: *default-logging
     build:
       context: ./gateway
       dockerfile: Dockerfile
@@ -181,6 +196,7 @@ services:
       - rustfs
 
   celery-worker:
+    logging: *default-logging
     build:
       context: ./api
       dockerfile: Dockerfile
@@ -193,6 +209,7 @@ services:
     restart: always
 
   celery-beat:
+    logging: *default-logging
     build:
       context: ./api
       dockerfile: Dockerfile

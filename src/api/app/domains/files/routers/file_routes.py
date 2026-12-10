@@ -21,6 +21,11 @@ from app.domains.files.schemas.file_schemas import (
     FileCategory,
 )
 from app.domains.files.services.avatar_image import validate_avatar_image
+from app.domains.files.services.image_metadata import (
+    ImageMetadataError,
+    ImageTooLargeError,
+    strip_metadata,
+)
 from app.domains.messages.services import messages_service
 from app.domains.users.dependencies import get_current_user
 from app.domains.users.models import User
@@ -130,6 +135,12 @@ async def upload_file(
         # Stickers are exempt: a small or sparse sticker is legitimate, an avatar is not.
         await validate_avatar_image(file_bytes)
 
+    if is_image_upload:
+        # These are stored in plaintext and served to others, so location and camera metadata must
+        # not go with them. Message attachments are ciphertext and are never touched.
+        file_bytes = await _without_metadata(file_bytes)
+        file_size = len(file_bytes)
+
     file_url = await minio_manager.upload_file(
         file_bytes=file_bytes,
         original_filename=filename,
@@ -150,6 +161,19 @@ async def upload_file(
     }
 
     return SuccessResponse(data=attachment_data)
+
+
+async def _without_metadata(data: bytes) -> bytes:
+    try:
+        return await anyio.to_thread.run_sync(strip_metadata, data, MAX_AVATAR_SIZE)
+    except ImageTooLargeError:
+        raise AppException(
+            413, "FILE_SIZE_TOO_LARGE", "That image is too large. Use a smaller image."
+        ) from None
+    except ImageMetadataError:
+        raise AppException(
+            415, "UNSUPPORTED_MEDIA_TYPE", "That file is not a valid image."
+        ) from None
 
 
 def _looks_like_image(data: bytes) -> bool:

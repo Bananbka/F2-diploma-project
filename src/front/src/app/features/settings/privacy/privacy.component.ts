@@ -20,9 +20,9 @@ import { SettingsService } from '../settings.service';
 /**
  * The Privacy & data tab: what is and is not private, and the danger zone.
  *
- * Only what exists lives here. There is no switch for read receipts, last-seen or message retention
- * because the server has none, so the tab says what is true instead of offering a control that
- * could not work.
+ * Only what exists lives here. Read receipts and online status are real, but the server has no
+ * setting to turn them off, and it has no message retention at all, so the tab says what is true
+ * instead of offering a control that could not work.
  */
 @Component({
     selector: 'app-privacy',

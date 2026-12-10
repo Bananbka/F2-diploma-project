@@ -503,6 +503,36 @@ async def test_user_lookup_does_not_leak_email_or_phone():
         await bob.aclose()
 
 
+async def test_phone_lookup_is_a_post_and_never_part_of_a_url():
+    alice, alice_id = await _register_user()
+    bob, bob_id = await _register_user()
+
+    try:
+        profile = (await bob.get("/profile/me")).json()["data"]
+
+        for query in (profile["phone_number"], profile["username"]):
+            r = await alice.post("/users/lookup", json={"query": query})
+            assert r.status_code == 200, r.text
+            data = r.json()["data"]
+            assert data["id"] == str(bob_id)
+            assert "email" not in data and "phone_number" not in data
+
+        r = await alice.get(f"/users/{profile['phone_number']}")
+        assert r.status_code == 400, r.text
+        assert r.json()["error_code"] == "USE_LOOKUP_ENDPOINT"
+
+        r = await alice.post("/users/lookup", json={"query": "+380000000000"})
+        assert r.status_code == 404, r.text
+        assert r.json()["error_code"] == "USER_NOT_FOUND"
+
+        for body in ({}, {"query": ""}, {"query": "x" * 51}, {"query": "bob", "extra": 1}):
+            r = await alice.post("/users/lookup", json=body)
+            assert r.status_code == 422, r.text
+    finally:
+        await alice.aclose()
+        await bob.aclose()
+
+
 async def test_search_wildcards_cannot_list_every_account():
     """`%` reached ILIKE unescaped, so one search returned a page of the whole user table."""
     alice, alice_id = await _register_user()

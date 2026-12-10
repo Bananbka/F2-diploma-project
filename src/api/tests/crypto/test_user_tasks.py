@@ -15,6 +15,7 @@ from motor.motor_asyncio import AsyncIOMotorClient
 
 from app.core import audit
 from app.core.config import settings as app_settings
+from app.domains.users.services.mail_payload import seal_mail
 from app.domains.users.tasks import EmailTasks, _prune_security_audit, send_email
 
 
@@ -98,7 +99,9 @@ async def test_send_email_returns_false_and_never_sends_when_smtp_is_unconfigure
         app_settings.SMTP_USER = None
         app_settings.SMTP_PASSWORD = None
 
-        result = send_email(EmailTasks.EMAIL_VERIFICATION.value, "nobody@example.com", otp="123456")
+        result = send_email(
+            EmailTasks.EMAIL_VERIFICATION.value, seal_mail("nobody@example.com", "123456")
+        )
         assert result is False
     finally:
         app_settings.SMTP_USER, app_settings.SMTP_PASSWORD = original
@@ -114,7 +117,7 @@ async def test_send_email_rejects_an_unknown_email_type():
         app_settings.SMTP_USER = "test-user"
         app_settings.SMTP_PASSWORD = "test-password"
 
-        result = send_email("not_a_real_email_type", "nobody@example.com")
+        result = send_email("not_a_real_email_type", seal_mail("nobody@example.com", "123456"))
         assert result is False
     finally:
         app_settings.SMTP_USER, app_settings.SMTP_PASSWORD = original
@@ -132,10 +135,12 @@ async def test_simulated_email_log_never_contains_the_otp():
         app_settings.SMTP_USER = None
         app_settings.SMTP_PASSWORD = None
 
-        assert send_email(EmailTasks.PASSWORD_RESET.value, "nobody@example.com", otp=otp) is False
+        payload = seal_mail("nobody@example.com", otp)
+        assert send_email(EmailTasks.PASSWORD_RESET.value, payload) is False
     finally:
         app_settings.SMTP_USER, app_settings.SMTP_PASSWORD = original
         logger.remove(sink_id)
 
     assert any("Simulated" in line for line in lines), "the simulated send must still be logged"
     assert all(otp not in line for line in lines)
+    assert all("nobody@example.com" not in line for line in lines)

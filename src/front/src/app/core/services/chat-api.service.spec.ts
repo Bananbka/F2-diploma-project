@@ -199,3 +199,36 @@ describe('ChatApiService — invite links', () => {
         expect(result).toEqual(revoked);
     });
 });
+
+describe('ChatApiService — user lookup', () => {
+    let service: ChatApiService;
+    let http: HttpTestingController;
+
+    beforeEach(() => {
+        TestBed.configureTestingModule({
+            providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: API_URL } },
+            ],
+        });
+
+        service = TestBed.inject(ChatApiService);
+        http = TestBed.inject(HttpTestingController);
+    });
+
+    afterEach(() => http.verify());
+
+    it('posts the query in the body, so a phone number is not part of the URL', () => {
+        const user = { id: 'user-2', full_name: 'Alice', username: 'alice1', avatar_url: null };
+        let result: unknown;
+
+        service.lookupUser('+380501234567').subscribe((r) => (result = r));
+
+        const request = http.expectOne(`${API_URL}users/lookup`);
+        expect(request.request.method).toBe('POST');
+        expect(request.request.body).toEqual({ query: '+380501234567' });
+        request.flush(ok(user));
+        expect(result).toEqual(user);
+    });
+});

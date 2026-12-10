@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { of, throwError } from 'rxjs';
 
@@ -27,7 +28,11 @@ describe('DirectoryService', () => {
 
     beforeEach(() => {
         contactsApi = jasmine.createSpyObj<ContactsApiService>('ContactsApiService', ['getContacts']);
-        chatApi = jasmine.createSpyObj<ChatApiService>('ChatApiService', ['getUsersBatch', 'searchUsers']);
+        chatApi = jasmine.createSpyObj<ChatApiService>('ChatApiService', [
+            'getUsersBatch',
+            'searchUsers',
+            'lookupUser',
+        ]);
 
         const session = { user: () => ({ id: ME, full_name: 'Me', username: 'me', avatar_url: null }) as UserProfile };
 
@@ -41,6 +46,45 @@ describe('DirectoryService', () => {
         });
 
         service = TestBed.inject(DirectoryService);
+    });
+
+    describe('searching by phone number', () => {
+        const found: UserSearchResult = { id: PEER, full_name: 'Alice', username: 'alice1', avatar_url: null };
+
+        it('looks a whole number up in a request body, never through the URL search', async () => {
+            chatApi.lookupUser.and.returnValue(of(found));
+
+            await expectAsync(service.search('+38 (050) 123-45-67')).toBeResolvedTo([found]);
+
+            expect(chatApi.lookupUser).toHaveBeenCalledOnceWith('+380501234567');
+            expect(chatApi.searchUsers).not.toHaveBeenCalled();
+            expect(service.lookup(PEER).name).toBe('Alice');
+        });
+
+        it('sends nothing for a half-typed number', async () => {
+            await expectAsync(service.search('+38050')).toBeResolvedTo([]);
+
+            expect(chatApi.lookupUser).not.toHaveBeenCalled();
+            expect(chatApi.searchUsers).not.toHaveBeenCalled();
+        });
+
+        it('treats an unknown number as no results', async () => {
+            chatApi.lookupUser.and.returnValue(throwError(() => new HttpErrorResponse({ status: 404 })));
+
+            await expectAsync(service.search('+380501234567')).toBeResolvedTo([]);
+        });
+
+        it('passes any other failure on', async () => {
+            chatApi.lookupUser.and.returnValue(throwError(() => new HttpErrorResponse({ status: 429 })));
+
+            await expectAsync(service.search('+380501234567')).toBeRejected();
+        });
+
+        it('does not offer the caller their own account', async () => {
+            chatApi.lookupUser.and.returnValue(of({ ...found, id: ME }));
+
+            await expectAsync(service.search('+380501234567')).toBeResolvedTo([]);
+        });
     });
 
     /** Names that cannot be resolved must read as unresolved, never as a guess. */

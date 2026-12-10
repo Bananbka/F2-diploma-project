@@ -22,7 +22,13 @@ export const HELP_ARTICLES: readonly HelpArticle[] = [
         blocks: [
             {
                 type: 'paragraph',
-                text: 'In private chats and groups, every message is encrypted on your device before it is sent. The server only ever stores and relays ciphertext, so it cannot read what you wrote, and neither can anyone who breaks into it.',
+                text: 'In private chats and groups, every message is encrypted on your device before it is sent. The server stores and relays ciphertext, which on its own does not reveal what you wrote.',
+            },
+            {
+                type: 'callout',
+                tone: 'warning',
+                title: 'This does not cover a compromised server',
+                text: 'Your password is sent to the server when you register, sign in, change or reset it, or delete your account, and the same password seals your private keys. Someone who controls the server could capture it, open your keys and read your messages. Someone who only copies the database can try to guess a weak password, so choose a strong one.',
             },
             { type: 'heading', text: 'How it works, briefly' },
             {
@@ -35,9 +41,17 @@ export const HELP_ARTICLES: readonly HelpArticle[] = [
                 ],
             },
             { type: 'heading', text: 'What the server can still see' },
+            { type: 'paragraph', text: 'Encryption protects content, not metadata. The server sees:' },
             {
-                type: 'paragraph',
-                text: 'Encryption protects content, not metadata. The server knows who is in which chat, who talks to whom, when, how large the messages are, who is online or typing, and which message replies to which. Your avatar is stored unencrypted.',
+                type: 'list',
+                items: [
+                    'Who is in which chat and with what role, chat names and descriptions, who sends and when, and how large messages are.',
+                    'Which messages are replies or forwards, reactions, pins, how far each person has read, and who is online or typing.',
+                    'The name, size and type of every attached file, and the length and waveform of a voice message. The contents are encrypted, these details are not.',
+                    'Your contacts (with the names you gave them), your folders and the ids of your devices.',
+                    'Your IP address. Sign-ins and other security events are logged with it, and that log is kept for a year.',
+                    'Your profile, email address and phone number. Avatars are stored unencrypted.',
+                ],
             },
             { type: 'heading', text: 'What encryption cannot protect' },
             {
@@ -365,7 +379,11 @@ export const HELP_ARTICLES: readonly HelpArticle[] = [
             { type: 'heading', text: 'Maps' },
             {
                 type: 'paragraph',
-                text: 'The encrypted message does not carry a map. If a map is drawn for a location, or you open it in a map service, that service receives the coordinates and your network address, and it is not covered by the encryption of the chat.',
+                text: "The encrypted message does not carry a map. The app draws one with OpenStreetMap images fetched through this app's server as soon as a location is shown, so OpenStreetMap does not get your network address, but it and the server can tell which area is being looked at.",
+            },
+            {
+                type: 'paragraph',
+                text: 'What you type into the place search is sent to OpenStreetMap through the server. Opening the Google Maps link is different: Google then receives the coordinates and your network address. None of this is covered by the encryption of the chat.',
             },
             {
                 type: 'callout',
@@ -442,9 +460,10 @@ export const HELP_ARTICLES: readonly HelpArticle[] = [
                 type: 'list',
                 items: [
                     'Visible to anyone who can find you: full name, username, bio and avatar.',
-                    'Not shown to other people: your email address and phone number.',
+                    'Not shown to other people: your email address and phone number. Someone who already knows your phone number can find your account with it.',
+                    'People who share a chat with you can see when you are online or typing, and how far you have read (read receipts). These cannot be turned off.',
                     'Message content in private chats and groups is end-to-end encrypted; the server stores ciphertext only.',
-                    'The server does see metadata: which chats you are in, when you send, message sizes, and when you are online or typing.',
+                    'The server does see metadata: your chats, contacts and folders, when you send, message sizes, attachment names, sizes and types, your device ids, how far you have read, when you are online or typing, and your IP address, which a security log keeps for a year.',
                 ],
             },
             { type: 'heading', text: 'Profile photo' },

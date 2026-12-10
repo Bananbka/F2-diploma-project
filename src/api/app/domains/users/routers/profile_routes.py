@@ -1,4 +1,4 @@
-from loguru import logger
+import anyio
 from fastapi import APIRouter, Depends, File, Path, Request, Response, UploadFile
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from redis.asyncio import Redis
@@ -14,7 +14,12 @@ from app.core.responses import SuccessResponse
 from app.core.security import delete_token_cookies, revocation_cutoff, verify_password_async
 from app.domains.chats.models import Chat
 from app.domains.files.services import avatar_ownership
-from app.domains.users.dependencies import get_current_user
+from app.domains.files.services.image_metadata import (
+    ImageMetadataError,
+    ImageTooLargeError,
+    strip_metadata,
+)
+from app.domains.users.dependencies import get_current_unverified_user, get_current_user
 from app.domains.users.models import User
 from app.domains.users.schemas.appearance_schemas import Appearance, AppearanceResponse
 from app.domains.users.schemas.profile_schemas import ProfileRequestSchema
@@ -156,8 +161,17 @@ async def upload_background_image(
     await _limit_background_writes(redis, user)
     data = await _read_background(file)
     try:
+        # Validated first, so oversized dimensions are refused before anything could decode them.
+        background_image.inspect(data)
+        data = await anyio.to_thread.run_sync(
+            strip_metadata, data, background_image.MAX_BACKGROUND_BYTES
+        )
+        # Again on what is actually stored: the version is a hash of those bytes, and a rotation
+        # swaps the dimensions.
         content_type, version = background_image.inspect(data)
-    except background_image.InvalidImage as exc:
+    except ImageTooLargeError:
+        raise AppException(413, "FILE_SIZE_TOO_LARGE", "That image is too large.") from None
+    except (background_image.InvalidImage, ImageMetadataError) as exc:
         raise AppException(415, "UNSUPPORTED_IMAGE", str(exc))
 
     await minio_manager.put_object_at(
@@ -319,7 +333,7 @@ async def delete_me(
     data: AccountDeleteRequest,
     request: Request,
     response: Response,
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_current_unverified_user),
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
     publisher: EventPublisher = Depends(get_event_publisher),
@@ -327,6 +341,8 @@ async def delete_me(
     mongo_db: AsyncIOMotorDatabase = Depends(get_mongo_db),
 ):
     """Delete the calling account. Irreversible.
+
+    Open to unverified accounts too: erasing your data must not require confirming an address first.
 
     The account becomes a tombstone rather than disappearing: personal data is erased and the
     account can never sign in again, but its public keys, key distributions and messages stay so
@@ -403,7 +419,7 @@ async def delete_me(
 
     await safely("force_logout", redis.setex(f"force_logout:{user_id}", 604800, revocation_cutoff()))
     await safely("session_revoked", redis_service.publish_session_revoked(publisher, user_id, "all"))
-    await safely("notify", _notify_chats(publisher, outcome))
+    await safely("notify", account_deletion_service.notify_chats(publisher, outcome))
     # The deleted user's own queue (and its gap marker) goes with the account. Entries about them
     # in other members' streams cannot be selectively removed and expire with those streams.
     async def purge_event_stream() -> None:
@@ -418,51 +434,6 @@ async def delete_me(
     )
 
     return SuccessResponse(data={"message": "Account deleted."})
-
-
-async def _notify_chats(publisher: EventPublisher, outcome) -> None:
-    """Tell the other members what changed. Delivery is best-effort, like every other fan-out."""
-    for effect in outcome.effects:
-        try:
-            if effect.kind == "deleted":
-                await redis_service.send_chat_deleted(
-                    publisher, effect.chat_id, effect.recipient_ids
-                )
-                continue
-
-            if effect.kind == "left":
-                await redis_service.send_participants_removed(
-                    publisher,
-                    chat_id=effect.chat_id,
-                    removed_ids=[outcome.user_id],
-                    recipient_ids=effect.recipient_ids,
-                )
-                if effect.new_owner_id is not None:
-                    await redis_service.send_chat_updated(
-                        publisher,
-                        chat_id=effect.chat_id,
-                        recipient_ids=effect.recipient_ids,
-                        payload={"owner_id": str(effect.new_owner_id)},
-                    )
-            else:
-                await redis_service.send_chat_updated(
-                    publisher,
-                    chat_id=effect.chat_id,
-                    recipient_ids=effect.recipient_ids,
-                    payload={"peer_deleted": True, "user_id": str(outcome.user_id)},
-                )
-
-            if effect.epoch is not None:
-                await redis_service.send_key_epoch_started(
-                    publisher,
-                    chat_id=effect.chat_id,
-                    epoch=effect.epoch.epoch,
-                    member_set_hash=effect.epoch.member_set_hash,
-                    reason=effect.epoch.reason.value,
-                    recipient_ids=effect.recipient_ids,
-                )
-        except Exception as exc:
-            logger.error(f"account deletion notice failed for chat {effect.chat_id}: {exc}")
 
 
 @router.get("/is-username-available/{username}", response_model=SuccessResponse[bool])
