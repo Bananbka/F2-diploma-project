@@ -34,17 +34,15 @@
     }
 }
 
-.brand {
-    flex-shrink: 0;
-}
-
 .search {
     @include ui.search-field;
 }
 
 .new {
     position: relative;
+    display: flex;
     flex-shrink: 0;
+    align-items: center;
 }
 
 .new-trigger {

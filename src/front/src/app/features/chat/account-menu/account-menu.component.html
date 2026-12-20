@@ -11,7 +11,7 @@
         (click)="menuOpen.set(!menuOpen())"
     >
         <app-avatar
-            size="sm"
+            [size]="avatarSize()"
             [name]="user()?.full_name ?? 'You'"
             [seed]="user()?.id ?? ''"
             [imageUrl]="user()?.avatar_url ?? null"

@@ -1,3 +1,5 @@
+import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { computed, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
@@ -61,6 +63,8 @@ describe('ChatSidebarComponent menus', () => {
         TestBed.configureTestingModule({
             providers: [
                 provideRouter([]),
+                provideHttpClient(),
+                provideHttpClientTesting(),
                 { provide: ChatStoreService, useValue: store },
                 { provide: ConfirmService, useValue: confirm },
                 { provide: ChatApiService, useValue: {} },
@@ -120,6 +124,17 @@ describe('ChatSidebarComponent menus', () => {
         item.action!();
 
         expect(toggle).toHaveBeenCalledOnceWith('f1', 'c1');
+    });
+
+    it('without the rail, the header leads with the account avatar and no logo', () => {
+        const fixture = TestBed.createComponent(ChatSidebarComponent);
+        fixture.componentRef.setInput('view', 'all');
+        fixture.componentRef.setInput('withBrand', true);
+        fixture.detectChanges();
+        const head = (fixture.nativeElement as HTMLElement).querySelector('.head')!;
+        expect(head.querySelector('app-brand-mark')).toBeNull();
+        expect(head.firstElementChild?.tagName.toLowerCase()).toBe('app-account-menu');
+        expect(head.querySelector('.search')).not.toBeNull();
     });
 
     it('offers neither leave nor delete when the role is unknown', () => {

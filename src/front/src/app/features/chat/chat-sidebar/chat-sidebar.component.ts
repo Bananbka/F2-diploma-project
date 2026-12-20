@@ -45,7 +45,6 @@ import { Folder } from '../../../core/services/folder-api.service';
 import { FolderStoreService } from '../../../core/services/folder-store.service';
 import { ToastService } from '../../../core/services/toast.service';
 import { AvatarComponent } from '../../../shared/ui/avatar/avatar.component';
-import { BrandMarkComponent } from '../../../shared/ui/brand-mark/brand-mark.component';
 import { ConfirmService } from '../../../shared/ui/confirm-dialog/confirm.service';
 import { ContextMenuDirective, ContextMenuProvider } from '../../../shared/ui/context-menu/context-menu.directive';
 import { ContextMenuService } from '../../../shared/ui/context-menu/context-menu.service';
@@ -73,11 +72,12 @@ const DRAG_CLICK_GUARD_MS = 300;
 
 @Component({
     selector: 'app-chat-sidebar',
-    imports: [SkeletonComponent, SkeletonRegionComponent, 
+    imports: [
+        SkeletonComponent,
+        SkeletonRegionComponent,
         NgTemplateOutlet,
         LucideAngularModule,
         AvatarComponent,
-        BrandMarkComponent,
         AccountMenuComponent,
         ContextMenuDirective,
         DismissOnEscapeDirective,
