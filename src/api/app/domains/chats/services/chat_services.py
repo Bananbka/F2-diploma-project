@@ -27,6 +27,7 @@ from app.domains.crypto.models import (
 from app.domains.crypto.services import epoch_service
 from app.domains.users.models import User
 from app.infrastructure.minio import minio_manager
+from app.domains.users.services import privacy_service
 from app.domains.users.services.user_service import get_user_by_id
 
 
@@ -132,6 +133,12 @@ async def get_or_create_private_chat(
 
     if chat:
         return chat
+
+    # A block, in either direction, stops a *new* private chat. The same error either way, so the
+    # caller cannot tell whether they were blocked or whether they blocked the other person. An
+    # existing chat is returned above untouched: blocking never rewrites history.
+    if await privacy_service.is_blocked_either_way(db, current_user_id, target_user_id):
+        raise AppException(403, "CHAT_NOT_ALLOWED", "You cannot start a chat with this user.")
 
     new_chat = Chat(chat_type=ChatType.PRIVATE)
     db.add(new_chat)
@@ -340,6 +347,39 @@ async def get_chat_read_state(
     )
     res = await db.execute(stmt)
     return res.all()
+
+
+async def mask_read_state(
+    db: AsyncSession, requester_id: uuid.UUID, rows: list[Row]
+) -> list[tuple[uuid.UUID, str | None]]:
+    """Hide read marks the receipts setting says must not be shared, reciprocally.
+
+    The requester's own mark is always returned. Another participant's is returned as `None` when
+    that participant has `send_read_receipts` off, and every other participant's is `None` when the
+    requester has it off (whoever hides their own receipts does not see anyone else's). Without
+    this the read-state endpoint would leak exactly what the broadcast filter withholds.
+    """
+    settings_by_user = {
+        uid: privacy_service.effective_settings(raw)["send_read_receipts"]
+        for uid, raw in (
+            await db.execute(
+                select(User.id, User.privacy_settings).where(
+                    User.id.in_([r.user_id for r in rows])
+                )
+            )
+        ).all()
+    }
+    requester_shares = settings_by_user.get(requester_id, True)
+    return [
+        (
+            r.user_id,
+            r.last_read_message_id
+            if r.user_id == requester_id
+            or (requester_shares and settings_by_user.get(r.user_id, True))
+            else None,
+        )
+        for r in rows
+    ]
 
 
 async def update_participant_last_read(

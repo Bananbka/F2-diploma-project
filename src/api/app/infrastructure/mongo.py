@@ -28,7 +28,8 @@ async def ensure_indexes():
     # get_chat_messages (find by chat_id, sort _id desc) and the chat-list aggregation.
     await messages.create_index([("chat_id", 1), ("_id", -1)], name="ix_chat_id_id")
 
-    # delete_message checks whether a blob is still referenced before reaping it from MinIO.
+    # delete_message and the account-deletion purge check whether a blob is still referenced by
+    # any other message (across all chats) before reaping it from the object store.
     await messages.create_index(
         [("attachments.url", 1)], name="ix_attachment_url", sparse=True
     )
@@ -58,6 +59,17 @@ async def ensure_indexes():
         name="ix_chat_poll_id",
         partialFilterExpression={"is_control": True},
     )
+
+    # Account deletion removes a user's reactions and pin attributions in every chat, including
+    # ones they left long ago, so both are looked up by user rather than by chat.
+    await messages.create_index([("reactions.user_id", 1)], name="ix_reaction_user", sparse=True)
+    await messages.create_index(
+        [("pinned_by", 1)],
+        name="ix_pinned_by",
+        partialFilterExpression={"pinned_by": {"$type": "binData"}},
+    )
+    # The purge of a deleted account's messages finds them by sender.
+    await messages.create_index([("sender_id", 1), ("chat_id", 1)], name="ix_sender_chat")
 
     audit_log = mongo_client.db["security_audit"]
 

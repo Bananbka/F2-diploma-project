@@ -75,6 +75,18 @@ class AuditEvent(str, enum.Enum):
     INVITE_LINK_REVOKED = "invite_link_revoked"
     INVITE_LINK_JOINED = "invite_link_joined"
 
+    # Personal data and consent. Identifiers and keyed digests only: never an address, a number,
+    # a code or what was exported.
+    TERMS_ACCEPTED = "terms_accepted"
+    PRIVACY_SETTINGS_CHANGED = "privacy_settings_changed"
+    EMAIL_CHANGE_REQUESTED = "email_change_requested"
+    EMAIL_CHANGED = "email_changed"
+    PHONE_CHANGED = "phone_changed"
+    DATA_EXPORTED = "data_exported"
+    USER_BLOCKED = "user_blocked"
+    USER_UNBLOCKED = "user_unblocked"
+    MESSAGES_PURGED = "messages_purged"
+
 
 def username_digest(username: str) -> str:
     """Keyed digest of an attempted username, for a failed sign-in that matched no account.
@@ -87,6 +99,14 @@ def username_digest(username: str) -> str:
         settings.SECRET_KEY.encode("utf-8"), b"audit-username-v1", hashlib.sha256
     ).digest()
     return hmac.new(key, username.lower().encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def email_digest(email: str) -> str:
+    """Keyed digest of an email address, for events that must say "this address" without storing it."""
+    key = hmac.new(
+        settings.SECRET_KEY.encode("utf-8"), b"audit-email-v1", hashlib.sha256
+    ).digest()
+    return hmac.new(key, email.strip().lower().encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 async def record(

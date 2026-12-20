@@ -132,6 +132,15 @@ class Settings(BaseSettings):
     # an abandoned or mistyped sign-up does not hold someone's address and phone number for ever.
     UNVERIFIED_ACCOUNT_TTL_HOURS: int = Field(default=72, ge=1)
 
+    # Version of the terms and privacy notice users accept. Must equal `LEGAL_VERSION` in
+    # front/src/app/core/legal/legal-version.ts: registration refuses any other value.
+    TERMS_VERSION: str = "1.0"
+
+    # Retention for rows nobody needs any more. See app/domains/chats/tasks.py and
+    # app/domains/crypto/tasks.py.
+    INVITE_LINK_RETENTION_DAYS: int = Field(default=30, ge=1)
+    REVOKED_DEVICE_RETENTION_DAYS: int = Field(default=90, ge=1)
+
     # EMAIL
     SMTP_HOST: str = "smtp.gmail.com"
     SMTP_PORT: int = 587

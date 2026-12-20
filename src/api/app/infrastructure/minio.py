@@ -226,6 +226,12 @@ class MinioClient:
         except Exception as e:
             print("ERROR WHILE DELETING OBJECT: ", e)
 
+    async def delete_key_strict(self, key: str, bucket_name: str) -> None:
+        """Like `delete_key`, but a failure is raised. For cleanup that has to know it succeeded so
+        it can be retried; S3 deletes of a missing key succeed, so a retry is always safe."""
+        async with self.get_client() as client:
+            await client.delete_object(Bucket=bucket_name, Key=key)
+
     async def delete_file(self, file_url: str, bucket_name) -> str:
         try:
             filename = file_url.split("/")[-1]

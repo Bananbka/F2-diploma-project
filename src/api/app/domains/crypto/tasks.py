@@ -23,6 +23,7 @@ from app.domains.crypto.models import (
     EpochReason,
     SenderKeyDistribution,
     SenderKeyGrant,
+    UserDevice,
 )
 from app.domains.crypto.services import epoch_service
 
@@ -132,3 +133,46 @@ def prune_delivered_grants_task():
     count = asyncio.run(_prune_delivered_grants())
     print(f"KEY ROTATION: pruned {count} delivered grants")
     return count
+
+
+async def _purge_revoked_devices() -> tuple[int, int]:
+    """Delete devices revoked more than `REVOKED_DEVICE_RETENTION_DAYS` ago. Returns (deleted, kept).
+
+    A device row cannot be removed freely: `sender_key_distributions.sender_device_id` cascades from
+    it, and a distribution holds the chain signing key that every other member needs to verify the
+    messages that chain signed (see docs/crypto-spec-v1.md). A device that ever published one stays
+    for as long as those messages can be read, so only devices with no distributions are removed.
+    What goes with such a device is its identity key rows and any grants addressed to it, none of
+    which anyone can use once the device is revoked.
+    """
+    engine, Session = _session_factory()
+    cutoff = datetime.now(timezone.utc) - timedelta(days=app_settings.REVOKED_DEVICE_RETENTION_DAYS)
+
+    try:
+        async with Session() as db:
+            expired = (
+                UserDevice.revoked_at.is_not(None),
+                UserDevice.revoked_at < cutoff,
+                UserDevice.is_active.is_(False),
+            )
+            referenced = (
+                select(SenderKeyDistribution.sender_device_id)
+                .where(SenderKeyDistribution.sender_device_id == UserDevice.id)
+                .exists()
+            )
+
+            deleted = await db.execute(delete(UserDevice).where(*expired, ~referenced))
+            kept = await db.scalar(
+                select(func.count()).select_from(UserDevice).where(*expired, referenced)
+            )
+            await db.commit()
+            return deleted.rowcount or 0, kept or 0
+    finally:
+        await engine.dispose()
+
+
+@shared_task
+def purge_revoked_devices_task():
+    deleted, kept = asyncio.run(_purge_revoked_devices())
+    print(f"DEVICE RETENTION: deleted {deleted} revoked devices, kept {kept} still referenced")
+    return deleted

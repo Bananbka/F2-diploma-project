@@ -35,6 +35,9 @@ class WSEventType(str, Enum):
     MESSAGE_REACTION_REMOVED = "message_reaction_removed"
     MESSAGE_PINNED = "message_pinned"
     MESSAGE_UNPINNED = "message_unpinned"
+    # Every message one sender wrote in a chat was deleted (they asked for it when deleting their
+    # account). payload: {chat_id, sender_id}. Clients drop that sender's messages from the chat.
+    MESSAGES_PURGED = "messages_purged"
     # Published on user:{id} when a session is revoked. Never relayed to the client: each socket
     # re-validates its own session on receipt and closes itself only if it is the one affected.
     SESSION_REVOKED = "session_revoked"
