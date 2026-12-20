@@ -70,6 +70,72 @@ describe('UnlockComponent', () => {
         expect(session.logout).toHaveBeenCalled();
     });
 
+    it('names the real stage while working and never shows a progress bar', async () => {
+        let release!: () => void;
+        session.unlock.and.callFake(async (_pw: string, onStage: (s: string) => Promise<void>) => {
+            await onStage('deriving');
+            await new Promise<void>((resolve) => (release = resolve));
+            return 'wrong-password';
+        });
+        fixture.componentInstance.form.setValue({ password: 'pw' });
+        const run = fixture.componentInstance.run();
+        for (let i = 0; i < 5; i++) await Promise.resolve();
+        fixture.detectChanges();
+        expect(root.querySelector('[data-testid="stage"]')!.textContent).toContain('Argon2id');
+        expect(root.querySelector('.mark .facet')).not.toBeNull();
+        expect(root.querySelector('[role="progressbar"]')).toBeNull();
+        expect(root.querySelector('[aria-live="polite"]')).not.toBeNull();
+        release();
+        await run;
+        fixture.detectChanges();
+        expect(root.querySelector('.mark')).toBeNull();
+        expect(root.querySelector('#password')).not.toBeNull();
+    });
+
+    it('plays the shard burst on success, then navigates', async () => {
+        let markWhileWorking: Element | null = null;
+        session.unlock.and.callFake(async (_pw: string, onStage: (s: string) => Promise<void>) => {
+            await onStage('opening');
+            fixture.detectChanges();
+            markWhileWorking = root.querySelector('.mark');
+            return 'unlocked';
+        });
+        spyOn(fixture.componentInstance as unknown as { burst: () => Promise<void> }, 'burst').and.callFake(() => {
+            fixture.detectChanges();
+            expect(root.querySelectorAll('.shard').length).toBeGreaterThan(30);
+            expect(root.textContent).toContain('Unlocked');
+            // Same logo element as in the working state: nothing was re-created, so nothing restarts.
+            expect(markWhileWorking).not.toBeNull();
+            expect(root.querySelector('.mark')).toBe(markWhileWorking);
+            expect(root.querySelectorAll('.leaf.out').length).toBe(3);
+            expect(router.navigateByUrl).not.toHaveBeenCalled();
+            return Promise.resolve();
+        });
+        fixture.componentInstance.form.setValue({ password: 'pw' });
+        await fixture.componentInstance.run();
+        expect(router.navigateByUrl).toHaveBeenCalledOnceWith('/chats');
+    });
+
+    it('does not navigate if the screen is left during the burst', async () => {
+        session.unlock.and.resolveTo('unlocked');
+        fixture.componentInstance.form.setValue({ password: 'pw' });
+        const run = fixture.componentInstance.run();
+        await new Promise((r) => setTimeout(r, 20));
+        fixture.destroy();
+        await run;
+        expect(router.navigateByUrl).not.toHaveBeenCalled();
+    });
+
+    it('does not fall back to the password form when navigation fails after a successful unlock', async () => {
+        session.unlock.and.resolveTo('unlocked');
+        router.navigateByUrl.and.rejectWith(new Error('nav'));
+        spyOn(fixture.componentInstance as unknown as { burst: () => Promise<void> }, 'burst').and.resolveTo();
+        fixture.componentInstance.form.setValue({ password: 'pw' });
+        await fixture.componentInstance.run();
+        expect(fixture.componentInstance.phase()).toBe('done');
+        expect(fixture.componentInstance.error()).toBeNull();
+    });
+
     it('shows the forgot-password hint only after three wrong passwords', async () => {
         await failAttempt();
         await failAttempt();
