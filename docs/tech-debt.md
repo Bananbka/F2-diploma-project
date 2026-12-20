@@ -18,7 +18,7 @@ code change. Enabling HSTS before certificates exist would lock users out of a w
 deployment, and sending it over plain HTTP is ignored by browsers anyway.
 
 **What it costs today.** Cookies carry `Secure` only when `COOKIE_SECURE` is on, which local
-development turns off. Over plain HTTP the transport is readable — the *message* contents are not,
+development turns off. Over plain HTTP the transport is readable – the *message* contents are not,
 because they are sealed client-side, but metadata, cookies and the wrapped key bundle are.
 
 **To close it.** Terminate TLS at nginx, set `COOKIE_SECURE=true`, uncomment the HSTS line.
@@ -26,7 +26,7 @@ An afternoon once a certificate exists.
 
 ---
 
-## 2. Offline delivery — replaced by a minimal event stream
+## 2. Offline delivery – replaced by a minimal event stream
 
 The proposal names a "координатор черг асинхронної доставки для тимчасово відключених пристроїв".
 This is now met in a deliberately minimal form, not as a full queue.
@@ -68,10 +68,10 @@ the user sees is correct and ordered, but that remains reconciliation at the edg
 
 ---
 
-## 3. Signed-prekey rotation — closed
+## 3. Signed-prekey rotation – closed
 
 `PUT /crypto/identity/prekey` used to return 410 unconditionally. See *Known broken areas* in
-`CLAUDE.md` for the incident this closes — that note is itself stale now and should be removed or
+`CLAUDE.md` for the incident this closes – that note is itself stale now and should be removed or
 updated the next time `CLAUDE.md` is touched.
 
 **Short version of the original problem.** Grants are wrapped to
@@ -91,27 +91,27 @@ device, and a bundle sealed before this existed rotating cleanly into the new fo
 
 **What changed, client side.** `KeyStoreService` (`src/front/src/app/core/services/key-store.service.ts`)
 now carries `prekeyPrivate` and `prevPrekeyPrivate` on the unlocked identity, and
-`unwrapGrantForSelf` tries them in order — `prekeyPrivate`, then `prevPrekeyPrivate`, then
-`identityPrivate` — before reporting a grant unopenable. `rotatePrekey()` generates a fresh X25519
+`unwrapGrantForSelf` tries them in order – `prekeyPrivate`, then `prevPrekeyPrivate`, then
+`identityPrivate` – before reporting a grant unopenable. `rotatePrekey()` generates a fresh X25519
 pair, carries the outgoing `prekeyPrivate` forward as `prevPrekeyPrivate` (dropping whatever it held
-before), re-seals the bundle under the KEK already held in memory, and submits it in one call —
+before), re-seals the bundle under the KEK already held in memory, and submits it in one call –
 matching `docs/crypto-spec-v1.md` §2.1.2/§2.2 exactly. `profile.component.ts` exposes it as
 "Rotate prekey" under Settings → Your devices.
 
 **What this still doesn't claim.** Forward secrecy across prekey rotations is a property of the
-*wrapping*, not of storage — rotating the prekey only helps once new grants are actually wrapped to
+*wrapping*, not of storage – rotating the prekey only helps once new grants are actually wrapped to
 the new key and old ones are allowed to age out. That is unchanged by this fix and remains future
 work.
 
 ---
 
-## 4. Test coverage is uneven — closed
+## 4. Test coverage is uneven – closed
 
 `src/api/tests/crypto/` now also covers the chats domain, profile, plain message CRUD, and the two
 previously-untested Celery task modules; the frontend's three highest-value components are now
 specced; and the whole integration suite runs with rate limiting genuinely on.
 
-- **The chats domain had no dedicated suite — fixed.** New `test_chats_api.py`: chat
+- **The chats domain had no dedicated suite – fixed.** New `test_chats_api.py`: chat
   creation (private/group/channel), `chat_services.role_rank` RBAC directly (an admin cannot
   remove/outrank an owner, an owner can remove an admin, a plain member cannot remove anyone, two
   equal-rank admins cannot remove each other, all three RBAC endpoints reject `PRIVATE` chats),
@@ -119,32 +119,32 @@ specced; and the whole integration suite runs with rate limiting genuinely on.
   deletion. Writing these tests surfaced and fixed a real bug: `get_chat_by_id` could return a
   stale `participants` list in the SAME request's response after an add/remove (not in the
   database, and not in any later request) whenever the `Chat` row was already in that request's
-  SQLAlchemy identity map — `selectinload` doesn't refresh an already-populated collection on an
+  SQLAlchemy identity map – `selectinload` doesn't refresh an already-populated collection on an
   identity-map hit. Fixed with `.execution_options(populate_existing=True)`.
-- **Profile and message CRUD — fixed.** New `test_profile_api.py` (partial-update semantics,
+- **Profile and message CRUD – fixed.** New `test_profile_api.py` (partial-update semantics,
   avatar-replace GC) and `test_message_crud_api.py` (plain CRUD, ownership gating, attachment
   wholesale-replace/clear, shared-attachment delete-reaping).
-- **No frontend component tests beyond a handful — fixed for the three that matter most.**
+- **No frontend component tests beyond a handful – fixed for the three that matter most.**
   `chat-view.component.spec.ts`, `composer.component.spec.ts` and
   `message-bubble.component.spec.ts` now cover the `DecryptStatus` → rendering contract from
   `docs/ui-states.md` (every status renders through its own view, `canRenderMedia` gating verified
-  against actual DOM output, not just signal state), the `no_key` grace-period timer, and —
-  specifically flagged in `CLAUDE.md`'s "Lessons" section as having no structural enforcement — the
+  against actual DOM output, not just signal state), the `no_key` grace-period timer, and –
+  specifically flagged in `CLAUDE.md`'s "Lessons" section as having no structural enforcement – the
   `editing()` guard on every composer trigger, including the asymmetric case of a recording already
   in flight when editing starts on a different message.
-- **Celery tasks — the two remaining untested ones now have coverage.** New `test_user_tasks.py`
+- **Celery tasks – the two remaining untested ones now have coverage.** New `test_user_tasks.py`
   (`prune_security_audit_task`'s retention cutoff, `send_email`'s unconfigured-SMTP and
   unknown-type paths) and `test_file_tasks.py` (`cleanup_minio_orphans`/
   `cleanup_minio_avatar_orphans`, both buckets, referenced-vs-orphaned). `test_rotation_tasks.py`
   already covered the crypto rotation/pruning tasks and was left alone.
 
-**The rate-limiting awkwardness — fixed with a test-only bypass, not a disabled limiter.**
+**The rate-limiting awkwardness – fixed with a test-only bypass, not a disabled limiter.**
 `client_identifier(request)` in `app/core/rate_limit.py` mints a fresh random identifier instead of
 the real address when the request carries a header matching the new
-`settings.RATE_LIMIT_TEST_BYPASS_TOKEN` (default `None` — dead code unless deliberately set). This
+`settings.RATE_LIMIT_TEST_BYPASS_TOKEN` (default `None` – dead code unless deliberately set). This
 only affects the IP-keyed scopes the registration-heavy test suite collides on
 (`register`/`verify-email`/`login-ip`/`forgot-ip`/`reset-ip`); every account-scoped limit is
-untouched. `RATE_LIMIT_ENABLED=true` is now the suite's actual running configuration — 329 tests
+untouched. `RATE_LIMIT_ENABLED=true` is now the suite's actual running configuration – 329 tests
 across `tests/crypto`+`tests/stickers`, all green with limits genuinely on. See `CLAUDE.md`'s
 *Tests* section for the mechanism and its deployment caveat.
 
@@ -155,7 +155,7 @@ across `tests/crypto`+`tests/stickers`, all green with limits genuinely on. See 
 - **Per-user read receipts are now implemented.** `GET /chats/{id}/read-state` returns each
   participant's own `last_read_message_id`, so the client derives per-message read status (and a
   group's "read by N of M") itself instead of relying on the old shared `is_read` boolean, which is
-  kept only for backward compat. This closes the item that used to be here — see
+  kept only for backward compat. This closes the item that used to be here – see
   `docs/ui-states.md`.
 - **The `presence:{user_id}` refcount can drift** if a process is killed between `incr` and the
   `finally` that decrements. It self-heals after the 24h TTL. A heartbeat, or deriving presence
@@ -181,13 +181,13 @@ across `tests/crypto`+`tests/stickers`, all green with limits genuinely on. See 
   A WebSocket handshake that is refused outright (HTTP 401 before upgrade) is indistinguishable
   from a network failure in the browser and keeps retrying with backoff; only an application close
   code 4401 ends the session.
-- **Two `Cache-Control` headers on static assets** — nginx emits one from `expires 1y` and one from
+- **Two `Cache-Control` headers on static assets** – nginx emits one from `expires 1y` and one from
   `add_header`. Harmless (browsers take the first) but untidy.
 - **Account deletion is a tombstone, not an erasure.** `DELETE /profile` anonymises the `users` row
   and keeps messages, public keys, distributions and grants, so other members can still open and
   verify old history (see `docs/account-deletion-plan.md`).
-- **Видалення власника каналу без адміністраторів — виправлено.** Раніше володіння переходило до
-  найстаршого учасника, тобто підписник без жодних прав ставав власником каналу — підвищення
+- **Видалення власника каналу без адміністраторів – виправлено.** Раніше володіння переходило до
+  найстаршого учасника, тобто підписник без жодних прав ставав власником каналу – підвищення
   привілеїв, яке власник не обирав. Тепер `account_deletion_service` передає канал найстаршому
   адміністратору, а якщо адміністратора немає, канал видаляється разом з акаунтом власника: тим самим
   шляхом, що й чат без інших учасників (рядок `chats`, повідомлення й вкладення до коміту, подія
@@ -210,30 +210,30 @@ These look like gaps and are deliberate:
   `unpin_message` (capped at `MAX_PINNED_MESSAGES_PER_CHAT = 5`), `set_chat_mute`
   (`chat_services.py`) and `ChatInviteLink` (atomic `use_count` consumption, optional `max_uses`/
   `expires_at`) all exist end to end, backend and frontend, with dedicated test suites. **No polls
-  or scheduled messages.** No backend exists for either, so the UI does not offer them — a control
+  or scheduled messages.** No backend exists for either, so the UI does not offer them – a control
   that cannot work is worse than none.
 
 ---
 
-## 7. Media-features follow-ups (stickers, object storage) — closed
+## 7. Media-features follow-ups (stickers, object storage) – closed
 
 Found during a live post-deploy smoke test of the `feat/media-and-ui-features` branch. All three
 items below are now fixed.
 
-**Sticker creation UX was unfriendly — fixed.** `sticker-pack-manager`'s "add sticker" flow used to
+**Sticker creation UX was unfriendly – fixed.** `sticker-pack-manager`'s "add sticker" flow used to
 ask the user to type an emoji into a plain text field. Replaced with a hand-rolled
 `shared/ui/emoji-picker/` popover (curated ~220-emoji grid across 6 categories, no new npm
-dependency — follows this branch's existing hand-rolled style for waveform/resize/voice-recording)
+dependency – follows this branch's existing hand-rolled style for waveform/resize/voice-recording)
 wired into the same `uploadEmoji` signal the old `<input>` wrote to.
 
-**Sent stickers rendered as the emoji/name instead of the image — root-caused and fixed.** It was
+**Sent stickers rendered as the emoji/name instead of the image – root-caused and fixed.** It was
 never the `message-bubble` template's `kind === 'sticker'` branch itself (that was always correct).
 The real bug was one level down: `MinioClient.upload_file` built every object's public URL from
-`settings.MINIO_URL`, the Docker-internal hostname (`http://minio:9000`) — fine for the server's own
+`settings.MINIO_URL`, the Docker-internal hostname (`http://minio:9000`) – fine for the server's own
 S3 client, but that same URL was also handed straight to the browser as `<img src>` for avatars and
 stickers (the only two public buckets), and a browser outside the Docker network can never resolve
-that hostname. The image request failed and the browser fell back to rendering the `alt` text — the
-sticker's emoji/name — which is exactly the symptom reported. Message attachments never hit this
+that hostname. The image request failed and the browser fell back to rendering the `alt` text – the
+sticker's emoji/name – which is exactly the symptom reported. Message attachments never hit this
 because they're always fetched through the authenticated same-origin API proxy, never a raw stored
 URL. Fixed by adding a separate `MINIO_PUBLIC_URL` setting (browser-reachable, used only for the
 avatar/sticker buckets) and switching every URL-prefix validator/comparison for those two buckets to
@@ -242,28 +242,28 @@ it, while the private message bucket correctly stays on the internal `MINIO_URL`
 in *Environment files* in `CLAUDE.md`. This also silently fixed the same bug for avatars, which had
 never been reported but had the identical defect.
 
-**MinIO was in a bad state and due for replacement — migrated to RustFS.** `docker-compose.yml`'s
+**MinIO was in a bad state and due for replacement – migrated to RustFS.** `docker-compose.yml`'s
 `minio` service is now `rustfs` (image `rustfs/rustfs:latest`), same S3-compatible API surface, same
 `MINIO_USER`/`MINIO_PASSWORD` credentials feeding its `RUSTFS_ACCESS_KEY`/`RUSTFS_SECRET_KEY`. The
-`Settings`/`minio_manager` Python identifiers were deliberately left unchanged — this stayed a pure
+`Settings`/`minio_manager` Python identifiers were deliberately left unchanged – this stayed a pure
 endpoint/credential swap, not an application-code rewrite, as originally scoped here. Old `minio_data`
 volume was dropped (its contents were already lost/broken); RustFS starts on a fresh `rustfs_data`
 volume.
 
 ---
 
-## 8. Loading a chat's recent history fires far too many requests — closed
+## 8. Loading a chat's recent history fires far too many requests – closed
 
 Root-caused: each visible image/video/audio attachment was triggering its own independent
 `GET /files/attachments/{chat_id}/{object_key}` round trip (one `get_chat_or_403` + Mongo `find_one`
-each) the moment it scrolled into view or rendered. Nothing *else* was going per-message — it was
+each) the moment it scrolled into view or rendered. Nothing *else* was going per-message – it was
 genuinely N attachment fetches for N visible attachments, inherent to per-attachment E2E decryption
 until batched.
 
 **Fixed with a batch download endpoint.** `POST /files/attachments/batch` (`chat_id`,
 `object_keys: list[str]`, capped at 50 per call) authorizes the chat once, runs one Mongo `$in` query
 to determine which requested keys are actually referenced in that chat, and returns a
-base64-carrying JSON result per key (`ok`/`not_found`/`gone`) instead of multipart — a deliberate
+base64-carrying JSON result per key (`ok`/`not_found`/`gone`) instead of multipart – a deliberate
 simplicity-over-byte-efficiency tradeoff, since the payload is already-opaque client-encrypted
 ciphertext so base64's ~33% overhead isn't a real loss. Client side, a new
 `core/services/attachment-batch.service.ts` coalesces every `ensureDecrypted` call that fires within
@@ -271,7 +271,7 @@ the same microtask (e.g. a whole screenful of tiles becoming visible at once) in
 as the 50-key cap allows, scoped per chat id, and `message-bubble.component.ts` now calls it instead
 of issuing its own `http.get` per attachment. Rate-limited server side
 (`attachments_batch`, 300/hour); a 429 or any other batch failure surfaces as the existing
-per-attachment `error` state rather than crashing — it does not currently auto-retry later (no
+per-attachment `error` state rather than crashing – it does not currently auto-retry later (no
 backoff, unlike the `no_key` grace-period handling elsewhere in `message-bubble`), which is worth a
 small follow-up if it turns out to matter in practice.
 
@@ -286,7 +286,7 @@ Raised by the user on 2026-10-14; recorded here rather than acted on immediately
   configuration, not a deployable one. Needs a real pass at what an actual open-source project in
   this space would run: a proper ASGI process manager instead of bare `--reload` uvicorn, TLS
   termination (see §1), structured metrics/tracing, CI (lint/test/build on push), dependency/image
-  scanning, and a documented deployment target — not just incremental fixes to the dev compose
+  scanning, and a documented deployment target – not just incremental fixes to the dev compose
   file like the gateway split or RustFS migration already done in §7 and this session.
 - **Chat-view side panel for emoji/stickers: closed.** The conversation has one right-hand panel
   (`features/chat/chat-panel/`) with two views: the Emoji | Stickers picker, opened by the composer's
@@ -301,7 +301,7 @@ Raised by the user on 2026-10-14; recorded here rather than acted on immediately
 - **Chat list shows a bare username/title, not a message preview, in some path(s) the user has
   seen.** `chat-sidebar.component.ts`/`.html` already has a `preview(chat)` mechanism driven by
   `chat.last_message` (readable/sealed states, used for the list's timestamp too), so this may be a
-  narrower gap than "entirely missing" — worth actually tracing which case(s) still fall back to a
+  narrower gap than "entirely missing" – worth actually tracing which case(s) still fall back to a
   bare username before scoping a fix, rather than assuming the whole feature needs to be built from
   scratch.
 
@@ -407,27 +407,27 @@ Origin поза списком `ALLOWED_ORIGINS`; події `typing` і `messag
 
 ---
 
-## 14. Зміна ключа, закріплення співрозмовника та власні пристрої — прийняті обмеження
+## 14. Зміна ключа, закріплення співрозмовника та власні пристрої – прийняті обмеження
 
 Знайдено під час безпекового аудиту (листопад 2026, гілка `fix/security-findings`). Надсилання тепер
 блокується, коли змінився ключ перевіреного співрозмовника; ростер звіряється зі складом чату
 (приватний чат закріплено за парою «я + співрозмовник»); пристрій під моїм власним ідентифікатором,
 якого не було в жодному моєму списку пристроїв, відхиляється. Нижче те, що лишається свідомо.
 
-- **Перше закріплення приватного чату — довіра з першого погляду (TOFU).** Пара фіксується за
+- **Перше закріплення приватного чату – довіра з першого погляду (TOFU).** Пара фіксується за
   відповіддю сервера при першому відкритті чату в цьому браузері або одразу після створення чату.
   Сервер, що від початку назве іншого співрозмовника, виграє закріплення; це рівнозначно звичайній
   підміні ключа при TOFU і виявляється порівнянням номерів безпеки поза каналом.
 - **Закріплення не можна зняти в застосунку.** Законно співрозмовник приватного чату не змінюється:
   видалений акаунт лишає свій рядок учасника, а новий акаунт має новий ідентифікатор і новий чат.
   Скинути закріплення можна лише очищенням даних сайту. Закріплення не видаляються разом із чатом.
-- **Мапа закріплень і відмов у localStorage — метадані соціального графа**, доступні same-origin
+- **Мапа закріплень і відмов у localStorage – метадані соціального графа**, доступні same-origin
   скрипту (XSS). Сервер знає їх і так; ключового матеріалу там немає.
 - **Пристрій, доданий сервером до мого акаунта після розблокування, отримує ключі без блокування**,
   якщо в чаті немає перевіреного співрозмовника. Перевірка ловить лише розбіжність між ростером і
   `GET /crypto/identity/me`, а обидва списки віддає сервер; список на момент розблокування теж
   серверний (TOFU для власних пристроїв). Клієнт показує неблокуюче повідомлення про новий пристрій.
-  Повне рішення — зберігати підтверджений набір власних пристроїв (або власний матеріал відбитка в
+  Повне рішення – зберігати підтверджений набір власних пристроїв (або власний матеріал відбитка в
   кожному записі довіри) і вимагати підтвердження змін.
 - **Склад групи підтверджує сервер.** Для груп очікуваний набір учасників береться з
   `GET /chats/{id}` у момент публікації ланцюжка; результат одразу показується в списку учасників,
@@ -438,14 +438,14 @@ Origin поза списком `ALLOWED_ORIGINS`; події `typing` і `messag
 пристрою, що входить до номера безпеки; `envelope.n` більше не читається; редагування замінює
 повідомлення лише після успішного відкриття нової версії. Нижче те, що лишається свідомо.
 
-- **Порожній список ідентичностей — усе ще слово сервера.** Перевірка при розблокуванні
+- **Порожній список ідентичностей – усе ще слово сервера.** Перевірка при розблокуванні
   (`IdentityMismatchError`) спрацьовує, коли сервер віддав пакет ключів. Якщо він відповість, що
   ключів немає взагалі, клієнт створить і опублікує нову ідентичність під тим ідентифікатором, який
-  назвав сервер, — і локальні записи довіри під справжнім ідентифікатором знову не будуть прочитані.
+  назвав сервер, – і локальні записи довіри під справжнім ідентифікатором знову не будуть прочитані.
   Це помітно (уся історія стає нечитабельною, співрозмовники бачать зміну номера), але клієнт сам не
-  б'є на сполох. Повне рішення — закріпити в браузері пару «мій ідентифікатор + мій ключ підпису»
+  б'є на сполох. Повне рішення – закріпити в браузері пару «мій ідентифікатор + мій ключ підпису»
   після першого розблокування і відмовлятися створювати нову ідентичність, поки закріплення існує.
-- **Записи `ns.encrypted_chats` — довіра з першого погляду і лише в цьому браузері.** Тепер кожен
+- **Записи `ns.encrypted_chats` – довіра з першого погляду і лише в цьому браузері.** Тепер кожен
   приватний чат і група зі списку чатів записуються як зашифровані одразу при завантаженні списку,
   а не при першому відкритті. Але перший список усе одно віддає сервер: чат, який від першого показу
   названо каналом, буде прийнято як канал. Запис живе в localStorage, тож очищення даних сайту, інший
@@ -457,11 +457,11 @@ Origin поза списком `ALLOWED_ORIGINS`; події `typing` і `messag
   (неактивні) приймаються тільки тоді, коли в цього користувача у відповіді немає жодного активного
   пристрою і для нього немає підтвердженого номера; щойно номер підтверджено, такий ланцюжок
   перестає використовуватися. Причина: неактивний пристрій не впливає на номер, тож сервер міг би
-  підкласти власний «неактивний» пристрій перевіреному співрозмовнику без жодної тривоги. Ціна —
+  підкласти власний «неактивний» пристрій перевіреному співрозмовнику без жодної тривоги. Ціна –
   старі повідомлення перевіреного співрозмовника, який видалив обліковий запис, після перезавантаження
   показуються як «ключ ще не отримано», хоча він уже не надійде. Повідомлення, відкриті до
   підтвердження номера, лишаються на екрані до блокування сховища.
-- **Конверт не прив'язаний до ідентифікатора повідомлення — залишок обмежено одним чатом.** AAD
+- **Конверт не прив'язаний до ідентифікатора повідомлення – залишок обмежено одним чатом.** AAD
   містить чат, епоху, відправника, ланцюжок та індекс, але не `_id`. Тому сервер може подати як
   «редагування» інше справжнє, ще не відкрите повідомлення того самого відправника **з того самого
   чату** з більшим індексом, або після перезавантаження віддати попередню версію відредагованого
@@ -476,48 +476,48 @@ Origin поза списком `ALLOWED_ORIGINS`; події `typing` і `messag
 - **Пропущене редагування не підтягується до блокування сховища.** Відкритий текст кешується за
   ідентифікатором повідомлення, і повторне завантаження історії повертає кеш. Якщо подія
   `message_edited` не дійшла, стара версія лишається на екрані до наступного розблокування.
-- **Назва, розмір і тип вкладення — твердження сервера.** Вони не входять до зашифрованого вмісту.
+- **Назва, розмір і тип вкладення – твердження сервера.** Вони не входять до зашифрованого вмісту.
   Клієнт лише прибирає з назви керівні символи, символи зміни напрямку тексту та роздільники шляху
   (для показу і для збереження файлу); сама назва може бути будь-якою. Запечатування метаданих разом
-  із повідомленням — зміна формату, відкладена окремо.
+  із повідомленням – зміна формату, відкладена окремо.
 - **Злиття відмов між вкладками спирається на `StorageEvent.oldValue`.** Відмову, якої інша вкладка
   не бачила під час запису, ця вкладка зберігає і записує назад; відмову, яка була в `oldValue` і
   зникла, вважає знятою навмисно. Якщо інша вкладка встигла побачити відмову і все одно записала
   копію без неї через помилку, а не через зняття, відмова зникне; наступна перевірка ростера в тому
   чаті знову порівняє номер із підтвердженим і відмовить повторно, якщо він відрізняється.
-- **Angular лишається на 19.2.25 — останньому випуску гілки 19.x; `npm audit` і далі показує 7 high.**
+- **Angular лишається на 19.2.25 – останньому випуску гілки 19.x; `npm audit` і далі показує 7 high.**
   Це `@angular/common`, `@angular/compiler`, `@angular/core`, `@angular/router` та `@angular/cli` з його
   ланцюжком `pacote`/`sigstore`. Виправлення є лише в Angular 20.3.35+/21.2.26+, у 19.x їх не буде.
   Що з цього реально стосується клієнта (перевірено пошуком по `src/front`):
   SSR, гідратації та `HttpTransferCache` немає взагалі (жодного `@angular/ssr`,
   `provideClientHydration`, `TransferState`), тож DOM clobbering під час гідратації, колізії ключів
   `HttpTransferCache` і обидві DoS-вразливості маршрутизатора (матричні параметри, порожній шлях
-  outlet) — усі вони описані для SSR — тут не мають де спрацювати. i18n не використовується
+  outlet) – усі вони описані для SSR – тут не мають де спрацювати. i18n не використовується
   (жодного `$localize` чи атрибута `i18n`), тож XSS через атрибути-обробники подій недосяжний.
   Двобічних прив'язок до `innerHTML`/`src`/`href` немає. XSRF-механізм `HttpClient` не задіяний:
-  сервер не видає cookie `XSRF-TOKEN`, автентифікація — httpOnly-cookie, тож витікати нічому.
-  `pacote`/`sigstore` — інструменти CLI на машині розробника та в CI, у зібраний бандл не потрапляють.
+  сервер не видає cookie `XSRF-TOKEN`, автентифікація – httpOnly-cookie, тож витікати нічому.
+  `pacote`/`sigstore` – інструменти CLI на машині розробника та в CI, у зібрану збірку (bundle) не потрапляють.
   Лишається два місця, де вразливий код справді виконується. `DatePipe` (він викликає `formatDate`)
   ужито в `chat-info` (`link.expires_at | date: 'short'`) та в списку пристроїв
-  (`created_at`, `signed_prekey_created_at`): рядки формату — літерали в шаблоні, але самі значення
+  (`created_at`, `signed_prekey_created_at`): рядки формату – літерали в шаблоні, але самі значення
   надходять від сервера, тож зловмисний сервер теоретично може спричинити відмову в обслуговуванні
-  власної вкладки користувача — не витік і не підміну, і те саме він може зробити простіше. Та одна
+  власної вкладки користувача – не витік і не підміну, і те саме він може зробити простіше. Та одна
   host-прив'язка `[style]` у `chat-shell` (CSS-змінні оформлення чату з `appearanceVars`); чи
-  зачіпає її обхід санітизації через host-прив'язки, окремо не досліджувалось — значення беруться з
+  зачіпає її обхід санітизації через host-прив'язки, окремо не досліджувалось – значення беруться з
   налаштувань оформлення, які зберігає сервер, а не з вмісту повідомлень. Отже, практична експозиція низька,
-  але це оцінка за описами advisory, а не доказ. Закрити — мажорне оновлення до Angular 20+ (краще
+  але це оцінка за описами advisory, а не доказ. Закрити – мажорне оновлення до Angular 20+ (краще
   одразу 21.2.26+); після нього завдання `npm audit` у CI можна зробити блокуючим, як уже зроблено
   для Python-аудиту.
 
 ---
 
-## 15. GDPR — прийняті обмеження після швидкого пакета виправлень
+## 15. GDPR – прийняті обмеження після швидкого пакета виправлень
 
-Повний перелік відкритих пунктів — у `docs/gdpr-audit.md`. Тут те, що змінює обіцянки системи.
+Повний перелік відкритих пунктів – у `docs/gdpr-audit.md`. Тут те, що змінює обіцянки системи.
 
 - **Пароль надсилається на сервер** під час реєстрації, входу, зміни, скидання та видалення акаунта, і
   з нього ж виводиться ключ, що запечатує приватні ключі. Скомпрометований сервер може перехопити
-  пароль і прочитати повідомлення. Інтерфейс тепер це каже. Закрити — PAKE або окремий
+  пароль і прочитати повідомлення. Інтерфейс тепер це каже. Закрити – PAKE або окремий
   клієнтський вивід секрету для входу; це зміна протоколу та міграція акаунтів.
-- **Метадані вже збережених зображень не вирізані** — очищення працює лише для нових завантажень.
+- **Метадані вже збережених зображень не вирізані** – очищення працює лише для нових завантажень.
 - **Немає повідомлення про приватність, експорту даних акаунта та строків зберігання повідомлень.**
