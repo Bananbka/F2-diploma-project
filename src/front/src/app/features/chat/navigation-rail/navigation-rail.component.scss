@@ -200,3 +200,25 @@
     }
 }
 
+
+/* A short side-rail (a phone or small tablet on its side, ~375px high): the logo goes and the padding
+   shrinks so as much of the list as possible fits. Seven 44px tiles plus Settings and the account still
+   do not fit in 375px, so the list keeps scrolling; the faded edges (the classic scroll shadows: the
+   local layers cover the shadow only when the list is scrolled to that end) say there is more. */
+@media (width >= 48rem) and (height < 30rem) {
+    :host {
+        padding-block: 0.25rem;
+    }
+
+    .mark {
+        display: none;
+    }
+
+    .tabs {
+        background:
+            linear-gradient(var(--rail) 30%, transparent) 0 0 / 100% 1.5rem no-repeat local,
+            linear-gradient(transparent, var(--rail) 70%) 0 100% / 100% 1.5rem no-repeat local,
+            radial-gradient(farthest-side at 50% 0, color-mix(in srgb, var(--mg-text) 25%, transparent), transparent) 0 0 / 100% 0.5rem no-repeat scroll,
+            radial-gradient(farthest-side at 50% 100%, color-mix(in srgb, var(--mg-text) 25%, transparent), transparent) 0 100% / 100% 0.5rem no-repeat scroll;
+    }
+}

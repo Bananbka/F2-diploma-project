@@ -653,6 +653,10 @@
     color: var(--chat-meta-fg, var(--muted-foreground));
     font-size: 0.6875rem;
     line-height: 1;
+
+    @media (max-width: 48rem), (pointer: coarse) {
+        font-size: 11px;
+    }
 }
 
 :host(.is-outgoing:not(.is-broadcast)) .meta {
@@ -698,12 +702,54 @@
         translate: none;
     }
 
+    /* Relative, not static: the button is the containing block of its own hit-area ::after. Static handed
+       that to the whole row, which is how the add-reaction button's hit area came to cover the kebab.
+       The far-end offsets are for the hover layout and must not shift an in-flow button. */
     .meta > .action {
+        position: relative;
         order: 2;
+    }
+
+    .meta > .action,
+    :host(.is-leading) .meta > .action,
+    :host(.is-outgoing:not(.is-broadcast)) .meta > .action {
+        inset: auto;
     }
 
     .meta > .reaction-add-wrap {
         order: 3;
+    }
+
+    /* The two buttons are 13px and 19px wide and their centres sat 21px apart, so two 32px hit areas
+       could not both fit. A little air between them (and between the kebab and any chip) makes room
+       without touching the time or the row height; the glyphs keep their size. */
+    .meta > .action {
+        margin-inline: 0.25rem;
+    }
+
+    .meta > .reaction-add-wrap {
+        margin-left: 0.5rem;
+    }
+
+    :host(.is-outgoing:not(.is-broadcast)) .meta > .reaction-add-wrap {
+        margin-right: 0.5rem;
+        margin-left: 0;
+    }
+}
+
+/* Hit areas on touch: 32px wide (the two controls are only ~33px apart, so wider would overlap) and
+   the full --tap-target tall (the row has no neighbour above or below to collide with). This replaces
+   the global square ::after, which was centred on each control and let the later one shadow the kebab. */
+@media (pointer: coarse) {
+    .action::after,
+    .reaction-add::after {
+        top: 50%;
+        right: auto;
+        bottom: auto;
+        left: 50%;
+        width: 32px;
+        height: var(--tap-target);
+        translate: -50% -50%;
     }
 }
 

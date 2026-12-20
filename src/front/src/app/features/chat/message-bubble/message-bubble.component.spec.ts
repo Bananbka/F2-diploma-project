@@ -1177,6 +1177,76 @@ describe('MessageBubbleComponent', () => {
             expect(footer.querySelector('.react-trigger')).not.toBeNull();
         });
 
+        /**
+         * The runner has a mouse, so `(hover: none)` / `(pointer: coarse)` never match and cannot be
+         * forced from a spec. The same rules are instead copied out of their media blocks into a plain
+         * stylesheet, which gives the touch layout in this window. Hit areas are ::after boxes, which have
+         * no rect to read, so `elementFromPoint` stands in: a point inside one control's hit area must
+         * resolve to that control and not to its neighbour.
+         */
+        for (const own of [false, true]) {
+            it(`touch layout (${own ? 'outgoing' : 'incoming'}): the kebab and add-reaction hit areas are 32px wide, 44px tall and do not overlap`, () => {
+                (TestBed.inject(DirectoryService).isMe as jasmine.Spy).and.returnValue(own);
+                const host = create(buildMessage({ senderId: own ? 'me' : SENDER_ID }));
+                document.body.appendChild(host);
+                host.style.cssText = 'position:fixed;top:40px;left:40px;width:360px';
+
+                const touch = document.createElement('style');
+                const collect = (rules: CSSRuleList): string => {
+                    let css = '';
+                    for (const rule of Array.from(rules)) {
+                        if (rule instanceof CSSMediaRule && /hover:\s*none|pointer:\s*coarse/.test(rule.conditionText)) {
+                            css += Array.from(rule.cssRules)
+                                .map((inner) => inner.cssText)
+                                .join('\n');
+                        }
+                    }
+                    return css;
+                };
+                for (const sheet of Array.from(document.styleSheets)) {
+                    try {
+                        touch.textContent += collect(sheet.cssRules);
+                    } catch {
+                        // a cross-origin sheet cannot be read, and holds none of ours
+                    }
+                }
+                document.head.appendChild(touch);
+
+                try {
+                    const kebab = host.querySelector('.meta .action') as HTMLElement;
+                    const add = host.querySelector('.meta .react-trigger') as HTMLElement;
+                    const centre = (el: HTMLElement) => {
+                        const r = el.getBoundingClientRect();
+                        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+                    };
+                    const resolves = (el: HTMLElement, dx: number, dy: number) => {
+                        const c = centre(el);
+                        const hit = document.elementFromPoint(c.x + dx, c.y + dy);
+                        return hit !== null && el.contains(hit);
+                    };
+
+                    // visual size unchanged
+                    expect(kebab.getBoundingClientRect().width).toBeLessThan(16);
+                    expect(add.getBoundingClientRect().width).toBeLessThan(22);
+                    // the two boxes are disjoint, in the flow
+                    const a = kebab.getBoundingClientRect();
+                    const b = add.getBoundingClientRect();
+                    expect(a.right <= b.left || b.right <= a.left).toBeTrue();
+
+                    for (const el of [kebab, add]) {
+                        expect(resolves(el, 0, 0)).withContext('centre').toBeTrue();
+                        expect(resolves(el, -15, 0)).withContext('left edge of 32px').toBeTrue();
+                        expect(resolves(el, 15, 0)).withContext('right edge of 32px').toBeTrue();
+                        expect(resolves(el, 0, -21)).withContext('top of 44px').toBeTrue();
+                        expect(resolves(el, 0, 21)).withContext('bottom of 44px').toBeTrue();
+                    }
+                } finally {
+                    touch.remove();
+                    host.remove();
+                }
+            });
+        }
+
         it('incoming: time at the left edge, hover controls past the far end, and the time does not move on hover', () => {
             (TestBed.inject(DirectoryService).isMe as jasmine.Spy).and.returnValue(false);
             const host = create(buildMessage());
