@@ -282,8 +282,8 @@ describe('MessageBubbleComponent', () => {
             expect(bubble.left - host.getBoundingClientRect().left).toBeLessThan(200);
             const left = (selector: string) =>
                 (host.querySelector(selector) as HTMLElement).getBoundingClientRect().left;
-            expect(left('.react-trigger')).toBeLessThan(left('.meta .time'));
-            expect(left('.meta .time')).toBeLessThan(left('.meta .action'));
+            expect(left('.meta .time')).toBeLessThan(left('.react-trigger'));
+            expect(left('.react-trigger')).toBeLessThan(left('.meta .action'));
             expect(host.querySelector('.bubble-row > .who')).not.toBeNull();
             host.remove();
         });
@@ -1173,30 +1173,30 @@ describe('MessageBubbleComponent', () => {
             expect(footer.querySelector('.react-trigger')).not.toBeNull();
         });
 
-        it('incoming: reads [react][time][actions] from the left edge, and the time does not move on hover', () => {
+        it('incoming: time at the left edge, hover controls past the far end, and the time does not move on hover', () => {
             (TestBed.inject(DirectoryService).isMe as jasmine.Spy).and.returnValue(false);
             const host = create(buildMessage());
             document.body.appendChild(host);
             const left = (selector: string) =>
                 (host.querySelector(selector) as HTMLElement).getBoundingClientRect().left;
-            expect(left('.react-trigger')).toBeLessThan(left('.meta .time'));
-            expect(left('.meta .time')).toBeLessThan(left('.meta .action'));
+            expect(left('.meta .time')).toBeLessThan(left('.react-trigger'));
+            expect(left('.react-trigger')).toBeLessThan(left('.meta .action'));
             const bubble = (host.querySelector('.bubble') as HTMLElement).getBoundingClientRect();
-            expect(left('.react-trigger') - bubble.left).toBeLessThanOrEqual(4);
+            expect(left('.meta .time') - bubble.left).toBeLessThanOrEqual(8);
             const timeBefore = left('.meta .time');
             host.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
             expect(left('.meta .time')).toBe(timeBefore);
             host.remove();
         });
 
-        it('own: keeps [react][actions][ticks][time] hugging the right edge', () => {
+        it('own: keeps [actions][react] clear of the row and [ticks][time] hugging the right edge', () => {
             (TestBed.inject(DirectoryService).isMe as jasmine.Spy).and.returnValue(true);
             const host = create(buildMessage());
             document.body.appendChild(host);
             const left = (selector: string) =>
                 (host.querySelector(selector) as HTMLElement).getBoundingClientRect().left;
-            expect(left('.react-trigger')).toBeLessThan(left('.meta .action'));
-            expect(left('.meta .action')).toBeLessThan(left('.meta .receipt'));
+            expect(left('.meta .action')).toBeLessThan(left('.react-trigger'));
+            expect(left('.react-trigger')).toBeLessThan(left('.meta .receipt'));
             expect(left('.meta .receipt')).toBeLessThan(left('.meta .time'));
             host.remove();
         });
@@ -1230,14 +1230,69 @@ describe('MessageBubbleComponent', () => {
             expect(getComputedStyle(pill).backgroundColor).toBe(before);
         });
 
-        it('places the reaction chips below the time/status footer, not above it', () => {
+        it('renders the reaction chips inside the meta row, level with the time', () => {
             const host = create(
                 buildMessage({ reactions: [{ emoji: '👍', user_id: 'u1', created_at: '2024-01-01T00:00:00Z' }] })
             );
 
-            const footer = footerOf(host);
-            const chips = host.querySelector('.reactions')!;
-            expect(footer.compareDocumentPosition(chips) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+            document.body.appendChild(host);
+            const chips = host.querySelector('.reactions') as HTMLElement;
+            expect(footerOf(host).contains(chips)).toBeTrue();
+            const time = host.querySelector('.meta .time') as HTMLElement;
+            const c = chips.getBoundingClientRect();
+            const t = time.getBoundingClientRect();
+            // Vertical centres within a few px: same line, not stacked beneath.
+            expect(Math.abs((c.top + c.bottom) / 2 - (t.top + t.bottom) / 2)).toBeLessThan(6);
+            host.remove();
+        });
+
+        it('outgoing: chips sit right against the tick and time, inside the bubble column', () => {
+            (TestBed.inject(DirectoryService).isMe as jasmine.Spy).and.returnValue(true);
+            const host = create(
+                buildMessage({
+                    senderId: 'me',
+                    reactions: [{ emoji: '👍', user_id: 'u1', created_at: '2024-01-01T00:00:00Z' }],
+                })
+            );
+            document.body.appendChild(host);
+            const chips = (host.querySelector('.reactions') as HTMLElement).getBoundingClientRect();
+            const tick = (host.querySelector('.meta .receipt') as HTMLElement).getBoundingClientRect();
+            const stack = (host.querySelector('.stack') as HTMLElement).getBoundingClientRect();
+            expect(tick.left - chips.right).toBeGreaterThanOrEqual(0);
+            expect(tick.left - chips.right).toBeLessThanOrEqual(16);
+            // The row grows the column rather than floating outside it.
+            expect(stack.left - chips.left).toBeLessThanOrEqual(1);
+            host.remove();
+        });
+
+        it('does not change the message height when the first reaction is added or removed', () => {
+            const host = create(buildMessage());
+            document.body.appendChild(host);
+            const before = host.offsetHeight;
+            fixture.componentRef.setInput(
+                'message',
+                buildMessage({ reactions: [{ emoji: '👍', user_id: 'u1', created_at: '2024-01-01T00:00:00Z' }] })
+            );
+            fixture.detectChanges();
+            expect(host.querySelector('.reactions')).not.toBeNull();
+            expect(host.offsetHeight).toBe(before);
+            fixture.componentRef.setInput('message', buildMessage());
+            fixture.detectChanges();
+            expect(host.offsetHeight).toBe(before);
+            host.remove();
+        });
+
+        it('incoming: chips follow the time within a short gap', () => {
+            (TestBed.inject(DirectoryService).isMe as jasmine.Spy).and.returnValue(false);
+            const host = create(
+                buildMessage({ reactions: [{ emoji: '👍', user_id: 'u1', created_at: '2024-01-01T00:00:00Z' }] })
+            );
+            document.body.appendChild(host);
+            const chips = (host.querySelector('.reactions') as HTMLElement).getBoundingClientRect();
+            const time = (host.querySelector('.meta .time') as HTMLElement).getBoundingClientRect();
+            expect(chips.left - time.right).toBeGreaterThanOrEqual(0);
+            expect(chips.left - time.right).toBeLessThanOrEqual(16);
+            host.remove();
         });
 
         it('keeps the accessible names', () => {

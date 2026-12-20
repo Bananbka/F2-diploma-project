@@ -84,22 +84,9 @@
 }
 
 .actions {
-    display: flex;
-    gap: 0.5rem;
-    justify-content: flex-end;
+    @include ui.dialog-actions;
 }
 
 .btn {
-    padding: 0.5rem 0.875rem;
-    background: var(--surface-raised);
-    border: none;
-    border-radius: var(--radius-lg);
-    color: var(--foreground);
-    font-size: 0.8125rem;
-    font-weight: 600;
-
-    &.is-primary {
-        background: var(--primary);
-        color: var(--primary-foreground);
-    }
+    @include ui.dialog-button;
 }

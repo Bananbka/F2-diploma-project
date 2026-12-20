@@ -505,20 +505,21 @@
                 }
             </span>
         }
-    </div>
 
-    <!-- Reactions are plaintext metadata, not sealed content, so they render even for a message we
-         could not decrypt — a reaction says nothing about the content itself. -->
-    @if (reactionGroups().length) {
-        <div class="reactions">
-            @for (group of reactionGroups(); track group.emoji) {
-                <app-reaction-chip
-                    [emoji]="group.emoji"
-                    [count]="group.count"
-                    [mine]="group.mine"
-                    (chipClick)="onPillClick(group.emoji)"
-                />
-            }
-        </div>
-    }
+        <!-- Reactions are plaintext metadata, not sealed content, so they render even for a message we
+             could not decrypt — a reaction says nothing about the content itself. They sit in the
+             meta row, level with the time. -->
+        @if (reactionGroups().length) {
+            <div class="reactions">
+                @for (group of reactionGroups(); track group.emoji) {
+                    <app-reaction-chip
+                        [emoji]="group.emoji"
+                        [count]="group.count"
+                        [mine]="group.mine"
+                        (chipClick)="onPillClick(group.emoji)"
+                    />
+                }
+            </div>
+        }
+    </div>
 </div>

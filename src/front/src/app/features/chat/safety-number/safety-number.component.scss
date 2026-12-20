@@ -242,7 +242,7 @@
 /* ── Actions ──────────────────────────────────────────────────────────────────────────────── */
 
 .submit.is-danger {
-    background: var(--destructive);
+    @include ui.button-danger;
 }
 
 .ghost {

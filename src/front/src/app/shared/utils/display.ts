@@ -134,6 +134,35 @@ export function chatListTime(iso: string | null): string {
         : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
+/**
+ * The day a message belongs to, as a label for the floating date chip: "Today", "Yesterday", otherwise
+ * a locale-formatted date ("17 April"), with the year when it is not the current one. Days are the
+ * viewer's local calendar days, so a message at 00:05 is "Today" even if it is under an hour old.
+ * Empty for an unparseable stamp.
+ */
+export function dayLabel(iso: string, now: Date = new Date()): string {
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) {
+        return '';
+    }
+
+    // Whole calendar days apart, via UTC midnights of the local Y/M/D so DST shifts cannot skew it.
+    const dayNumber = (value: Date) => Date.UTC(value.getFullYear(), value.getMonth(), value.getDate()) / 86_400_000;
+    const diff = dayNumber(now) - dayNumber(date);
+    if (diff === 0) {
+        return 'Today';
+    }
+    if (diff === 1) {
+        return 'Yesterday';
+    }
+
+    return date.toLocaleDateString(undefined, {
+        day: 'numeric',
+        month: 'long',
+        ...(date.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' as const }),
+    });
+}
+
 /** Split a 60-digit safety number into the design's twelve groups of five. */
 export function safetyNumberGroups(value: string): string[] {
     const digits = value.replace(/\D/g, '');

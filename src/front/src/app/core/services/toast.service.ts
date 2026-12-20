@@ -11,9 +11,19 @@ export interface Toast {
     message: string;
     tone: 'error' | 'info';
     action?: ToastAction;
+    /** The real auto-dismiss duration, so the host can draw the timer against it. */
+    durationMs: number;
 }
 
-const DISMISS_AFTER_MS = 6000;
+export const DISMISS_AFTER_MS = 6000;
+
+interface Timer {
+    handle: ReturnType<typeof setTimeout>;
+    /** When it fires, or 0 while paused. */
+    due: number;
+    /** Milliseconds remaining at the moment it was paused. */
+    left: number;
+}
 
 /**
  * Transient notices for failures that happen outside a form.
@@ -28,6 +38,7 @@ const DISMISS_AFTER_MS = 6000;
 @Injectable({ providedIn: 'root' })
 export class ToastService {
     private nextId = 0;
+    private readonly timers = new Map<number, Timer>();
 
     readonly toasts = signal<Toast[]>([]);
 
@@ -40,6 +51,11 @@ export class ToastService {
     }
 
     dismiss(id: number): void {
+        const timer = this.timers.get(id);
+        if (timer) {
+            clearTimeout(timer.handle);
+            this.timers.delete(id);
+        }
         this.toasts.update((list) => list.filter((toast) => toast.id !== id));
     }
 
@@ -50,9 +66,30 @@ export class ToastService {
         toast?.action?.run();
     }
 
+    /** Hold the auto-dismiss timer while the pointer is over the toast or focus is inside it. */
+    pause(id: number): void {
+        const timer = this.timers.get(id);
+        if (!timer || timer.due === 0) return;
+        clearTimeout(timer.handle);
+        timer.left = Math.max(0, timer.due - Date.now());
+        timer.due = 0;
+    }
+
+    /** Let whatever time remains run out again. */
+    resume(id: number): void {
+        const timer = this.timers.get(id);
+        if (!timer || timer.due !== 0) return;
+        this.arm(id, timer.left);
+    }
+
     private push(message: string, tone: Toast['tone'], action?: ToastAction): void {
         const id = this.nextId++;
-        this.toasts.update((list) => [...list, { id, message, tone, action }]);
-        setTimeout(() => this.dismiss(id), DISMISS_AFTER_MS);
+        this.toasts.update((list) => [...list, { id, message, tone, action, durationMs: DISMISS_AFTER_MS }]);
+        this.arm(id, DISMISS_AFTER_MS);
+    }
+
+    private arm(id: number, ms: number): void {
+        const handle = setTimeout(() => this.dismiss(id), ms);
+        this.timers.set(id, { handle, due: Date.now() + ms, left: ms });
     }
 }

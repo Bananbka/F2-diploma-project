@@ -29,9 +29,7 @@
                         [attr.aria-checked]="isVisible(view.id)"
                         [attr.aria-label]="(isVisible(view.id) ? 'Hide ' : 'Show ') + view.label"
                         (click)="toggle(view.id)"
-                    >
-                        <span class="knob"></span>
-                    </button>
+                    ></button>
                 }
             </li>
         }
