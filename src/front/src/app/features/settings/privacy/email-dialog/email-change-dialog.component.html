@@ -1,0 +1,167 @@
+<div
+    class="backdrop"
+    (click)="close()"
+></div>
+<div
+    class="dialog"
+    role="dialog"
+    aria-modal="true"
+    [attr.aria-labelledby]="'email-title-' + step()"
+    (keydown)="onKeydown($event)"
+>
+    @if (step() === 1) {
+        <form
+            class="form"
+            (ngSubmit)="sendCode()"
+        >
+            <span class="step">Change email · step 1 of 2</span>
+            <h3
+                id="email-title-1"
+                class="title"
+            >
+                New email address
+            </h3>
+
+            <div class="field">
+                <label for="newEmail">New email</label>
+                <input
+                    #newEmailInput
+                    id="newEmail"
+                    type="email"
+                    autocomplete="email"
+                    [formControl]="newEmail"
+                    [attr.aria-invalid]="newEmail.touched && newEmail.invalid"
+                />
+            </div>
+            <div class="field">
+                <label for="emailPassword">Current password</label>
+                <input
+                    id="emailPassword"
+                    type="password"
+                    autocomplete="current-password"
+                    [formControl]="password"
+                    [attr.aria-invalid]="password.touched && password.invalid"
+                />
+            </div>
+
+            <p class="text">
+                We will send a code to the new address. Until you enter it, your current email stays in use.
+            </p>
+
+            @if (error()) {
+                <p
+                    class="error"
+                    role="alert"
+                >
+                    {{ error() }}
+                </p>
+            }
+
+            <div class="actions">
+                <button
+                    type="button"
+                    class="btn"
+                    [disabled]="busy()"
+                    (click)="close()"
+                >
+                    Cancel
+                </button>
+                <button
+                    type="submit"
+                    class="btn is-primary"
+                    [disabled]="busy() || newEmail.invalid || password.invalid"
+                >
+                    {{ busy() ? 'Sending…' : 'Send code' }}
+                </button>
+            </div>
+        </form>
+    } @else {
+        <form
+            class="form"
+            (ngSubmit)="confirm()"
+        >
+            <span class="step">Change email · step 2 of 2</span>
+            <h3
+                id="email-title-2"
+                class="title"
+            >
+                Enter the code
+            </h3>
+            <p class="lead">
+                We sent a code to <strong>{{ newEmail.value }}</strong
+                >. It is valid for 10 minutes.
+            </p>
+
+            <!-- One real input drives the six boxes: paste, autofill and the keyboard all work, and a
+                 screen reader meets a single labelled field instead of six. -->
+            <div class="code">
+                <label
+                    for="emailCode"
+                    class="sr-only"
+                    >6-digit code</label
+                >
+                <input
+                    #codeInput
+                    id="emailCode"
+                    class="code-input"
+                    type="text"
+                    inputmode="numeric"
+                    autocomplete="one-time-code"
+                    maxlength="6"
+                    [formControl]="code"
+                />
+                <div
+                    class="boxes"
+                    aria-hidden="true"
+                >
+                    @for (box of boxes(); track $index) {
+                        <span
+                            class="box"
+                            [class.is-active]="box.active"
+                            >{{ box.digit }}</span
+                        >
+                    }
+                </div>
+            </div>
+
+            <div class="resend">
+                <span>No email yet?</span>
+                <button
+                    type="button"
+                    class="link"
+                    [disabled]="cooldown() > 0 || busy()"
+                    (click)="resend()"
+                >
+                    {{ resendLabel() }}
+                </button>
+            </div>
+
+            @if (error()) {
+                <p
+                    class="error"
+                    role="alert"
+                >
+                    {{ error() }}
+                </p>
+            }
+
+            <div class="actions">
+                <button
+                    type="button"
+                    class="btn"
+                    [disabled]="busy()"
+                    (click)="back()"
+                >
+                    Back
+                </button>
+                <button
+                    type="submit"
+                    class="btn is-primary"
+                    [disabled]="busy() || !codeComplete()"
+                >
+                    {{ busy() ? 'Confirming…' : 'Confirm' }}
+                </button>
+            </div>
+        </form>
+    }
+</div>

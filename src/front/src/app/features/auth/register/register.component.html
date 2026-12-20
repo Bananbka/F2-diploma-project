@@ -93,15 +93,16 @@
             <div class="field">
                 <label
                     for="phone"
-                    class="required"
-                    >Phone number</label
+                    class="with-note"
                 >
+                    <span>Phone</span>
+                    <span class="note">optional</span>
+                </label>
                 <input
                     id="phone"
-                    aria-required="true"
                     type="tel"
                     autocomplete="tel"
-                    placeholder="+380501234567"
+                    placeholder="+380…"
                     formControlName="phoneNumber"
                     [attr.aria-invalid]="isInvalid(form.controls.phoneNumber)"
                     [attr.aria-describedby]="messageFor('phoneNumber') ? 'phone-error' : 'phone-help'"
@@ -118,7 +119,7 @@
                         class="hint"
                         id="phone-help"
                     >
-                        Full international format, including the country code.
+                        Only used so people who know your number can find you. Everything works without it.
                     </p>
                 }
             </div>
@@ -162,13 +163,39 @@
 
         <!-- Not decoration: the password is the only thing standing between a database disclosure
              and the user's private keys, so the consequence is stated where it is chosen. -->
-        <div class="notice">
-            <lucide-icon [img]="shieldCheckIcon" />
-            <span>
-                Your password is sent to the server to sign you in, and it also seals your encryption keys, which are
-                created and unlocked on this device. A forgotten password cannot bring back old messages: resetting it
-                destroys access to all of them.
-            </span>
+        <p class="password-note">
+            Your password is sent to the server to sign you in, and it also seals your encryption keys. A forgotten
+            password cannot bring back old messages.
+        </p>
+
+        <div class="consents">
+            <label class="consent">
+                <input
+                    type="checkbox"
+                    formControlName="confirmAge"
+                />
+                <span>I am {{ minimumAge }} or older.</span>
+            </label>
+            <label class="consent">
+                <input
+                    type="checkbox"
+                    formControlName="acceptedTerms"
+                />
+                <span>
+                    I have read the
+                    <a
+                        routerLink="/privacy"
+                        target="_blank"
+                        >Privacy Notice</a
+                    >
+                    and accept the
+                    <a
+                        routerLink="/terms"
+                        target="_blank"
+                        >Terms of Use</a
+                    >.
+                </span>
+            </label>
         </div>
 
         @if (error()) {
@@ -183,14 +210,47 @@
         <button
             type="submit"
             class="submit"
-            [disabled]="submitting()"
+            [disabled]="submitting() || !consentGiven()"
         >
             {{ submitting() ? 'Creating account…' : 'Create account' }}
         </button>
+        @if (!consentGiven()) {
+            <p
+                class="consent-status"
+                role="status"
+            >
+                Tick both boxes to continue.
+            </p>
+        }
     </form>
 
     <p class="foot">
         Already have an account?
         <a routerLink="/login">Sign in</a>
     </p>
+
+    <p class="legal-note">
+        We process your data to run the messenger. What we keep, for how long and what rights you have are in the
+        <a
+            routerLink="/privacy"
+            target="_blank"
+            >Privacy Notice</a
+        >.
+    </p>
+
+    <nav
+        class="legal-links"
+        aria-label="Legal"
+    >
+        <a
+            routerLink="/privacy"
+            target="_blank"
+            >Privacy</a
+        >
+        <a
+            routerLink="/terms"
+            target="_blank"
+            >Terms</a
+        >
+    </nav>
 </div>

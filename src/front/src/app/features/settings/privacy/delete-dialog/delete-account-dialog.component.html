@@ -1,0 +1,135 @@
+<div
+    class="backdrop"
+    (click)="close()"
+></div>
+<div
+    class="dialog"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="delete-title"
+    (keydown)="onKeydown($event)"
+>
+    <form
+        class="form"
+        (ngSubmit)="confirm()"
+    >
+        <h3
+            id="delete-title"
+            class="title"
+        >
+            Delete your account?
+        </h3>
+
+        <div class="consequences">
+            <p class="lead">This is permanent and cannot be undone.</p>
+            <ul>
+                <li>Your name, email, phone, bio and avatar are erased.</li>
+                <li>Every device is revoked and you are signed out everywhere.</li>
+                <li>Your contacts, folders and sticker packs are deleted.</li>
+                <li>Groups you own pass to their longest-standing admin.</li>
+            </ul>
+        </div>
+
+        <fieldset class="choices">
+            <legend>What happens to your messages?</legend>
+            <label
+                class="choice"
+                [class.is-selected]="choice() === 'keep'"
+            >
+                <input
+                    type="radio"
+                    name="messages"
+                    value="keep"
+                    [checked]="choice() === 'keep'"
+                    (change)="choice.set('keep')"
+                />
+                <span class="choice-text">
+                    <span class="choice-title">Keep them</span>
+                    <span class="choice-sub">
+                        Other people can still read them, shown as “Deleted user”. Your name is no longer attached.
+                    </span>
+                </span>
+            </label>
+            <label
+                class="choice"
+                [class.is-selected]="choice() === 'delete'"
+            >
+                <input
+                    type="radio"
+                    name="messages"
+                    value="delete"
+                    [checked]="choice() === 'delete'"
+                    (change)="choice.set('delete')"
+                />
+                <span class="choice-text">
+                    <span class="choice-title">Delete all my messages</span>
+                    <span class="choice-sub">
+                        They disappear from every chat for everyone, along with attachments. Private chats become
+                        one-sided. This runs in the background, so it can take a little while.
+                    </span>
+                </span>
+            </label>
+        </fieldset>
+
+        <label class="check">
+            <input
+                type="checkbox"
+                [checked]="forgetBrowser()"
+                (change)="forgetBrowser.set(!forgetBrowser())"
+            />
+            <span>Also forget this browser: clear saved safety numbers and the chat map</span>
+        </label>
+
+        <p class="copy">
+            Want a copy first?
+            <button
+                type="button"
+                class="link"
+                [disabled]="deleting()"
+                (click)="exportRequested.emit()"
+            >
+                Download my data
+            </button>
+        </p>
+
+        <div class="field">
+            <label for="deletePassword">Enter your password to confirm</label>
+            <input
+                #passwordInput
+                id="deletePassword"
+                aria-required="true"
+                type="password"
+                autocomplete="current-password"
+                [formControl]="password"
+                [attr.aria-invalid]="password.touched && password.invalid"
+            />
+        </div>
+
+        @if (error()) {
+            <p
+                class="error"
+                role="alert"
+            >
+                {{ error() }}
+            </p>
+        }
+
+        <div class="actions">
+            <button
+                type="button"
+                class="btn"
+                [disabled]="deleting()"
+                (click)="close()"
+            >
+                Cancel
+            </button>
+            <button
+                type="submit"
+                class="btn is-danger"
+                [disabled]="deleting() || password.invalid"
+            >
+                {{ deleting() ? 'Deleting…' : 'Delete my account' }}
+            </button>
+        </div>
+    </form>
+</div>

@@ -1,0 +1,30 @@
+<nav
+    class="rail"
+    aria-label="On this page"
+>
+    <ul>
+        @for (point of points(); track point.id) {
+            <li>
+                <a
+                    class="point"
+                    [class.active]="point.id === active()"
+                    [href]="'#' + point.id"
+                    [attr.aria-current]="point.id === active() ? 'location' : null"
+                    [attr.aria-label]="point.title"
+                    (click)="go($event, point.id)"
+                >
+                    <span
+                        class="label"
+                        aria-hidden="true"
+                    >
+                        {{ point.title }}
+                    </span>
+                    <span
+                        class="tick"
+                        aria-hidden="true"
+                    ></span>
+                </a>
+            </li>
+        }
+    </ul>
+</nav>

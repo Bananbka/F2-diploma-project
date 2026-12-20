@@ -1,5 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
+import { MapPreferenceService,MAPS_AUTO_KEY } from '../../../core/maps/map-preference.service';
 import { LocationPayload } from '../../../core/models/message-payload';
 import { horizontalOverflow, mountInFrame, PHONE_WIDTHS } from '../../../testing/narrow-frame';
 import { LocationViewService } from '../location-view-dialog/location-view.service';
@@ -8,8 +9,12 @@ import { LocationCardComponent } from './location-card.component';
 describe('LocationCardComponent', () => {
     let fixture: ComponentFixture<LocationCardComponent>;
 
-    function create(location: LocationPayload, interactive = true): HTMLElement {
+    afterEach(() => localStorage.removeItem(MAPS_AUTO_KEY));
+
+    /** `auto` is the "Load maps automatically" setting; on here so the map specs below see a map. */
+    function create(location: LocationPayload, interactive = true, auto = true): HTMLElement {
         TestBed.configureTestingModule({ imports: [LocationCardComponent] });
+        TestBed.inject(MapPreferenceService).set(auto);
         fixture = TestBed.createComponent(LocationCardComponent);
         fixture.componentRef.setInput('location', location);
         fixture.componentRef.setInput('interactive', interactive);
@@ -48,6 +53,67 @@ describe('LocationCardComponent', () => {
         expect(Array.from(host.querySelectorAll('a')).map((a) => (a as HTMLAnchorElement).href)).toEqual([
             'https://www.google.com/maps/search/?api=1&query=1.000000,2.000000',
         ]);
+    });
+
+    describe('with "Load maps automatically" off', () => {
+        const place = { lat: 50.45, lon: 30.52, accuracy: null, label: 'Home' };
+
+        it('requests no tiles and shows a tap-to-load placeholder, with the text intact', () => {
+            const host = create(place, true, false);
+
+            expect(host.querySelectorAll('img').length).toBe(0);
+            expect(host.querySelector('app-static-map')).toBeNull();
+            expect(host.querySelector('button.placeholder')!.textContent).toContain('Tap to load the map');
+            expect(host.querySelector('.coords')!.textContent).toContain('50.45000, 30.52000');
+        });
+
+        it('loads the map for that message only after a tap, and then opens the larger one as usual', () => {
+            const host = create(place, true, false);
+            const viewer = TestBed.inject(LocationViewService);
+
+            host.querySelector<HTMLButtonElement>('button.placeholder')!.click();
+            fixture.detectChanges();
+
+            expect(host.querySelectorAll('img.tile').length).toBe(9);
+            expect(host.querySelector('button.placeholder')).toBeNull();
+            host.querySelector<HTMLButtonElement>('button.thumb')!.click();
+            expect(viewer.current()).toEqual(place);
+        });
+
+        it('does not remember the tap: the setting itself stays off', () => {
+            const host = create(place, true, false);
+            host.querySelector<HTMLButtonElement>('button.placeholder')!.click();
+
+            expect(TestBed.inject(MapPreferenceService).autoLoad()).toBeFalse();
+            expect(localStorage.getItem(MAPS_AUTO_KEY)).toBeNull();
+        });
+
+        it('cannot be loaded during a bulk selection, where a click picks the message', () => {
+            const host = create(place, false, false);
+
+            expect(host.querySelector('button')).toBeNull();
+            expect(host.querySelectorAll('img').length).toBe(0);
+        });
+
+        it('keeps the map frame the same height as the placeholder, so a message never changes size on load', () => {
+            const host = create(place, true, false);
+            document.body.appendChild(host);
+            try {
+                const before = host.querySelector<HTMLElement>('.thumb')!.getBoundingClientRect().height;
+                host.querySelector<HTMLButtonElement>('button.placeholder')!.click();
+                fixture.detectChanges();
+                const after = host.querySelector<HTMLElement>('.thumb')!.getBoundingClientRect().height;
+                expect(after).toBeCloseTo(before, 0);
+            } finally {
+                host.remove();
+            }
+        });
+
+        it('shows the map straight away when the setting is on', () => {
+            const host = create(place, true, true);
+            expect(host.querySelector('button.placeholder')).toBeNull();
+            expect(host.querySelectorAll('img.tile').length).toBe(9);
+        });
     });
 
     describe('map thumbnail', () => {

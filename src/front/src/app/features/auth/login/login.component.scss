@@ -8,3 +8,11 @@
     @include ui.auth-card;
     @include ui.auth-form;
 }
+
+.legal-links {
+    display: flex;
+    justify-content: center;
+    gap: 1.2rem;
+    margin-top: 1.25rem;
+    font-size: 0.8rem;
+}

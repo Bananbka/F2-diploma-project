@@ -17,6 +17,7 @@ import {
     Archive,
     ArchiveRestore,
     ArrowLeft,
+    Ban,
     Bell,
     BellOff,
     BookmarkPlus,
@@ -45,13 +46,19 @@ import { firstValueFrom } from 'rxjs';
 
 import { Chat, InviteLink, ParticipantRole, UserSearchResult } from '../../../core/models/chat.model';
 import { ChatRoster } from '../../../core/models/crypto.model';
+import { isSearchableQuery } from '../../../core/models/user-search';
 import { ChatApiService } from '../../../core/services/chat-api.service';
 import { ChatPanelStoreService } from '../../../core/services/chat-panel-store.service';
-import { ChatStoreService, PRIVATE_CHAT_MISMATCH_NOTICE } from '../../../core/services/chat-store.service';
+import {
+    CHAT_NOT_ALLOWED_NOTICE,
+    ChatStoreService,
+    PRIVATE_CHAT_MISMATCH_NOTICE,
+} from '../../../core/services/chat-store.service';
 import { ContactsStoreService } from '../../../core/services/contacts-store.service';
 import { CryptoApiService } from '../../../core/services/crypto-api.service';
-import { MembershipMismatchError } from '../../../core/services/crypto-errors';
+import { httpErrorCode, MembershipMismatchError } from '../../../core/services/crypto-errors';
 import { DirectoryService } from '../../../core/services/directory.service';
+import { PrivacyStoreService } from '../../../core/services/privacy-store.service';
 import { SessionService } from '../../../core/services/session.service';
 import { AvatarComponent } from '../../../shared/ui/avatar/avatar.component';
 import { ConfirmRequest, ConfirmService } from '../../../shared/ui/confirm-dialog/confirm.service';
@@ -120,6 +127,7 @@ export interface MemberRow {
 export class ChatInfoComponent {
     private readonly chatApi = inject(ChatApiService);
     private readonly contactsStore = inject(ContactsStoreService);
+    private readonly privacy = inject(PrivacyStoreService);
     private readonly cryptoApi = inject(CryptoApiService);
     private readonly directory = inject(DirectoryService);
     private readonly session = inject(SessionService);
@@ -387,6 +395,7 @@ export class ChatInfoComponent {
     readonly userPlusIcon = UserPlus;
     readonly searchIcon = Search;
     readonly bookmarkIcon = BookmarkPlus;
+    readonly banIcon = Ban;
     readonly checkIcon = Check;
     readonly crownIcon = Crown;
     readonly xIcon = X;
@@ -465,6 +474,8 @@ export class ChatInfoComponent {
 
     constructor() {
         effect(() => void this.load(this.chatId()));
+        // Read once so the Block / Unblock tile knows who is already blocked.
+        void this.privacy.loadBlocked();
 
         // Remember where the user is, per chat, so coming back from another route lands in the same
         // place. Gated on `loading` (read first, so it is tracked): mid-load the signals are reset
@@ -593,7 +604,9 @@ export class ChatInfoComponent {
             this.actionError.set(
                 error instanceof MembershipMismatchError
                     ? PRIVATE_CHAT_MISMATCH_NOTICE
-                    : 'Could not open a chat with that person.'
+                    : httpErrorCode(error) === 'CHAT_NOT_ALLOWED'
+                      ? CHAT_NOT_ALLOWED_NOTICE
+                      : 'Could not open a chat with that person.'
             );
         } finally {
             this.busy.set(false);
@@ -933,21 +946,69 @@ export class ChatInfoComponent {
         }
     }
 
+    /** Whether the private-chat counterpart is on the signed-in user's block list. */
+    readonly peerBlocked = computed(() => {
+        const id = this.peerId();
+        return !!id && this.privacy.blockedIds().has(id);
+    });
+    /** The block list has been read, so "Block" is not offered on a guess about who is already blocked. */
+    readonly blockedKnown = this.privacy.blockedLoaded;
+
+    /** Block or unblock the other person. Blocking asks first; undoing it does not. */
+    async toggleBlock(member: MemberRow): Promise<void> {
+        this.actionError.set(null);
+        if (this.peerBlocked()) {
+            this.busy.set(true);
+            const ok = await this.privacy.unblock(member.userId);
+            this.busy.set(false);
+            if (!ok) {
+                this.actionError.set('Could not unblock that person.');
+            }
+            return;
+        }
+        const confirmed = await this.confirm.ask({
+            title: `Block ${member.name}?`,
+            message:
+                'They will not be able to start a private chat with you, and they will not see when you are online or typing. ' +
+                'Your existing chat and its messages stay as they are. You can unblock them here or in Settings.',
+            confirmLabel: 'Block',
+            danger: true,
+        });
+        if (!confirmed) {
+            return;
+        }
+        this.busy.set(true);
+        const ok = await this.privacy.block({
+            id: member.userId,
+            full_name: member.name,
+            username: member.username ?? '',
+            avatar_url: member.avatarUrl ?? null,
+        });
+        this.busy.set(false);
+        if (!ok) {
+            this.actionError.set('Could not block that person.');
+        }
+    }
+
     async searchPeople(query: string): Promise<void> {
         this.addQuery.set(query);
 
         if (this.addTimer) {
             clearTimeout(this.addTimer);
         }
-        if (query.trim().length < 2) {
+        if (!isSearchableQuery(query)) {
             this.addResults.set([]);
             return;
         }
 
         this.addTimer = setTimeout(async () => {
             const existing = new Set(this.members().map((m) => m.userId));
-            const found = await this.directory.search(query.trim(), 20);
-            this.addResults.set(found.filter((p) => !existing.has(p.id)));
+            try {
+                const found = await this.directory.search(query.trim(), 20);
+                this.addResults.set(found.filter((p) => !existing.has(p.id)));
+            } catch {
+                this.addResults.set([]);
+            }
         }, 250);
     }
 

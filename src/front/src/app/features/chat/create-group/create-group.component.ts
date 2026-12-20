@@ -9,7 +9,7 @@ import {
 } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router } from '@angular/router';
-import { Check, LucideAngularModule, Search, ShieldCheck, Users, X } from 'lucide-angular';
+import { LucideAngularModule, ShieldCheck, Users, X } from 'lucide-angular';
 import { firstValueFrom } from 'rxjs';
 
 import { UserSearchResult } from '../../../core/models/chat.model';
@@ -17,17 +17,16 @@ import { ChatApiService } from '../../../core/services/chat-api.service';
 import { ChatStoreService } from '../../../core/services/chat-store.service';
 import { CryptoApiService } from '../../../core/services/crypto-api.service';
 import { isEncryptionRefused } from '../../../core/services/crypto-errors';
-import { DirectoryService } from '../../../core/services/directory.service';
 import { formSnapshot } from '../../../shared/forms/form-signal';
 import { applyServerErrors, errorTextFor } from '../../../shared/forms/server-errors';
-import { AvatarComponent } from '../../../shared/ui/avatar/avatar.component';
 import { EmojiButtonComponent } from '../../../shared/ui/emoji-field/emoji-button.component';
 import { trapTab } from '../../../shared/ui/focus-trap';
+import { PeoplePickerComponent } from '../../../shared/ui/people-picker/people-picker.component';
 import { CreateDialogService } from '../create-dialog.service';
 
 @Component({
     selector: 'app-create-group',
-    imports: [ReactiveFormsModule, LucideAngularModule, AvatarComponent, EmojiButtonComponent],
+    imports: [ReactiveFormsModule, LucideAngularModule, PeoplePickerComponent, EmojiButtonComponent],
     templateUrl: './create-group.component.html',
     styleUrl: './create-group.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -35,7 +34,6 @@ import { CreateDialogService } from '../create-dialog.service';
 export class CreateGroupComponent {
     private readonly chatApi = inject(ChatApiService);
     private readonly cryptoApi = inject(CryptoApiService);
-    private readonly directory = inject(DirectoryService);
     private readonly store = inject(ChatStoreService);
     private readonly router = inject(Router);
     private readonly fb = inject(FormBuilder);
@@ -47,10 +45,7 @@ export class CreateGroupComponent {
         afterNextRender(() => this.host.nativeElement.querySelector<HTMLElement>('#title')?.focus());
     }
 
-    readonly query = signal('');
-    readonly results = signal<UserSearchResult[]>([]);
     readonly selected = signal<UserSearchResult[]>([]);
-    readonly searching = signal(false);
     readonly submitting = signal(false);
     readonly error = signal<string | null>(null);
 
@@ -82,54 +77,9 @@ export class CreateGroupComponent {
     }
 
     readonly closeIcon = X;
-    readonly searchIcon = Search;
-    readonly checkIcon = Check;
     readonly shieldCheckIcon = ShieldCheck;
     readonly usersIcon = Users;
 
-    private searchTimer: ReturnType<typeof setTimeout> | null = null;
-
-    onQuery(value: string): void {
-        this.query.set(value);
-
-        if (this.searchTimer) {
-            clearTimeout(this.searchTimer);
-        }
-
-        if (value.trim().length < 2) {
-            this.results.set([]);
-            return;
-        }
-
-        this.searchTimer = setTimeout(async () => {
-            this.searching.set(true);
-            try {
-                this.results.set(await this.directory.search(value.trim(), 20));
-            } catch {
-                this.results.set([]);
-            } finally {
-                this.searching.set(false);
-            }
-        }, 250);
-    }
-
-    isSelected(person: UserSearchResult): boolean {
-        return this.selected().some((p) => p.id === person.id);
-    }
-
-    toggle(person: UserSearchResult): void {
-        this.selected.update((current) =>
-            current.some((p) => p.id === person.id) ? current.filter((p) => p.id !== person.id) : [...current, person]
-        );
-    }
-
-    /**
-     * Create, then switch the group on.
-     *
-     * Encryption is a second call because `POST /chats/group` only creates the chat; the first key
-     * epoch is allocated by `POST /crypto/chats/{id}/enable`. Without it the group would stay in
-     * cloud-chat mode and its messages would be stored as plaintext.
-     */
     async create(): Promise<void> {
         if (!this.canCreate()) {
             this.form.markAllAsTouched();

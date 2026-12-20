@@ -151,14 +151,14 @@
             <div class="alarm-actions">
                 <button
                     type="button"
-                    class="alarm-button"
+                    class="alarm-button sl-link"
                     (click)="openProfile()"
                 >
                     Review members
                 </button>
                 <button
                     type="button"
-                    class="alarm-dismiss"
+                    class="alarm-dismiss sl-dismiss"
                     aria-label="Hide this warning"
                     (click)="bannerDismissed.set(true)"
                 >
@@ -185,7 +185,7 @@
             <p>Archived. This chat is not in your chat list.</p>
             <button
                 type="button"
-                class="device-notice-button"
+                class="device-notice-button sl-link"
                 (click)="unarchive()"
             >
                 Unarchive
@@ -202,14 +202,14 @@
             <p>A device was added to your account since you unlocked. If that was not you, review your devices.</p>
             <button
                 type="button"
-                class="device-notice-button"
+                class="device-notice-button sl-link"
                 (click)="reviewDevices()"
             >
                 Review devices
             </button>
             <button
                 type="button"
-                class="device-notice-dismiss"
+                class="device-notice-dismiss sl-dismiss"
                 aria-label="Dismiss"
                 (click)="dismissOwnDevicesAdded()"
             >
@@ -230,7 +230,7 @@
             <p>{{ notice }}</p>
             <button
                 type="button"
-                class="device-notice-dismiss"
+                class="device-notice-dismiss sl-dismiss"
                 aria-label="Dismiss"
                 (click)="dismissNotice()"
             >
@@ -281,7 +281,7 @@
                 @for (member of keyChangedMembers(); track member.userId) {
                     <button
                         type="button"
-                        class="alarm-button"
+                        class="alarm-button sl-link"
                         (click)="reviewSafetyNumber(member.userId)"
                     >
                         Review {{ keyChangedMembers().length === 1 ? '' : member.name + "'s " }}safety number
@@ -291,7 +291,7 @@
                      re-run the roster check, since no send can while the composer is blocked. -->
                 <button
                     type="button"
-                    class="alarm-button"
+                    class="alarm-button sl-link"
                     [disabled]="rechecking()"
                     (click)="recheckKeys()"
                 >
@@ -374,6 +374,19 @@
         (scroll)="onScroll()"
         (mousedown)="onListPointerDown($event)"
     >
+        <!-- Floating day chip: a zero-height sticky row, so it rides the top edge of the list. The
+             in-flow rows already carry the same information for assistive tech. -->
+        <div
+            class="day-dock"
+            aria-hidden="true"
+        >
+            <span
+                class="day-chip"
+                [class.is-visible]="dayChipVisible()"
+                >{{ dayChipLabel() }}</span
+            >
+        </div>
+
         @if (loading() && conversation().length === 0) {
             <!-- Neutral shapes only: a skeleton must never look like decrypted text. -->
             <app-skeleton-region

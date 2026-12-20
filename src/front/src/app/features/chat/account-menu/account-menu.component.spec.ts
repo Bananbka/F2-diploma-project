@@ -62,8 +62,13 @@ describe('AccountMenuComponent', () => {
         open();
         item('Sign out').click();
         await fixture.whenStable();
-        expect(session.logout).toHaveBeenCalled();
+        expect(session.logout).toHaveBeenCalledWith();
         expect(router.navigate).toHaveBeenCalledWith(['/login']);
+    });
+
+    it('has no "forget this browser" box; that choice lives in Privacy', () => {
+        open();
+        expect(root.querySelector('input[type="checkbox"]')).toBeNull();
     });
 
     it('closes on an outside click', () => {

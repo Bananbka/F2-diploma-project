@@ -100,3 +100,28 @@ div.thumb {
         margin-top: 0;
     }
 }
+
+/* Same fixed height as the map it stands in for (the frame plus the thumbnail's own border), so loading it
+   never changes the message's size. */
+.placeholder {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.25rem;
+    height: calc(8.75rem + 2px);
+    padding: 0.75rem;
+    background: color-mix(in srgb, var(--bubble-fg, var(--foreground)) 6%, transparent);
+    text-align: center;
+}
+
+.placeholder-title {
+    font-size: 0.8125rem;
+    font-weight: 600;
+}
+
+.placeholder-sub {
+    color: var(--bubble-muted, var(--muted-foreground));
+    font-size: 0.6875rem;
+    line-height: 1.4;
+}

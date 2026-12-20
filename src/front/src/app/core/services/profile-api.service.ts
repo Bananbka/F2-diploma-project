@@ -47,11 +47,18 @@ export class ProfileApiService {
      * cannot express — hence `request`. Errors callers should expect: 401 `INVALID_PASSWORD`, and
      * 429 once the attempt limit is hit.
      */
-    deleteAccount(password: string): Observable<unknown> {
+    deleteAccount(password: string, deleteMessages = false): Observable<unknown> {
         return this.http
             .request<SuccessResponse<unknown>>('DELETE', `${this.configService.apiUrl}profile`, {
-                body: { password },
+                body: { password, delete_messages: deleteMessages },
             })
+            .pipe(map((r) => r.data));
+    }
+
+    /** Record acceptance of the terms for an account that registered before they existed. */
+    acceptTerms(version: string): Observable<unknown> {
+        return this.http
+            .post<SuccessResponse<unknown>>(`${this.configService.apiUrl}profile/terms`, { version })
             .pipe(map((r) => r.data));
     }
 

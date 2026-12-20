@@ -1,3 +1,5 @@
+@use 'ui';
+
 :host {
     display: inline-flex;
     flex-shrink: 0;
@@ -87,3 +89,4 @@
         height: 1rem;
     }
 }
+

@@ -2982,6 +2982,71 @@ describe('ChatStoreService', () => {
             expect(store.messages().some((m) => m.id === ID)).toBeFalse();
         });
 
+        describe('messages_purged', () => {
+            const A = '64b0000000000000000000a1';
+            const B = '64b0000000000000000000a2';
+            const C = '64b0000000000000000000a3';
+
+            beforeEach(async () => {
+                await settle();
+                messages.decrypt.and.callFake(async (_chat, raw) => {
+                    const id = (raw as { _id: string })._id;
+                    return { ...decrypted(id, 'ok'), senderId: id === B ? 'leaver' : 'peer' };
+                });
+                for (const id of [A, B, C]) {
+                    ws.messages.next({ event_type: 'new_message', chat_id: CHAT, payload: { _id: id } });
+                }
+                await store.whenIdle();
+                expect(store.messages().map((m) => m.id)).toEqual([A, B, C]);
+            });
+
+            it('removes every message that sender wrote from the open chat, and only those', async () => {
+                chatApi.getChats.calls.reset();
+                ws.messages.next({
+                    event_type: 'messages_purged',
+                    chat_id: CHAT,
+                    payload: { chat_id: CHAT, sender_id: 'leaver' },
+                });
+                await store.whenIdle();
+
+                expect(store.messages().map((m) => m.id)).toEqual([A, C]);
+            });
+
+            it('re-reads the chat list, because the preview and the unread count may have changed', async () => {
+                chatApi.getChats.calls.reset();
+                ws.messages.next({
+                    event_type: 'messages_purged',
+                    chat_id: CHAT,
+                    payload: { chat_id: CHAT, sender_id: 'leaver' },
+                });
+                await store.whenIdle();
+                await settle();
+
+                expect(chatApi.getChats).toHaveBeenCalled();
+            });
+
+            it('leaves an open chat alone when the purge was in a different chat, but still refreshes the list', async () => {
+                chatApi.getChats.calls.reset();
+                ws.messages.next({
+                    event_type: 'messages_purged',
+                    chat_id: 'some-other-chat',
+                    payload: { chat_id: 'some-other-chat', sender_id: 'leaver' },
+                });
+                await store.whenIdle();
+                await settle();
+
+                expect(store.messages().map((m) => m.id)).toEqual([A, B, C]);
+                expect(chatApi.getChats).toHaveBeenCalled();
+            });
+
+            it('ignores a frame without a sender id', async () => {
+                ws.messages.next({ event_type: 'messages_purged', chat_id: CHAT, payload: {} });
+                await store.whenIdle();
+
+                expect(store.messages().length).toBe(3);
+            });
+        });
+
         /**
          * M4: `message_edited` is only an event. What is on screen changes when the edit inside it
          * opened, and stays exactly as it was when it did not.

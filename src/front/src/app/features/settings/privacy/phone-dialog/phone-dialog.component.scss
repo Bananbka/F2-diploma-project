@@ -1,0 +1,13 @@
+@use 'ui';
+
+:host {
+    display: contents;
+}
+
+@include ui.dialog-kit(25rem);
+
+.form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9333rem;
+}

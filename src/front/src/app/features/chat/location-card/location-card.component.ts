@@ -1,6 +1,7 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 import { ExternalLink, LucideAngularModule, MapPin } from 'lucide-angular';
 
+import { MapPreferenceService } from '../../../core/maps/map-preference.service';
 import {
     formatCoordinates,
     googleMapsUrl,
@@ -21,6 +22,10 @@ import { LocationViewService } from '../location-view-dialog/location-view.servi
  * link goes to Google Maps and does so only when the user follows it. The coordinates are
  * range-checked again here even though the payload was validated on receipt.
  *
+ * Unless the user turned on "Load maps automatically" (Settings, Privacy & data), no tile is requested
+ * until the user taps the placeholder: a received location is someone else's message, and drawing it is a
+ * request for map tiles of that area. The choice is per message and per view; it is not remembered.
+ *
  * The thumbnail has a fixed height, so the card is the same size before, during and after loading.
  */
 @Component({
@@ -32,6 +37,11 @@ import { LocationViewService } from '../location-view-dialog/location-view.servi
 })
 export class LocationCardComponent {
     private readonly viewer = inject(LocationViewService);
+    private readonly preference = inject(MapPreferenceService);
+
+    /** The user tapped this card's placeholder. */
+    readonly tapped = signal(false);
+    readonly showMap = computed(() => this.preference.autoLoad() || this.tapped());
 
     readonly location = input.required<LocationPayload>();
     /** False during a bulk selection, where a click must pick the message rather than navigate away. */
@@ -72,6 +82,12 @@ export class LocationCardComponent {
 
     readonly pinIcon = MapPin;
     readonly externalIcon = ExternalLink;
+
+    loadMap(): void {
+        if (this.interactive()) {
+            this.tapped.set(true);
+        }
+    }
 
     expand(): void {
         if (this.interactive() && this.valid()) {

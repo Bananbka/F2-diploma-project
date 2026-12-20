@@ -8,3 +8,67 @@
     @include ui.auth-card;
     @include ui.auth-form;
 }
+
+// "Phone" with "optional" pushed to the right, as the design has it.
+.field label.with-note {
+    display: flex;
+    justify-content: space-between;
+}
+
+.note {
+    color: var(--placeholder);
+    font-weight: 400;
+    letter-spacing: 0;
+    text-transform: none;
+}
+
+.password-note {
+    margin: 1rem 0 0;
+    color: var(--muted-foreground);
+    font-size: 0.8333rem;
+    line-height: 1.55;
+}
+
+.consents {
+    display: flex;
+    flex-direction: column;
+    gap: 0.8rem;
+    margin-top: 1.25rem;
+}
+
+.consent {
+    display: flex;
+    gap: 0.8rem;
+    align-items: flex-start;
+    color: var(--foreground);
+    font-size: 0.9rem;
+    line-height: 1.5;
+    cursor: pointer;
+
+    input {
+        @include ui.checkbox(1.3333rem);
+    }
+}
+
+.consent-status {
+    margin: 0.75rem 0 0;
+    color: var(--muted-foreground);
+    font-size: 0.8333rem;
+    text-align: center;
+}
+
+.legal-note {
+    margin: 1.25rem 0 0;
+    color: var(--placeholder);
+    font-size: 0.8rem;
+    line-height: 1.6;
+    text-align: center;
+}
+
+.legal-links {
+    display: flex;
+    justify-content: center;
+    gap: 1.2rem;
+    margin-top: 0.75rem;
+    font-size: 0.8rem;
+}

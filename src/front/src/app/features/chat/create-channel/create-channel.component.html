@@ -89,73 +89,10 @@
 
             <p class="section">Subscribers</p>
 
-            <div class="search">
-                <lucide-icon [img]="searchIcon" />
-                <input
-                    type="search"
-                    placeholder="Search people by username…"
-                    aria-label="Search people"
-                    [value]="query()"
-                    (input)="onQuery($any($event.target).value)"
-                />
-            </div>
-
-            @if (selected().length > 0) {
-                <ul class="chips">
-                    @for (person of selected(); track person.id) {
-                        <li>
-                            <button
-                                type="button"
-                                class="chip"
-                                (click)="toggle(person)"
-                            >
-                                {{ person.full_name }}
-                                <span aria-hidden="true">×</span>
-                                <span class="sr-only">Remove</span>
-                            </button>
-                        </li>
-                    }
-                </ul>
-            }
-
-            <div class="people">
-                @if (searching()) {
-                    <p class="muted">Searching…</p>
-                } @else if (results().length === 0 && query().trim().length >= 2) {
-                    <p class="muted">Nobody matches “{{ query() }}”.</p>
-                } @else if (results().length === 0) {
-                    <p class="muted">Optional — you can add subscribers later.</p>
-                }
-
-                @for (person of results(); track person.id) {
-                    <button
-                        type="button"
-                        class="person"
-                        [class.is-selected]="isSelected(person)"
-                        (click)="toggle(person)"
-                    >
-                        <app-avatar
-                            [decorative]="true"
-                            size="sm"
-                            [name]="person.full_name"
-                            [seed]="person.id"
-                            [imageUrl]="person.avatar_url"
-                        />
-                        <span class="person-text">
-                            <span class="person-name">{{ person.full_name }}</span>
-                            <span class="person-username">&#64;{{ person.username }}</span>
-                        </span>
-                        <span
-                            class="tick"
-                            [class.is-on]="isSelected(person)"
-                        >
-                            @if (isSelected(person)) {
-                                <lucide-icon [img]="checkIcon" />
-                            }
-                        </span>
-                    </button>
-                }
-            </div>
+            <app-people-picker
+                idleHint="Optional — you can add subscribers later."
+                [(selected)]="selected"
+            />
 
             @if (error()) {
                 <p

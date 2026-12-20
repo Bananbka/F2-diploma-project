@@ -74,6 +74,8 @@ describe('NavigationRailComponent avatar', () => {
         session = TestBed.inject(SessionService);
         fixture = TestBed.createComponent(NavigationRailComponent);
         fixture.componentRef.setInput('view', 'all');
+        // The test window's width is arbitrary; layouts are chosen per spec.
+        fixture.componentInstance.narrow.set(false);
     });
 
     it('shows the avatar from a profile loaded from the API (avatar_url)', async () => {
@@ -325,6 +327,33 @@ describe('NavigationRailComponent avatar', () => {
             button.click();
 
             expect(settings.activeTab()).toBe('profile');
+        });
+
+        const menuItems = () => [...root().querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+        const openMenu = () => {
+            root().querySelector<HTMLButtonElement>('.account-trigger')!.click();
+            fixture.detectChanges();
+        };
+
+        it('on desktop keeps the standalone gear and has no Settings item in the account menu', () => {
+            openMenu();
+            expect(root().querySelector('button[title="Settings"]')).not.toBeNull();
+            expect(menuItems().some((b) => b.textContent!.trim() === 'Settings')).toBeFalse();
+        });
+
+        it('on mobile moves Settings into the account menu and hides the gear', () => {
+            fixture.componentInstance.narrow.set(true);
+            fixture.detectChanges();
+            expect(root().querySelector('button[title="Settings"]')).toBeNull();
+
+            openMenu();
+            const item = menuItems().find((b) => b.textContent!.trim() === 'Settings')!;
+            expect(item).toBeDefined();
+            item.click();
+
+            expect(settings.activeTab()).toBe('profile');
+            fixture.detectChanges();
+            expect(root().querySelector('[role="menu"]')).toBeNull();
         });
 
         it('opens Profile and Security from the account menu', () => {

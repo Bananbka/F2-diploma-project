@@ -460,8 +460,8 @@ export const HELP_ARTICLES: readonly HelpArticle[] = [
                 type: 'list',
                 items: [
                     'Visible to anyone who can find you: full name, username, bio and avatar.',
-                    'Not shown to other people: your email address and phone number. Someone who already knows your phone number can find your account with it.',
-                    'People who share a chat with you can see when you are online or typing, and how far you have read (read receipts). These cannot be turned off.',
+                    'Not shown to other people: your email address and phone number. Someone who knows your exact phone number can find your account with it only if you turn on "Find me by phone number" (off by default).',
+                    'People who share a chat with you can see when you are online or typing, and how far you have read (read receipts). You can turn each off under Settings, Privacy & data; if you do, you stop seeing it for other people too.',
                     'Message content in private chats and groups is end-to-end encrypted; the server stores ciphertext only.',
                     'The server does see metadata: your chats, contacts and folders, when you send, message sizes, attachment names, sizes and types, your device ids, how far you have read, when you are online or typing, and your IP address, which a security log keeps for a year.',
                 ],
@@ -510,19 +510,19 @@ export const HELP_ARTICLES: readonly HelpArticle[] = [
     {
         slug: 'delete-account',
         title: 'Deleting your account',
-        summary: "Erases your profile and signs you out everywhere. What you sent stays in other people's chats.",
+        summary: 'Erases your profile and signs you out everywhere. You choose whether your messages stay or go.',
         category: 'account',
         blocks: [
             {
                 type: 'paragraph',
-                text: 'Delete account is under Settings, Privacy & data. You must enter your password to confirm, and it cannot be undone.',
+                text: 'Delete account is under Settings, Privacy & data. You must enter your password to confirm, and it cannot be undone. You can download a copy of your data first.',
             },
             { type: 'heading', text: 'What happens' },
             {
                 type: 'list',
                 items: [
                     'Your name, username, email, phone number, bio and avatar are erased, and you are signed out of every device.',
-                    'Messages you sent stay in other people\'s chats, still readable to them, and show "Deleted user" as the author. They are not removed, because they belong to those conversations too.',
+                    'You choose what happens to your messages. "Keep them": they stay in other people\'s chats, still readable to them, and show "Deleted user" as the author. "Delete all my messages": the server removes everything you sent, with its attachments, in every chat. This runs in the background and can take a little while.',
                     'Private chats with you become read-only for the other person.',
                     'Groups you own pass to their longest-standing admin, otherwise to their oldest member. A group with nobody else in it is deleted.',
                     'Your contacts, folders and sticker packs are deleted. Every encrypted chat you were in starts a new epoch.',

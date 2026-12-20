@@ -1,0 +1,96 @@
+<app-legal-shell page="terms">
+    <div class="stack">
+        <div class="intro">
+            <h1>Terms of Use</h1>
+            <p class="meta">Version {{ version }} · in effect from {{ effective }}</p>
+            <p class="lead">
+                These are the rules for using Mess&amp;Gags. They are short because the service is simple: you get an
+                account, you send messages, and you are responsible for what you send. How we handle your data is
+                described separately in the <a routerLink="/privacy">Privacy Notice</a>.
+            </p>
+        </div>
+
+        <section data-section id="provider">
+            <h2>Who provides the service</h2>
+            <p>
+                The service is provided by <span class="placeholder">[NAME]</span>
+                (<span class="placeholder">[CONTACT EMAIL]</span>). By creating an account you agree to these terms.
+            </p>
+        </section>
+
+        <section data-section id="who-can-use">
+            <h2>Who can use it</h2>
+            <ul class="plain-list">
+                <li>You must be at least {{ minimumAge }} years old. You confirm this when you register.</li>
+                <li>Give true information when you register, and keep your email address one you can read.</li>
+                <li>One account is for one person. Do not use someone else's account or pretend to be someone else.</li>
+            </ul>
+        </section>
+
+        <section data-section id="account-keys">
+            <h2>Your account and your keys</h2>
+            <ul class="plain-list">
+                <li>Keep your password to yourself. You are responsible for what happens under your account.</li>
+                <li>
+                    Your password also protects your encryption keys. If you forget it, we cannot recover your old
+                    messages: resetting the password creates new keys and the old messages stay unreadable.
+                </li>
+                <li>You can see your devices and remove one you no longer use under Settings, Security.</li>
+            </ul>
+        </section>
+
+        <section data-section id="prohibited">
+            <h2>What you may not do</h2>
+            <ul class="plain-list">
+                <li>Break the law, or use the service to harass, threaten or defraud anyone.</li>
+                <li>Send malware, or try to disrupt the service or get into accounts and data that are not yours.</li>
+                <li>Collect other people's details in bulk, or send unwanted messages in bulk.</li>
+                <li>Try to get around the limits the service puts in place to protect itself and other people.</li>
+            </ul>
+        </section>
+
+        <section data-section id="messages">
+            <h2>Your messages</h2>
+            <p>
+                What you write is yours. Messages in private chats and groups are encrypted on your device, and we
+                cannot read them. That means we cannot check them either: we do not moderate encrypted chats, and
+                you are responsible for what you send. Channel posts are signed but not encrypted, and the server can
+                read them. You can block a person at any time, so they cannot start a private chat with you.
+            </p>
+        </section>
+
+        <section data-section id="ending">
+            <h2>Ending your use</h2>
+            <p>
+                You can delete your account at any time under Settings, Privacy &amp; data, and you choose whether your
+                messages are deleted with it. We may suspend or close an account that breaks these terms or puts other
+                people or the service at risk. Deleting an account cannot be undone.
+            </p>
+        </section>
+
+        <section data-section id="as-is">
+            <h2>The service as it is</h2>
+            <p>
+                We work to keep the service running and your data safe, but we cannot promise it will always be
+                available or free of errors, and we are not liable for losses we could not reasonably prevent. Nothing in
+                these terms limits rights you have by law.
+            </p>
+        </section>
+
+        <section data-section id="changes">
+            <h2>Changes to these terms</h2>
+            <p>
+                When these terms change, the version number changes and you are asked to accept the new version. If
+                you do not accept it, you can delete your account.
+            </p>
+        </section>
+
+        <section class="contact" data-section id="law">
+            <h2>Governing law and contact</h2>
+            <p>
+                These terms are governed by the law of <span class="placeholder">[GOVERNING LAW / COUNTRY]</span>.
+                Questions about them: <span class="placeholder">[CONTACT EMAIL]</span>.
+            </p>
+        </section>
+    </div>
+</app-legal-shell>

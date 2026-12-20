@@ -7,7 +7,6 @@
 .dialog {
     @include ui.modal-card(30rem);
     @include ui.screen-page(true);
-    @include ui.people-picker;
 
     /* The card is a flex column; the form scrolls inside it, the header stays put. */
     display: flex;

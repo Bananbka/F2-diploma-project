@@ -11,7 +11,12 @@ export interface RegisterRequest {
     username: string;
     password: string;
     email: string;
-    phone_number: string;
+    /** Optional; null when the user gave none. */
+    phone_number: string | null;
+    /** Must be true: the user confirmed they are at least 16. */
+    confirm_age: boolean;
+    /** The terms version the user accepted; the server refuses anything but its own. */
+    accepted_terms_version: string;
     /** Legacy RSA fields, still required by the backend schema during the transition. */
     public_key: string;
     encrypted_private_key: string;

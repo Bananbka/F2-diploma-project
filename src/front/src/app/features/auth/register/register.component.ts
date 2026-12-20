@@ -1,9 +1,11 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { AbstractControl, FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
-import { Eye, EyeOff, LucideAngularModule, ShieldCheck } from 'lucide-angular';
+import { Eye, EyeOff, LucideAngularModule } from 'lucide-angular';
 
+import { MINIMUM_AGE } from '../../../core/legal/legal-version';
 import { SessionService } from '../../../core/services/session.service';
+import { formSnapshot } from '../../../shared/forms/form-signal';
 import { applyServerErrors, errorTextFor } from '../../../shared/forms/server-errors';
 import { BrandMarkComponent } from '../../../shared/ui/brand-mark/brand-mark.component';
 
@@ -23,7 +25,6 @@ const MESSAGES: Record<string, Partial<Record<string, string>>> = {
         email: 'That does not look like an email address.',
     },
     phoneNumber: {
-        required: 'Enter your phone number.',
         pattern: 'Start with + and the country code, e.g. +380501234567.',
     },
     password: {
@@ -49,9 +50,14 @@ export class RegisterComponent {
     readonly submitting = signal(false);
     readonly error = signal<string | null>(null);
 
+    readonly minimumAge = MINIMUM_AGE;
+
     /**
-     * Full name and phone number are not in the design, but `POST /auth/register` requires both —
-     * the phone number is parsed by libphonenumber server-side, so it cannot be defaulted.
+     * The phone number is optional: it exists only so people who already know it can find the account,
+     * and everything works without it. An empty value is not sent.
+     *
+     * The age and terms boxes are real form controls, so the form stays invalid until both are ticked and
+     * the server's own checks are the second line, not the first.
      *
      * The pattern here only checks the shape. Whether a number actually exists in its country is a
      * question the client cannot answer, so that verdict comes back from the server and is attached
@@ -61,13 +67,19 @@ export class RegisterComponent {
         fullName: ['', [Validators.required, Validators.maxLength(30)]],
         username: ['', [Validators.required, Validators.minLength(6), Validators.pattern(/^[a-zA-Z][a-zA-Z0-9_]*$/)]],
         email: ['', [Validators.required, Validators.email]],
-        phoneNumber: ['', [Validators.required, Validators.pattern(/^\+[1-9]\d{7,14}$/)]],
+        phoneNumber: ['', [Validators.pattern(/^\+[1-9]\d{7,14}$/)]],
         password: ['', [Validators.required, Validators.minLength(12), Validators.maxLength(72)]],
+        confirmAge: [false, Validators.requiredTrue],
+        acceptedTerms: [false, Validators.requiredTrue],
     });
+
+    private readonly snapshot = formSnapshot(this.form);
+
+    /** Both boxes ticked: what the button and the status line under it follow. */
+    readonly consentGiven = computed(() => this.snapshot().value.confirmAge && this.snapshot().value.acceptedTerms);
 
     readonly eyeIcon = Eye;
     readonly eyeOffIcon = EyeOff;
-    readonly shieldCheckIcon = ShieldCheck;
 
     /** The message under a field, whether it came from a local validator or from the server. */
     messageFor(name: keyof typeof this.form.controls): string | null {

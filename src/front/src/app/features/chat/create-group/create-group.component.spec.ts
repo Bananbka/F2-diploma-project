@@ -39,7 +39,7 @@ describe('CreateGroupComponent', () => {
         expect(submit.disabled).toBeTrue();
         expect(host.querySelector('.hint')?.textContent).toContain('member');
 
-        fixture.componentInstance.toggle({ id: 'u1', full_name: 'Ann', username: 'ann', avatar_url: null } as never);
+        fixture.componentInstance.selected.set([{ id: 'u1', full_name: 'Ann', username: 'ann', avatar_url: null } as never]);
         fixture.detectChanges();
         expect(submit.disabled).toBeFalse();
         expect(host.querySelector('.hint')).toBeNull();

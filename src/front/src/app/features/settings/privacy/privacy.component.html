@@ -1,117 +1,350 @@
-<section class="group">
-    <p class="section">What others can see</p>
-    <p class="lead">
-        Your name, username, bio and avatar are public; your email and phone are not. Messages in private chats and
-        groups are end-to-end encrypted. Channels are the exception: their posts are signed, not encrypted.
-        <app-help-tip key="privacyOverview" />
+@if (loadFailed()) {
+    <p
+        class="muted"
+        role="alert"
+    >
+        Could not load your privacy settings. The switches below may not reflect what is saved.
     </p>
-</section>
+}
 
-<section class="group">
-    <p class="section">Danger zone</p>
-    <button
-        #deleteTrigger
-        type="button"
-        class="tile is-danger"
-        (click)="openDelete()"
-    >
-        <span class="tile-icon">
-            <lucide-icon [img]="deleteIcon" />
-        </span>
-        <span class="tile-text">
-            <span class="tile-title">Delete account</span>
-            <span class="tile-sub">Permanently erase your profile and sign out everywhere. This cannot be undone.</span>
-        </span>
-    </button>
-</section>
-
-@if (deleteOpen()) {
-    <div
-        class="dialog-backdrop"
-        (click)="closeDelete()"
-    ></div>
-    <div
-        class="dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="delete-title"
-        (keydown)="onDialogKeydown($event)"
-    >
-        <form (ngSubmit)="confirmDelete()">
-            <h3
-                id="delete-title"
-                class="dialog-title"
-            >
-                Delete your account?
-            </h3>
-
-            <div class="warning">
-                <lucide-icon [img]="warnIcon" />
-                <div>
-                    <p class="warning-title">
-                        This is permanent and cannot be undone
-                        <app-help-tip key="deleteAccount" />
-                    </p>
-                    <ul class="warning-list">
-                        <li>Your name, username, email, phone number, bio and avatar are erased.</li>
-                        <li>Every device is revoked and you are signed out everywhere.</li>
-                        <li>
-                            Messages you sent stay in other people's chats, still readable to them, and are shown as
-                            "Deleted user". They are not removed.
-                        </li>
-                        <li>Private chats with you become read-only for the other person.</li>
-                        <li>
-                            Groups you own pass to their longest-standing admin, or otherwise their oldest member. A
-                            group with no one else in it is deleted.
-                        </li>
-                        <li>Your contacts, folders and sticker packs are deleted.</li>
-                    </ul>
-                </div>
-            </div>
-
-            <div class="field">
-                <label
-                    for="deletePassword"
-                    class="required"
-                    >Enter your password to confirm</label
-                >
-                <input
-                    #passwordInput
-                    id="deletePassword"
-                    aria-required="true"
-                    type="password"
-                    autocomplete="current-password"
-                    [formControl]="deletePassword"
-                    [attr.aria-invalid]="deletePassword.touched && deletePassword.invalid"
-                />
-            </div>
-
-            @if (deleteError()) {
-                <p
-                    class="error"
-                    role="alert"
-                >
-                    {{ deleteError() }}
-                </p>
-            }
-
-            <div class="dialog-actions">
+@if (needsTerms()) {
+    <section class="group">
+        <div class="panel">
+            <div class="row">
+                <span class="row-text">
+                    <span class="row-title">Review the Privacy Notice and Terms of Use</span>
+                    <span class="row-sub">
+                        This account has no acceptance on file for version {{ legalVersion }}. Read the
+                        <a
+                            routerLink="/privacy"
+                            target="_blank"
+                            >Privacy Notice</a
+                        >
+                        and the
+                        <a
+                            routerLink="/terms"
+                            target="_blank"
+                            >Terms of Use</a
+                        >, then accept.
+                    </span>
+                    @if (termsError()) {
+                        <span
+                            class="row-sub is-error"
+                            role="alert"
+                            >{{ termsError() }}</span
+                        >
+                    }
+                </span>
                 <button
                     type="button"
-                    class="dialog-cancel"
-                    [disabled]="deleting()"
-                    (click)="closeDelete()"
+                    class="row-btn"
+                    [disabled]="acceptingTerms()"
+                    (click)="termsDismissed.set(true)"
                 >
-                    Cancel
+                    Not now
                 </button>
                 <button
-                    type="submit"
-                    class="dialog-confirm"
-                    [disabled]="deleting() || deletePassword.invalid"
+                    type="button"
+                    class="row-btn is-primary"
+                    [disabled]="acceptingTerms()"
+                    (click)="acceptTerms()"
                 >
-                    {{ deleting() ? 'Deleting…' : 'Delete my account' }}
+                    {{ acceptingTerms() ? 'Saving…' : 'Accept' }}
                 </button>
             </div>
-        </form>
+        </div>
+    </section>
+}
+
+<section class="group">
+    <h3 class="section">Your data</h3>
+    <p class="note">You can get a copy of your data and see how it is used.</p>
+    <div class="panel">
+        <div class="row">
+            <span class="row-icon"><lucide-icon [img]="downloadIcon" /></span>
+            <span class="row-text">
+                <span class="row-title">Download my data</span>
+                <span class="row-sub">
+                    Profile, contacts, folders, devices, chats and sign-in history in one archive. Messages are
+                    decrypted on this device.
+                </span>
+            </span>
+            <button
+                type="button"
+                class="row-btn"
+                (click)="open('export', $event)"
+            >
+                Download
+            </button>
+        </div>
+        <div class="row">
+            <span class="row-icon"><lucide-icon [img]="documentIcon" /></span>
+            <span class="row-text">
+                <span class="row-title">Privacy notice</span>
+                <span class="row-sub">
+                    Version {{ legalVersion }}, {{ legalDate }}.
+                    @if (acceptedLabel(); as accepted) {
+                        You accepted it on {{ accepted | date: 'd MMM y' }}.
+                    } @else {
+                        You have not accepted it yet.
+                    }
+                </span>
+            </span>
+            <a
+                class="row-btn"
+                routerLink="/privacy"
+                target="_blank"
+                >Open</a
+            >
+        </div>
+        <div class="row">
+            <span class="row-icon"><lucide-icon [img]="documentIcon" /></span>
+            <span class="row-text">
+                <span class="row-title">Terms of Use</span>
+                <span class="row-sub">Version {{ legalVersion }}, {{ legalDate }}.</span>
+            </span>
+            <a
+                class="row-btn"
+                routerLink="/terms"
+                target="_blank"
+                >Open</a
+            >
+        </div>
     </div>
+</section>
+
+<section class="group">
+    <h3 class="section">What others can see</h3>
+    <p class="note">If you turn one off, you also stop seeing it for other people.</p>
+    <div class="panel">
+        @for (row of visibility; track row.key) {
+            <div class="row">
+                <span class="row-icon"><lucide-icon [img]="row.icon" /></span>
+                <span
+                    class="row-text"
+                    [id]="'sw-' + row.key"
+                >
+                    <span class="row-title">{{ row.title }}</span>
+                    <span class="row-sub">{{ row.sub }}</span>
+                </span>
+                <button
+                    type="button"
+                    role="switch"
+                    class="switch"
+                    [attr.aria-checked]="isOn(row.key)"
+                    [attr.aria-labelledby]="'sw-' + row.key"
+                    [disabled]="!settings() || isBusy(row.key)"
+                    (click)="toggle(row.key)"
+                ></button>
+            </div>
+        }
+    </div>
+</section>
+
+<section class="group">
+    <h3 class="section">Who can find you</h3>
+    <p class="note">Your username is always searchable, from 3 characters. Phone lookup needs the full number.</p>
+    <div class="panel">
+        @for (row of discovery; track row.key) {
+            <div class="row">
+                <span class="row-icon"><lucide-icon [img]="row.icon" /></span>
+                <span
+                    class="row-text"
+                    [id]="'sw-' + row.key"
+                >
+                    <span class="row-title">{{ row.title }}</span>
+                    <span class="row-sub">{{ row.sub }}</span>
+                </span>
+                <button
+                    type="button"
+                    role="switch"
+                    class="switch"
+                    [attr.aria-checked]="isOn(row.key)"
+                    [attr.aria-labelledby]="'sw-' + row.key"
+                    [disabled]="!settings() || isBusy(row.key)"
+                    (click)="toggle(row.key)"
+                ></button>
+            </div>
+        }
+    </div>
+    @if (actionError()) {
+        <p
+            class="error"
+            role="alert"
+        >
+            {{ actionError() }}
+        </p>
+    }
+</section>
+
+<section class="group">
+    <h3 class="section">Contact details</h3>
+    <div class="panel">
+        <div class="row">
+            <span class="row-icon"><lucide-icon [img]="mailIcon" /></span>
+            <span class="row-text">
+                <span class="row-title">Email</span>
+                <span class="row-sub">{{ maskedEmail() }} · verified</span>
+            </span>
+            <button
+                type="button"
+                class="row-btn"
+                (click)="open('email', $event)"
+            >
+                Change
+            </button>
+        </div>
+        <div class="row">
+            <span class="row-icon"><lucide-icon [img]="phoneIcon" /></span>
+            <span class="row-text">
+                <span class="row-title">Phone</span>
+                <span class="row-sub">
+                    @if (user()?.phone_number; as phone) {
+                        {{ phone }}
+                    } @else {
+                        Optional. Not set.
+                    }
+                </span>
+            </span>
+            <button
+                type="button"
+                class="row-btn"
+                (click)="open('phone', $event)"
+            >
+                {{ user()?.phone_number ? 'Change' : 'Add' }}
+            </button>
+        </div>
+    </div>
+</section>
+
+<section class="group">
+    <h3 class="section">Maps</h3>
+    <div class="panel">
+        <div class="row">
+            <span class="row-icon"><lucide-icon [img]="pinIcon" /></span>
+            <span
+                class="row-text"
+                id="sw-maps"
+            >
+                <span class="row-title">Load maps automatically</span>
+                <span class="row-sub">
+                    Off: a map appears after you tap it. OpenStreetMap sees the area, never your address.
+                </span>
+            </span>
+            <button
+                type="button"
+                role="switch"
+                class="switch"
+                aria-labelledby="sw-maps"
+                [attr.aria-checked]="mapsAuto()"
+                (click)="toggleMaps()"
+            ></button>
+        </div>
+    </div>
+</section>
+
+<section class="group">
+    <h3 class="section">Blocked</h3>
+    <p class="note">People you block cannot start a private chat with you or see when you are online.</p>
+    <div class="panel">
+        @for (person of blocked(); track person.id) {
+            <div class="row">
+                <app-avatar
+                    size="sm"
+                    [decorative]="true"
+                    [name]="person.full_name"
+                    [seed]="person.id"
+                    [imageUrl]="person.avatar_url"
+                />
+                <span class="row-text">
+                    <span class="row-title">{{ person.full_name }}</span>
+                    <span class="row-sub">&#64;{{ person.username }}</span>
+                </span>
+                <button
+                    type="button"
+                    class="row-btn"
+                    [disabled]="isBusy(person.id)"
+                    (click)="unblock(person)"
+                >
+                    Unblock
+                </button>
+            </div>
+        } @empty {
+            <div class="row">
+                <span class="row-icon"><lucide-icon [img]="banIcon" /></span>
+                <span class="row-text">
+                    <span class="row-title">{{ loading() ? 'Loading…' : 'No one is blocked' }}</span>
+                    @if (!loading()) {
+                        <span class="row-sub">You can block someone from their profile in a private chat.</span>
+                    }
+                </span>
+            </div>
+        }
+    </div>
+</section>
+
+<section class="group">
+    <h3 class="section">This browser</h3>
+    <p class="note">
+        Confirmed safety numbers and your chat map are kept on this device. Clear them on a shared computer.
+    </p>
+    <div class="panel">
+        <div class="row">
+            <span class="row-icon"><lucide-icon [img]="monitorIcon" /></span>
+            <span class="row-text">
+                <span class="row-title">Forget this browser</span>
+                <span class="row-sub">Removes saved safety numbers. You will need to confirm them again.</span>
+            </span>
+            <button
+                type="button"
+                class="row-btn"
+                (click)="forgetBrowser()"
+            >
+                Forget
+            </button>
+        </div>
+    </div>
+</section>
+
+<section class="group">
+    <h3 class="section">Danger zone</h3>
+    <div class="panel">
+        <div class="row">
+            <span class="row-icon is-danger"><lucide-icon [img]="trashIcon" /></span>
+            <span class="row-text">
+                <span class="row-title">Delete account</span>
+                <span class="row-sub">
+                    Permanently erase your profile. You choose what happens to your messages.
+                </span>
+            </span>
+            <button
+                type="button"
+                class="row-btn is-danger"
+                (click)="open('delete', $event)"
+            >
+                Delete
+            </button>
+        </div>
+    </div>
+</section>
+
+@switch (dialog()) {
+    @case ('export') {
+        <app-data-export-dialog (closed)="closeDialog()" />
+    }
+    @case ('email') {
+        <app-email-change-dialog (closed)="closeDialog()" />
+    }
+    @case ('phone') {
+        <app-phone-dialog
+            [current]="user()?.phone_number ?? null"
+            (closed)="closeDialog()"
+        />
+    }
+    @case ('delete') {
+        <app-delete-account-dialog
+            (closed)="closeDialog()"
+            (exportRequested)="switchTo('export')"
+        />
+    }
 }

@@ -1,0 +1,100 @@
+<div
+    class="backdrop"
+    (click)="close()"
+></div>
+<div
+    class="dialog"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="phone-title"
+    (keydown)="onKeydown($event)"
+>
+    <form
+        class="form"
+        (ngSubmit)="save()"
+    >
+        <h3
+            id="phone-title"
+            class="title"
+        >
+            {{ current() ? 'Change phone number' : 'Add phone number' }}
+        </h3>
+
+        @if (current()) {
+            <p class="text">Current number: {{ current() }}</p>
+        }
+
+        <div class="field">
+            <label for="phoneNumber">{{ current() ? 'New phone number' : 'Phone number' }}</label>
+            <input
+                #phoneInput
+                id="phoneNumber"
+                type="tel"
+                autocomplete="tel"
+                placeholder="+380…"
+                [formControl]="phone"
+                [attr.aria-invalid]="phone.touched && phone.invalid"
+                [attr.aria-describedby]="phone.touched && phone.invalid ? 'phone-format' : null"
+            />
+            @if (phone.touched && phone.invalid) {
+                <p
+                    id="phone-format"
+                    class="text"
+                >
+                    Start with + and the country code, e.g. +380501234567.
+                </p>
+            }
+        </div>
+        <div class="field">
+            <label for="phonePassword">Current password</label>
+            <input
+                id="phonePassword"
+                type="password"
+                autocomplete="current-password"
+                [formControl]="password"
+                [attr.aria-invalid]="password.touched && password.invalid"
+            />
+        </div>
+
+        <p class="text">
+            Only used so people who know your number can find you, and only if you turn that on under Who can find you.
+        </p>
+
+        @if (error()) {
+            <p
+                class="error"
+                role="alert"
+            >
+                {{ error() }}
+            </p>
+        }
+
+        <div class="actions">
+            <button
+                type="button"
+                class="btn"
+                [disabled]="busy()"
+                (click)="close()"
+            >
+                Cancel
+            </button>
+            @if (current()) {
+                <button
+                    type="button"
+                    class="btn is-danger"
+                    [disabled]="busy()"
+                    (click)="remove()"
+                >
+                    Remove number
+                </button>
+            }
+            <button
+                type="submit"
+                class="btn is-primary"
+                [disabled]="busy() || phone.invalid || password.invalid"
+            >
+                {{ busy() ? 'Saving…' : 'Save' }}
+            </button>
+        </div>
+    </form>
+</div>

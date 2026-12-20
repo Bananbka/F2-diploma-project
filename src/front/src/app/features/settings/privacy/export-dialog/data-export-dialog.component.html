@@ -1,0 +1,168 @@
+<div
+    class="backdrop"
+    (click)="onBackdrop()"
+></div>
+<div
+    class="dialog"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="export-title"
+    (keydown)="onKeydown($event)"
+>
+    @switch (phase()) {
+        @case ('confirm') {
+            <form
+                class="form"
+                (ngSubmit)="prepare()"
+            >
+                <span class="step">Step 1 of 3 · Confirm</span>
+                <h3
+                    id="export-title"
+                    class="title"
+                >
+                    Download my data
+                </h3>
+                <ul class="contents">
+                    @for (item of contents; track item) {
+                        <li>{{ item }}</li>
+                    }
+                </ul>
+                <p class="text">
+                    Messages are decrypted on this device, so they are readable in the archive. Keep the file somewhere
+                    safe.
+                </p>
+                <div class="field">
+                    <label for="exportPassword">Enter your password to confirm</label>
+                    <input
+                        #passwordInput
+                        id="exportPassword"
+                        type="password"
+                        autocomplete="current-password"
+                        [formControl]="password"
+                        [attr.aria-invalid]="password.touched && password.invalid"
+                    />
+                </div>
+                @if (error()) {
+                    <p
+                        class="error"
+                        role="alert"
+                    >
+                        {{ error() }}
+                    </p>
+                }
+                <div class="actions">
+                    <button
+                        type="button"
+                        class="btn"
+                        (click)="close()"
+                    >
+                        Cancel
+                    </button>
+                    <button
+                        type="submit"
+                        class="btn is-primary"
+                        [disabled]="password.invalid"
+                    >
+                        Prepare archive
+                    </button>
+                </div>
+            </form>
+        }
+        @case ('working') {
+            <span class="step">Step 2 of 3 · Preparing</span>
+            <h3
+                id="export-title"
+                class="title"
+            >
+                Preparing your archive…
+            </h3>
+            <div
+                class="bar"
+                role="progressbar"
+                aria-label="Archive progress"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                [attr.aria-valuenow]="percent()"
+            >
+                <div
+                    class="bar-fill"
+                    [style.width.%]="percent()"
+                ></div>
+            </div>
+            <ul class="stages">
+                @for (row of stages(); track row.label) {
+                    <li [class]="'stage is-' + row.mark">
+                        <span
+                            class="mark"
+                            aria-hidden="true"
+                            >{{ row.mark === 'done' ? '✓' : row.mark === 'current' ? '…' : '○' }}</span
+                        >
+                        <span class="stage-label">{{ row.label }}</span>
+                        <span class="stage-note">{{ row.note }}</span>
+                    </li>
+                }
+            </ul>
+            <p
+                class="text"
+                role="status"
+            >
+                Decrypting takes a while when you have many chats. Keep this tab open until it finishes.
+            </p>
+            <div class="actions">
+                <button
+                    type="button"
+                    class="btn"
+                    (click)="close()"
+                >
+                    Cancel
+                </button>
+            </div>
+        }
+        @case ('done') {
+            @if (result(); as r) {
+                <span class="step">Step 3 of 3 · Ready</span>
+                <h3
+                    id="export-title"
+                    class="title"
+                >
+                    Your archive is ready
+                </h3>
+                <div class="file">
+                    <span class="file-icon">
+                        <lucide-icon [img]="fileIcon" />
+                    </span>
+                    <span class="file-text">
+                        <span class="file-name">{{ r.fileName }}</span>
+                        <span class="file-meta">
+                            {{ sizeLabel() }} · {{ r.chatCount }} {{ r.chatCount === 1 ? 'chat' : 'chats' }} ·
+                            {{ r.messageCount }} {{ r.messageCount === 1 ? 'message' : 'messages' }}
+                        </span>
+                    </span>
+                </div>
+                <p class="text">
+                    The archive was built on this device: the server sent your account data, and your messages were
+                    decrypted here and not uploaded anywhere.
+                    @for (note of caveats(); track note) {
+                        {{ ' ' + note }}
+                    }
+                </p>
+                <div class="actions">
+                    <button
+                        type="button"
+                        class="btn"
+                        (click)="close()"
+                    >
+                        Close
+                    </button>
+                    <button
+                        type="button"
+                        class="btn is-primary"
+                        (click)="save()"
+                    >
+                        Save file
+                    </button>
+                </div>
+            }
+        }
+    }
+</div>

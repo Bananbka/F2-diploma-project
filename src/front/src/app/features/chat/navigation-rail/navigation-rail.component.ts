@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, input, output, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import {
     EyeOff,
@@ -32,6 +32,8 @@ import { chatsInFolder, ChatViewKey, folderKey, inSystemView, unreadTotal } from
 import { canHideView, DEFAULT_VIEWS, DefaultView } from '../default-views';
 import { FolderDialogService } from '../folder-dialog.service';
 import { folderIconFor } from '../folder-icons';
+
+const NARROW_QUERY = '(width < 48rem)';
 
 export interface RailItem {
     key: ChatViewKey;
@@ -78,6 +80,9 @@ export class NavigationRailComponent {
 
     readonly menuOpen = signal(false);
 
+    /** The bottom-bar layout (same breakpoint as the stylesheet): Settings then lives in the account menu. */
+    readonly narrow = signal(window.matchMedia(NARROW_QUERY).matches);
+
     readonly user = this.session.user;
     /** Archived chats are out of every view, so out of every view's badge too (the Archived row counts them). */
     readonly chats = computed(() => this.chatStore.chats().filter((c) => c.is_archived !== true));
@@ -117,6 +122,10 @@ export class NavigationRailComponent {
 
     constructor() {
         void this.folderStore.load();
+        const media = window.matchMedia(NARROW_QUERY);
+        const onChange = (event: MediaQueryListEvent) => this.narrow.set(event.matches);
+        media.addEventListener('change', onChange);
+        inject(DestroyRef).onDestroy(() => media.removeEventListener('change', onChange));
     }
 
     select(key: ChatViewKey): void {

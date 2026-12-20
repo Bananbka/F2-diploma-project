@@ -12,9 +12,10 @@ import { DirectoryService } from '../../../core/services/directory.service';
 import { DecryptedMessage } from '../../../core/services/message.service';
 import { SessionService } from '../../../core/services/session.service';
 import { RecordingState, VoiceRecorderService } from '../../../core/services/voice-recorder.service';
+import { dayLabel } from '../../../shared/utils/display';
 import { SettingsService } from '../../settings/settings.service';
 import { InfoDialogService } from '../info-dialog/info-dialog.service';
-import { ChatViewComponent, NOTICE_MS } from './chat-view.component';
+import { ChatViewComponent, DAY_CHIP_HIDE_MS, NOTICE_MS } from './chat-view.component';
 
 const CHAT_ID = 'a0000000-0000-4000-8000-000000000001';
 const ME = 'bbbbbbbb-0000-4000-8000-000000000002';
@@ -912,6 +913,54 @@ describe('ChatViewComponent', () => {
 
             expect(asMessage.attachments).toEqual([sticker]);
             expect(asMessage.replyToId).toBe('orig');
+        });
+    });
+
+    describe('floating day chip', () => {
+        const day = (offset: number) => new Date(2026, 3, 17 + offset, 12).toISOString();
+        const msgItem = (id: string, createdAt: string): ConversationItem => ({
+            kind: 'message',
+            message: buildMessage({ id, createdAt }),
+            key: id,
+            live: false,
+        });
+
+        function setup() {
+            store.conversation.set([msgItem('a', day(0)), msgItem('b', day(1))]);
+            const host = create();
+            const scroll = host.querySelector<HTMLElement>('.scroll')!;
+            // Fake geometry: row a is scrolled out above the pane, row b is at its top.
+            const rect = (top: number, bottom: number) => ({ top, bottom }) as DOMRect;
+            const rows = Array.from(scroll.querySelectorAll<HTMLElement>('[id^="msg-"]'));
+            expect(rows.length).toBe(2);
+            spyOn(scroll, 'getBoundingClientRect').and.returnValue(rect(100, 500));
+            rows[0].getBoundingClientRect = () => rect(0, 90);
+            rows[1].getBoundingClientRect = () => rect(120, 200);
+            Object.defineProperty(scroll, 'scrollHeight', { value: 2000, configurable: true });
+            Object.defineProperty(scroll, 'clientHeight', { value: 400, configurable: true });
+            return scroll;
+        }
+
+        it('labels the chip with the day of the first row at the top, then hides it after a pause', fakeAsync(() => {
+            const scroll = setup();
+            Object.defineProperty(scroll, 'scrollTop', { value: 500, writable: true, configurable: true });
+            (fixture.componentInstance as unknown as { updateDayChip(el: HTMLElement): void }).updateDayChip(scroll);
+            fixture.detectChanges();
+
+            const chip = fixture.nativeElement.querySelector('.day-chip') as HTMLElement;
+            expect(chip.textContent?.trim()).toBe(dayLabel(day(1)));
+            expect(chip.classList).toContain('is-visible');
+
+            tick(DAY_CHIP_HIDE_MS);
+            fixture.detectChanges();
+            expect(chip.classList).not.toContain('is-visible');
+        }));
+
+        it('stays hidden at the very bottom', () => {
+            const scroll = setup();
+            Object.defineProperty(scroll, 'scrollTop', { value: 1600, writable: true, configurable: true });
+            (fixture.componentInstance as unknown as { updateDayChip(el: HTMLElement): void }).updateDayChip(scroll);
+            expect(fixture.componentInstance.dayChipVisible()).toBeFalse();
         });
     });
 

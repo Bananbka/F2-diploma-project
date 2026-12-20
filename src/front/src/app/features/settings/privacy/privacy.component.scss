@@ -5,162 +5,111 @@
 }
 
 .group {
-    margin-top: 2rem;
-}
+    margin-top: 1.75rem;
 
-.tile {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    width: 100%;
-    padding: 0.875rem 1rem;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-2xl);
-    text-align: left;
-    transition: border-color 0.15s ease;
+    &:first-child,
+    &:first-of-type {
+        margin-top: 0;
+    }
 
-    &:hover {
-        border-color: color-mix(in srgb, var(--accent-tint) 30%, transparent);
+    .section {
+        margin: 0 0 0.4rem;
     }
 }
 
-.tile-icon {
+.note {
+    margin: 0 0 0.8rem;
+    color: var(--muted-foreground);
+    font-size: 0.8667rem;
+    line-height: 1.55;
+}
+
+.muted {
+    margin: 0 0 1rem;
+}
+
+.panel {
+    overflow: hidden;
+
+    @include ui.panel;
+}
+
+.row {
+    display: flex;
+    align-items: center;
+    gap: 0.9333rem;
+    padding: 0.9333rem 1.0667rem;
+}
+
+.row-icon {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-    width: 2.25rem;
-    height: 2.25rem;
+    width: 2.4rem;
+    height: 2.4rem;
     background: color-mix(in srgb, var(--accent-tint) 15%, transparent);
     border-radius: var(--radius-lg);
     color: var(--primary);
 
     lucide-icon {
-        width: 1.125rem;
-        height: 1.125rem;
-    }
-}
-
-.tile-text {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    min-width: 0;
-}
-
-.tile-title {
-    color: var(--foreground);
-    font-size: 0.875rem;
-    font-weight: 500;
-}
-
-.tile-sub {
-    color: var(--muted-foreground);
-    font-size: 0.75rem;
-}
-
-/* ── Danger zone ──────────────────────────────────────────────────────────────────────────── */
-
-.tile.is-danger {
-    &:hover {
-        border-color: var(--danger-border);
+        width: 1.2rem;
+        height: 1.2rem;
     }
 
-    .tile-icon {
+    &.is-danger {
         background: var(--danger-surface);
         color: var(--danger);
     }
-
-    .tile-title {
-        color: var(--danger-strong);
-    }
 }
 
-.lead {
-    margin: 0 0 1rem;
-    color: var(--muted-foreground);
-    font-size: 0.8125rem;
-    line-height: 1.55;
-}
-
-.group:first-of-type {
-    margin-top: 0;
-}
-
-// The delete dialog is a sibling of the page content, not a child of the settings card, so its
-// fixed positioning is relative to the viewport.
-.dialog-backdrop {
-    @include ui.modal-backdrop;
-
-    z-index: 75;
-}
-
-.dialog {
-    @include ui.modal-card(32rem);
-
-    z-index: 76;
-    gap: 0;
-    padding: 1.5rem;
-
-    @include ui.phone-sheet(sheet);
-}
-
-.dialog-title {
-    margin: 0 0 1rem;
-    color: var(--foreground);
-    font-size: 1.125rem;
-    font-weight: 600;
-}
-
-.warning {
-    @include ui.destructive-notice;
-
-    margin-bottom: 1rem;
-}
-
-.warning-list {
-    margin: 0.5rem 0 0;
-    padding-left: 1.125rem;
-    color: var(--danger);
-    font-size: 0.75rem;
-    line-height: 1.6;
-}
-
-.dialog-actions {
+.row-text {
     display: flex;
-    justify-content: flex-end;
-    gap: 0.5rem;
-    margin-top: 1.25rem;
+    flex: 1;
+    flex-direction: column;
+    gap: 0.1333rem;
+    min-width: 0;
 }
 
-.dialog-cancel,
-.dialog-confirm {
-    padding: 0.5rem 1rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    font-size: 0.8125rem;
-    font-weight: 500;
-
-    &:disabled {
-        opacity: 0.5;
-        cursor: not-allowed;
-    }
-
-    &:focus-visible {
-        outline: 2px solid var(--link);
-        outline-offset: 2px;
-    }
-}
-
-.dialog-cancel {
-    background: none;
+.row-title {
     color: var(--foreground);
+    font-size: 0.9333rem;
+    font-weight: 500;
 }
 
-.dialog-confirm {
-    background: var(--danger);
-    border-color: var(--danger);
-    color: #1a0a0a;
-    font-weight: 600;
+.row-sub {
+    color: var(--muted-foreground);
+    font-size: 0.8333rem;
+    line-height: 1.5;
+
+    &.is-error {
+        color: var(--danger);
+    }
+}
+
+.row-btn {
+    @include ui.outline-action;
+
+    &.is-danger {
+        @include ui.outline-action(true);
+    }
+
+    &.is-primary {
+        background: var(--primary);
+        border-color: var(--primary);
+        color: var(--primary-foreground);
+        font-weight: 600;
+
+        &:hover:not(:disabled) {
+            background: var(--primary-hover);
+        }
+    }
+}
+
+.switch {
+    @include ui.switch;
+}
+
+.error {
+    margin: 0.75rem 0 0;
 }

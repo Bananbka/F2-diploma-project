@@ -31,9 +31,15 @@ import {
 import { firstValueFrom } from 'rxjs';
 
 import { Chat, UserSearchResult } from '../../../core/models/chat.model';
+import { isSearchableQuery } from '../../../core/models/user-search';
 import { ChatApiService } from '../../../core/services/chat-api.service';
 import { comparePinned, moveWithin, PinnedMove, reorderForDrop, sameOrder } from '../../../core/services/chat-order';
-import { ChatStoreService, PRIVATE_CHAT_MISMATCH_NOTICE } from '../../../core/services/chat-store.service';
+import {
+    CHAT_NOT_ALLOWED_NOTICE,
+    ChatStoreService,
+    PRIVATE_CHAT_MISMATCH_NOTICE,
+} from '../../../core/services/chat-store.service';
+import { httpErrorCode } from '../../../core/services/crypto-errors';
 import { DirectoryService } from '../../../core/services/directory.service';
 import { Folder } from '../../../core/services/folder-api.service';
 import { FolderStoreService } from '../../../core/services/folder-store.service';
@@ -302,7 +308,7 @@ export class ChatSidebarComponent {
             clearTimeout(this.searchTimer);
         }
 
-        if (value.trim().length < 2) {
+        if (!isSearchableQuery(value)) {
             this.people.set([]);
             return;
         }
@@ -662,7 +668,15 @@ export class ChatSidebarComponent {
     }
 
     async startPrivateChat(person: UserSearchResult): Promise<void> {
-        const chat = await firstValueFrom(this.chatApi.createPrivateChat(person.id));
+        let chat: Chat;
+        try {
+            chat = await firstValueFrom(this.chatApi.createPrivateChat(person.id));
+        } catch (error) {
+            this.toast.error(
+                httpErrorCode(error) === 'CHAT_NOT_ALLOWED' ? CHAT_NOT_ALLOWED_NOTICE : 'Could not open that chat.'
+            );
+            return;
+        }
         try {
             // Pinned to the person picked here; a response naming anyone else is not opened.
             this.store.adoptCreatedPrivateChat(chat, person.id);

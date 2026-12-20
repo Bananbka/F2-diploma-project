@@ -144,7 +144,6 @@
 .actions {
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
     margin-top: 1.25rem;
 }
 
@@ -177,18 +176,19 @@
     white-space: nowrap;
 }
 
-.saved-note {
+.saved-row {
     display: flex;
     align-items: center;
-    gap: 0.375rem;
-    margin: 0.5rem 0 0;
-    color: var(--ok);
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.625rem 0;
+    border-bottom: 1px solid var(--border);
     font-size: 0.8125rem;
+}
 
-    lucide-icon {
-        width: 0.875rem;
-        height: 0.875rem;
-    }
+.saved-note {
+    margin: 0;
+    color: var(--muted-foreground);
 }
 
 /* ── Member set alarm ─────────────────────────────────────────────────────────────────────── */
@@ -230,12 +230,6 @@
 
 .group {
     margin-top: 1.25rem;
-
-    .tile + .tile,
-    .saved-note + .tile,
-    .facts + .tile {
-        margin-top: 0.5rem;
-    }
 }
 
 .tile {
@@ -243,18 +237,18 @@
     align-items: center;
     width: 100%;
     gap: 0.75rem;
-    padding: 0.875rem 1rem;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-2xl);
+    padding: 0.625rem 0;
+    background: none;
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    border-radius: 0;
     color: inherit;
     font: inherit;
     text-align: left;
     text-decoration: none;
-    transition: border-color 0.15s ease;
 
-    &:hover:not(:disabled) {
-        border-color: color-mix(in srgb, var(--accent-tint) 30%, transparent);
+    &:hover:not(:disabled) .tile-title {
+        color: var(--primary);
     }
 
     &:disabled {
@@ -262,14 +256,8 @@
     }
 
     &.is-danger {
-        color: var(--danger);
-
-        .tile-icon {
-            background: var(--danger-surface);
-            color: var(--danger);
-        }
-
-        .tile-title {
+        .tile-title,
+        &:hover:not(:disabled) .tile-title {
             color: var(--danger);
         }
     }
@@ -280,33 +268,9 @@
    `ChatInfoComponent.toggleMute` — so a duration picker would be complexity with no server-side
    use, not a missing feature. */
 .switch {
-    position: relative;
-    flex-shrink: 0;
-    width: 2.25rem;
-    height: 1.25rem;
-    background: color-mix(in srgb, var(--muted-foreground) 30%, transparent);
-    border-radius: 999px;
-    transition: background-color 0.15s ease;
+    display: block;
 
-    &::after {
-        position: absolute;
-        top: 0.1875rem;
-        left: 0.1875rem;
-        width: 0.875rem;
-        height: 0.875rem;
-        background: #fff;
-        border-radius: 50%;
-        content: '';
-        transition: transform 0.15s ease;
-    }
-
-    &.is-on {
-        background: var(--primary);
-
-        &::after {
-            transform: translateX(1rem);
-        }
-    }
+    @include ui.switch;
 }
 
 .tile-icon {
@@ -314,15 +278,11 @@
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-    width: 2.25rem;
-    height: 2.25rem;
-    background: color-mix(in srgb, var(--accent-tint) 15%, transparent);
-    border-radius: var(--radius-lg);
-    color: var(--primary);
+    color: var(--muted-foreground);
 
     lucide-icon {
-        width: 1.125rem;
-        height: 1.125rem;
+        width: 1rem;
+        height: 1rem;
     }
 }
 
@@ -342,6 +302,15 @@
 .tile-sub {
     overflow: hidden;
     color: var(--muted-foreground);
+    font-size: 0.75rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tile-value {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--mg-text-2);
     font-size: 0.75rem;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -719,8 +688,8 @@
 
 /* ── Destructive actions ──────────────────────────────────────────────────────────────────── */
 
-.panel {
-    @include ui.panel;
+.panel > * + * {
+    border-top: 1px solid var(--border);
 }
 
 .danger-row {
@@ -728,10 +697,9 @@
     align-items: center;
     gap: 0.625rem;
     width: 100%;
-    padding: 0.875rem 1rem;
+    padding: 0.625rem 0;
     background: none;
     border: none;
-    border-radius: var(--radius-2xl);
     color: var(--danger);
     font-size: 0.875rem;
     text-align: left;
@@ -790,15 +758,18 @@
 .saved-actions {
     display: flex;
     gap: 0.75rem;
-    margin-top: 0.25rem;
 
     .link {
         padding: 0.125rem 0;
         background: none;
         border: 0;
-        color: var(--primary);
+        color: var(--muted-foreground);
         font-size: 0.8125rem;
         cursor: pointer;
+
+        &:hover:not(:disabled, .is-danger) {
+            color: var(--foreground);
+        }
 
         &.is-danger {
             color: var(--danger);
