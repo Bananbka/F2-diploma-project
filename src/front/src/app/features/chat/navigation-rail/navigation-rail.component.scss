@@ -10,7 +10,7 @@
     height: 100%;
     padding: 0.75rem 0;
     background: var(--rail);
-    border-right: 1px solid var(--border);
+    border-right: 1px solid var(--border-subtle);
 }
 
 .mark {
@@ -163,7 +163,7 @@
         width: 100%;
         height: auto;
         padding: 0.25rem 0.5rem;
-        border-top: 1px solid var(--border);
+        border-top: 1px solid var(--border-subtle);
         border-right: none;
     }
 
