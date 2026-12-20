@@ -510,6 +510,11 @@ async def test_phone_lookup_is_a_post_and_never_part_of_a_url():
     try:
         profile = (await bob.get("/profile/me")).json()["data"]
 
+        # Discoverability by phone is opt-in: by default only the username finds an account.
+        r = await alice.post("/users/lookup", json={"query": profile["phone_number"]})
+        assert r.status_code == 404, r.text
+        assert (await bob.patch("/profile/privacy", json={"find_by_phone": True})).status_code == 200
+
         for query in (profile["phone_number"], profile["username"]):
             r = await alice.post("/users/lookup", json={"query": query})
             assert r.status_code == 200, r.text
@@ -538,7 +543,7 @@ async def test_search_wildcards_cannot_list_every_account():
     alice, alice_id = await _register_user()
 
     try:
-        r = await alice.get("/users/search", params={"query": "%"})
+        r = await alice.get("/users/search", params={"query": "%%%"})
         assert r.status_code == 200, r.text
         assert r.json()["data"] == []
     finally:
