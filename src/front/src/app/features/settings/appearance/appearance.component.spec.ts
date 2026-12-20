@@ -133,14 +133,24 @@ describe('AppearanceComponent', () => {
             fixture.detectChanges();
         });
 
-        it('shows real reaction chips (emoji image and count) in a row under the time, not a bare square', () => {
+        it('puts the time inside the bubble, with a tick on our own message only, like a real bubble', () => {
+            const other = root.querySelector('.preview .msg:not(.mine)') as HTMLElement;
+            const own = root.querySelector('.preview .msg.mine') as HTMLElement;
+            expect(other.querySelector('.b .stamp .time')?.textContent).toContain('12:41');
+            expect(other.querySelector('.b .tick')).toBeNull();
+            expect(own.querySelector('.b .stamp .time')?.textContent).toContain('12:42');
+            expect(own.querySelector('.b .stamp .tick')).not.toBeNull();
+            expect(root.querySelector('.preview .msg > .meta')).toBeNull();
+        });
+
+        it('shows real reaction chips (emoji image and count) below the bubble, not a bare square', () => {
             const chips = root.querySelectorAll('.preview app-reaction-chip');
             expect(chips.length).toBe(2);
             expect(chips[0].querySelector('.reaction-emoji img')).not.toBeNull();
             const own = root.querySelector('.preview .msg.mine') as HTMLElement;
-            const meta = own.querySelector('.meta') as HTMLElement;
+            const bubble = own.querySelector('.b') as HTMLElement;
             const row = own.querySelector('.reactions') as HTMLElement;
-            expect(meta.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+            expect(bubble.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
             expect(row.querySelector('.reaction-count')?.textContent?.trim()).toBe('1');
         });
 
