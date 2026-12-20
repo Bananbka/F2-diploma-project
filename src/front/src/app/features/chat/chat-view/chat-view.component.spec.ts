@@ -1165,6 +1165,12 @@ describe('ChatViewComponent', () => {
             ]);
             const host = create();
             expect(bodyOf(host)).toBe('Sticker');
+            const parts = Array.from(host.querySelectorAll('.pinned-bar-text > *')).map(
+                (e) => e.className || e.tagName
+            );
+            expect(parts[0]).toContain('pinned-bar-label');
+            expect(parts[1].toLowerCase()).toContain('pinned-bar-thumb');
+            expect(parts[2]).toContain('pinned-bar-body');
             expect(host.querySelector('.pinned-bar app-pinned-thumb img')?.getAttribute('src')).toBe(
                 `${location.origin}/objects/s.webp`
             );

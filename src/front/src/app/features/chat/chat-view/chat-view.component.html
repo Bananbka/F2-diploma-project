@@ -309,10 +309,6 @@
                 class="pinned-bar"
                 role="status"
             >
-                <app-pinned-thumb
-                    [preview]="previewOf(pinned.id)"
-                    [chatId]="pinned.chatId"
-                />
                 <button
                     type="button"
                     class="pinned-bar-text"
@@ -320,6 +316,12 @@
                     (click)="jumpToPinned(pinned.id)"
                 >
                     <span class="pinned-bar-label">Pinned{{ pinnedMessages().length > 1 ? " messages" : "" }}</span>
+                    <!-- After the label, before the caption: "PINNED", the picture, then what it says. -->
+                    <app-pinned-thumb
+                        class="pinned-bar-thumb"
+                        [preview]="previewOf(pinned.id)"
+                        [chatId]="pinned.chatId"
+                    />
                     <span
                         class="pinned-bar-body"
                         [class.is-unreadable]="previewOf(pinned.id).kind === 'unreadable'"
