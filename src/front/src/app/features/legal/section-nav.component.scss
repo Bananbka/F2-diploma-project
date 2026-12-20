@@ -1,0 +1,85 @@
+:host {
+    display: none;
+
+    @media (width >= 64rem) {
+        display: block;
+    }
+}
+
+.rail {
+    position: sticky;
+    top: 1.5rem;
+
+    ul {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+    }
+}
+
+.point {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.6rem;
+    height: 1.5rem;
+    color: var(--muted-foreground);
+    text-decoration: none;
+
+    &:focus-visible {
+        outline: 1px solid var(--primary);
+        outline-offset: 2px;
+    }
+}
+
+.tick {
+    width: 0.75rem;
+    height: 1px;
+    background: var(--placeholder);
+    transition:
+        width 0.15s,
+        background-color 0.15s;
+}
+
+.label {
+    position: absolute;
+    right: 1.6rem;
+    max-width: 14rem;
+    padding: 0 0.4rem;
+    background: var(--background);
+    overflow: hidden;
+    font-size: 0.75rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    opacity: 0;
+    transition: opacity 0.15s;
+}
+
+.point:hover,
+.point:focus-visible {
+    color: var(--foreground);
+
+    .label {
+        opacity: 1;
+    }
+
+    .tick {
+        background: var(--foreground);
+    }
+}
+
+.point.active .tick {
+    width: 1.25rem;
+    background: var(--primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .tick,
+    .label {
+        transition: none;
+    }
+}

@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime, timezone
 
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
@@ -9,6 +10,7 @@ from app.core.exceptions import AppException
 from app.core.security import get_password_hash_async
 from app.domains.users.models.user import User
 from app.domains.users.schemas.user_schemas import UserCreate
+from app.domains.users.services import privacy_service
 
 
 async def get_user_by_id(db: AsyncSession, user_id: uuid.UUID) -> User | None:
@@ -66,10 +68,22 @@ async def lookup_public_user(db: AsyncSession, query: str) -> User | None:
     Neither a tombstone (its placeholders mean nothing, and a former name or number must not
     resolve to it) nor an unverified account (the address is unproven, so the sign-up may be
     someone else's data) is discoverable.
+
+    A phone query succeeds only for an account that opted in with `find_by_phone`, and otherwise
+    answers exactly as for an unknown number: confirming that a number belongs to *somebody* who
+    chose not to be found would defeat the choice. Username lookups are unaffected.
     """
-    finder = get_user_by_phone if query.startswith("+") else get_user_by_username
+    by_phone = query.startswith("+")
+    finder = get_user_by_phone if by_phone else get_user_by_username
     user = await finder(db, query)
-    if user is None or user.deleted_at is not None or not user.is_verified:
+    if (
+        user is None
+        or user.deleted_at is not None
+        or not user.is_verified
+        or not user.is_active
+    ):
+        return None
+    if by_phone and not privacy_service.effective_settings(user.privacy_settings)["find_by_phone"]:
         return None
     return user
 
@@ -118,7 +132,7 @@ async def _raise_taken(db: AsyncSession, user_in: UserCreate) -> None:
     """Raise the same error the pre-checks would for whichever unique value is already in use."""
     if await get_user_by_email(db, user_in.email):
         raise AppException(409, "INVALID_EMAIL", "Email already exists.") from None
-    if await get_user_by_phone(db, user_in.phone_number):
+    if user_in.phone_number and await get_user_by_phone(db, user_in.phone_number):
         raise AppException(409, "INVALID_PHONE", "Phone number already registered.") from None
     if await get_user_by_username(db, user_in.username):
         raise AppException(
@@ -135,9 +149,15 @@ async def create_user(db: AsyncSession, user_in: UserCreate) -> User | None:
             message="User with that username already exists.",
         )
 
+    now = datetime.now(timezone.utc)
     user_dict = {
-        **user_in.model_dump(exclude={"password"}),
+        **user_in.model_dump(exclude={"password", "confirm_age", "accepted_terms_version"}),
         "hashed_password": await get_password_hash_async(user_in.password),
+        # The route has already refused anything but a confirmed age and the current terms; these
+        # record that it happened and when.
+        "terms_version": user_in.accepted_terms_version,
+        "terms_accepted_at": now,
+        "age_confirmed_at": now,
     }
 
     user = User(**user_dict)

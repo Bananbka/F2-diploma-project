@@ -16,7 +16,9 @@ class User(Base):
 
     full_name: Mapped[str] = mapped_column(Text, nullable=False)
     username: Mapped[str] = mapped_column(String(50), unique=True, index=True, nullable=False)
-    phone_number = mapped_column(String(20), unique=True, nullable=False)
+    # Optional: a phone number is only needed for being found by it, so an account can have none.
+    # Unique, and several NULLs are fine. Everything that reads it must tolerate None.
+    phone_number: Mapped[str | None] = mapped_column(String(20), unique=True, nullable=True)
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
 
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
@@ -30,6 +32,14 @@ class User(Base):
 
     # Per-user chat appearance (see appearance_schemas.Appearance). NULL means all defaults.
     chat_appearance: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+
+    # Consent record. NULL on accounts that predate the privacy notice until they accept it.
+    terms_version: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    terms_accepted_at: Mapped[DateTime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    age_confirmed_at: Mapped[DateTime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    # Who may see what (see privacy_service.DEFAULT_PRIVACY). NULL means the defaults.
+    privacy_settings: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
 
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     # Set when the account is deleted. The row stays as a tombstone, so keys, distributions and

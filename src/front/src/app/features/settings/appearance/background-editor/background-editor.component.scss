@@ -178,7 +178,7 @@
 
     &[aria-checked='true'] {
         background: var(--primary);
-        color: var(--primary-foreground, #fff);
+        color: var(--primary-foreground);
     }
 
     &:focus-visible {
@@ -248,7 +248,7 @@
     &.is-primary {
         background: var(--primary);
         border-color: transparent;
-        color: var(--primary-foreground, #fff);
+        color: var(--primary-foreground);
     }
 
     &:disabled {

@@ -31,7 +31,7 @@ describe('ProfileApiService.deleteAccount', () => {
 
         const req = http.expectOne('http://api.test/profile');
         expect(req.request.method).toBe('DELETE');
-        expect(req.request.body).toEqual({ password: 'hunter2hunter2' });
+        expect(req.request.body).toEqual({ password: 'hunter2hunter2', delete_messages: false });
         req.flush({ status: 'success', data: { message: 'Account deleted.' } });
 
         expect(done).toBeTrue();

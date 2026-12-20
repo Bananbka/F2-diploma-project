@@ -44,7 +44,7 @@
     /* text */
     --mg-text: #ece9f2;
     --mg-text-2: #9a94a8;
-    --mg-text-3: #7d778c;
+    --mg-text-3: #8a8499;
     /* status */
     --mg-success: #34d399;
     --mg-warning: #fbbf24;
@@ -173,6 +173,9 @@
     --warn-surface: color-mix(in srgb, var(--mg-warning) 10%, transparent);
     --warn-border: color-mix(in srgb, var(--mg-warning) 20%, transparent);
     --ok: var(--mg-success);
+    /* Aliases for names components referenced before they were defined: one source of truth each. */
+    --destructive: var(--danger);
+    --ring: var(--link);
 
     --radius: 0.75rem;
     --radius-sm: calc(var(--radius) - 4px);

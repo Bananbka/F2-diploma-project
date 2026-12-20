@@ -15,7 +15,9 @@ import { ContactsStoreService } from '../../../core/services/contacts-store.serv
 import { CryptoApiService } from '../../../core/services/crypto-api.service';
 import { DirectoryService } from '../../../core/services/directory.service';
 import { KeyStoreService } from '../../../core/services/key-store.service';
+import { PrivacyStoreService } from '../../../core/services/privacy-store.service';
 import { SessionService } from '../../../core/services/session.service';
+import { ConfirmService } from '../../../shared/ui/confirm-dialog/confirm.service';
 import { ChatInfoComponent } from './chat-info.component';
 
 const CHAT_ID = 'a0000000-0000-4000-8000-000000000001';
@@ -82,6 +84,14 @@ describe('ChatInfoComponent', () => {
     let chatApi: jasmine.SpyObj<ChatApiService>;
     let storeChats: ReturnType<typeof signal<Chat[]>>;
     let setArchived: jasmine.Spy;
+    let blockedIds: ReturnType<typeof signal<Set<string>>>;
+    let privacy: {
+        blockedIds: typeof blockedIds;
+        blockedLoaded: ReturnType<typeof signal<boolean>>;
+        loadBlocked: jasmine.Spy;
+        block: jasmine.Spy;
+        unblock: jasmine.Spy;
+    };
     const linkA = makeLink('link-a', 'token-a');
     const linkB = makeLink('link-b', 'token-b');
 
@@ -120,6 +130,15 @@ describe('ChatInfoComponent', () => {
 
         const contactsApi = jasmine.createSpyObj<ContactsApiService>('ContactsApiService', ['addContact']);
 
+        blockedIds = signal(new Set<string>());
+        privacy = {
+            blockedIds,
+            blockedLoaded: signal(true),
+            loadBlocked: jasmine.createSpy('loadBlocked').and.resolveTo(),
+            block: jasmine.createSpy('block').and.resolveTo(true),
+            unblock: jasmine.createSpy('unblock').and.resolveTo(true),
+        };
+
         const session = { user: () => ({ id: OWNER_ID }) } as unknown as SessionService;
         keyChangedPeers = signal<string[]>([]);
         memberVerificationError = signal<string | null>(null);
@@ -145,6 +164,7 @@ describe('ChatInfoComponent', () => {
                 { provide: ContactsApiService, useValue: contactsApi },
                 { provide: SessionService, useValue: session },
                 { provide: ChatStoreService, useValue: store },
+                { provide: PrivacyStoreService, useValue: privacy },
                 provideRouter([]),
             ],
         }).compileComponents();
@@ -360,6 +380,77 @@ describe('ChatInfoComponent', () => {
             const host = await open(PRIVATE);
             expect(host.textContent).toContain('Save as contact');
             expect(host.querySelector('.saved-note')).toBeNull();
+        });
+
+        describe('blocking the other person', () => {
+            const blockTile = (host: HTMLElement) =>
+                Array.from(host.querySelectorAll<HTMLButtonElement>('button.tile')).find((b) =>
+                    /^(Block|Unblock)/.test(b.querySelector('.tile-title')?.textContent?.trim() ?? '')
+                );
+
+            it('offers Block in a private chat, and not for a group member', async () => {
+                const host = await open(PRIVATE);
+                expect(blockTile(host)!.textContent).toContain('Block');
+                expect(blockTile(host)!.textContent).toContain('cannot start a private chat with you');
+
+                const group = await open(GROUP);
+                expect(blockTile(group)).toBeUndefined();
+            });
+
+            it('asks first, then blocks the counterpart', async () => {
+                const confirm = TestBed.inject(ConfirmService);
+                spyOn(confirm, 'ask').and.resolveTo(true);
+                const host = await open(PRIVATE);
+
+                blockTile(host)!.click();
+                await fixture.whenStable();
+
+                expect(confirm.ask).toHaveBeenCalledWith(jasmine.objectContaining({ confirmLabel: 'Block', danger: true }));
+                expect(privacy.block).toHaveBeenCalledWith(jasmine.objectContaining({ id: PEER_ID }));
+            });
+
+            it('blocks nothing when the user declines', async () => {
+                spyOn(TestBed.inject(ConfirmService), 'ask').and.resolveTo(false);
+                const host = await open(PRIVATE);
+
+                blockTile(host)!.click();
+                await fixture.whenStable();
+
+                expect(privacy.block).not.toHaveBeenCalled();
+            });
+
+            it('offers Unblock for someone already blocked, and unblocks without asking', async () => {
+                blockedIds.set(new Set([PEER_ID]));
+                const confirm = TestBed.inject(ConfirmService);
+                spyOn(confirm, 'ask');
+                const host = await open(PRIVATE);
+
+                expect(blockTile(host)!.querySelector('.tile-title')!.textContent!.trim()).toBe('Unblock');
+                blockTile(host)!.click();
+                await fixture.whenStable();
+
+                expect(confirm.ask).not.toHaveBeenCalled();
+                expect(privacy.unblock).toHaveBeenCalledWith(PEER_ID);
+            });
+
+            it('says so inline when the server refuses', async () => {
+                spyOn(TestBed.inject(ConfirmService), 'ask').and.resolveTo(true);
+                privacy.block.and.resolveTo(false);
+                const host = await open(PRIVATE);
+
+                blockTile(host)!.click();
+                await fixture.whenStable();
+                fixture.detectChanges();
+
+                expect(host.textContent).toContain('Could not block that person.');
+            });
+
+            it('is not offered until the block list is known, so it never guesses who is blocked', async () => {
+                privacy.blockedLoaded.set(false);
+                const host = await open(PRIVATE);
+
+                expect(blockTile(host)!.disabled).toBeTrue();
+            });
         });
 
         it('shows the private chat peer picture in the header, monogram only as the fallback', async () => {

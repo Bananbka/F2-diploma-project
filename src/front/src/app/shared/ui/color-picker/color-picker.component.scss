@@ -98,7 +98,7 @@
     }
 
     &.is-invalid {
-        border-color: #ef4444;
+        border-color: var(--danger);
     }
 }
 

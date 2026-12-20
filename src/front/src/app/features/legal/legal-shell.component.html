@@ -1,0 +1,33 @@
+<header class="bar">
+    <a
+        class="brand"
+        routerLink="/"
+        aria-label="Mess&Gags home"
+    >
+        <app-brand-logo [size]="28" />
+    </a>
+    <nav
+        class="links"
+        aria-label="Legal pages"
+    >
+        <a [routerLink]="otherLink().path">{{ otherLink().label }}</a>
+        @if (signedIn()) {
+            <a routerLink="/chats">Open chats</a>
+        } @else {
+            <a routerLink="/login">Sign in</a>
+        }
+    </nav>
+</header>
+
+<div class="layout">
+<main
+    #page
+    class="page"
+>
+    <ng-content />
+</main>
+<app-section-nav
+    [scope]="page"
+    [root]="host"
+/>
+</div>

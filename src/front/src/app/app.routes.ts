@@ -43,6 +43,17 @@ export const routes: Routes = [
             import('./features/auth/reset-password/reset-password.component').then((m) => m.ResetPasswordComponent),
     },
     {
+        // The legal pages are public on purpose, with no guard of any kind: a person has to be able
+        // to read them before signing up, and they are linked from the register and login screens.
+        path: 'privacy',
+        loadComponent: () =>
+            import('./features/legal/privacy-notice.component').then((m) => m.PrivacyNoticeComponent),
+    },
+    {
+        path: 'terms',
+        loadComponent: () => import('./features/legal/terms.component').then((m) => m.TermsComponent),
+    },
+    {
         // Signed in but sealed. Its own route because it is a distinct state, not a modal over the
         // chat list — nothing in the app works until the private bundle is open.
         path: 'unlock',

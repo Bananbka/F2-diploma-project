@@ -47,9 +47,24 @@ celery_app.conf.beat_schedule = {
         "task": "app.domains.users.tasks.purge_unverified_accounts_task",
         "schedule": crontab(minute=15),
     },
+    # Account deletion leaves object-store, Mongo and message cleanup to do after the commit; this
+    # re-runs whatever did not complete (the request also hands each job off immediately).
+    "process-deletion-jobs": {
+        "task": "app.domains.users.tasks.process_deletion_jobs_task",
+        "schedule": crontab(minute="*/10"),
+    },
+    # Retention: rows nobody needs any more.
+    "purge-expired-invite-links": {
+        "task": "app.domains.chats.tasks.purge_expired_invite_links_task",
+        "schedule": crontab(hour=5, minute=30),
+    },
+    "purge-revoked-devices": {
+        "task": "app.domains.crypto.tasks.purge_revoked_devices_task",
+        "schedule": crontab(hour=5, minute=45),
+    },
 }
 
 # Tasks in a domain not listed here are silently never registered.
 celery_app.autodiscover_tasks(
-    ["app.domains.users", "app.domains.files", "app.domains.crypto"]
+    ["app.domains.users", "app.domains.files", "app.domains.crypto", "app.domains.chats"]
 )

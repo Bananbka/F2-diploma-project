@@ -57,6 +57,8 @@ async def _register_user() -> tuple[httpx.AsyncClient, uuid.UUID]:
                 "phone_number": f"+38050{uuid.uuid4().int % 10_000_000:07d}",
                 "public_key": "legacy",
                 "encrypted_private_key": "legacy",
+                "confirm_age": True,
+                "accepted_terms_version": settings.TERMS_VERSION,
             },
         )
         if r.status_code == 409 and r.json().get("error_code") == "INVALID_PHONE":

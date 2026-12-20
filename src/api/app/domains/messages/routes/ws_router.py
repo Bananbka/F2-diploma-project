@@ -26,6 +26,7 @@ from app.domains.users.dependencies import (
     ws_session_is_valid,
 )
 from app.domains.users.models import User
+from app.domains.users.services import privacy_service
 from app.infrastructure.mongo import get_mongo_db
 from app.infrastructure.postgres import AsyncSessionLocal
 from app.infrastructure.redis import get_events_redis, get_redis
@@ -275,40 +276,10 @@ async def _broadcast_presence(
     """Tell this user's conversation partners that they came online or went offline.
 
     USER_ONLINE and USER_OFFLINE were declared in the event enum and handled in the client, but
-    nothing ever published them — presence was written to Redis and read by no one. Fan-out is
-    per-user like everything else, so the peers have to be resolved from Postgres first.
+    nothing ever published them. Who actually receives it is decided by `privacy_service`: both
+    sides must have presence enabled, and a blocked user never sees the blocker.
     """
-    my_chats = select(ChatParticipant.chat_id).where(ChatParticipant.user_id == user_id)
-
-    # Own short session, closed before the publish: a socket must not hold a pooled connection
-    # while it waits on Redis.
-    async with AsyncSessionLocal() as db:
-        peer_ids = (
-            (
-                await db.execute(
-                    select(ChatParticipant.user_id)
-                    .where(
-                        ChatParticipant.chat_id.in_(my_chats),
-                        ChatParticipant.user_id != user_id,
-                    )
-                    .distinct()
-                )
-            )
-            .scalars()
-            .all()
-        )
-
-    if not peer_ids:
-        return
-
-    envelope = WSMessageEnvelope(
-        event_type=WSEventType.USER_ONLINE if online else WSEventType.USER_OFFLINE,
-        user_id=user_id,
-        payload={"user_id": str(user_id), "online": online},
-    )
-
-    # Ephemeral: presence is a fact about now, and a replayed "online" would be a lie.
-    await publisher.publish_ephemeral(envelope, peer_ids)
+    await privacy_service.broadcast_presence(publisher, user_id, online)
 
 
 async def _may_act_on(user_id, chat_id, websocket: WebSocket) -> bool:
@@ -506,11 +477,14 @@ async def websocket_endpoint(
                     )
                     async with AsyncSessionLocal() as db:
                         res = await db.execute(stmt)
-                        participant_ids = res.scalars().all()
+                        participant_ids = [p for p in res.scalars().all() if p != user.id]
+                        # Typing is shown only between people who both show it, and never from
+                        # someone who has blocked the recipient.
+                        participant_ids = await privacy_service.filter_recipients(
+                            db, user.id, participant_ids, "typing"
+                        )
 
-                    await publisher.publish_ephemeral(
-                        ws_event, [p_id for p_id in participant_ids if p_id != user.id]
-                    )
+                    await publisher.publish_ephemeral(ws_event, participant_ids)
 
                 elif ws_event.event_type == WSEventType.MESSAGE_READ:
                     last_read_id = ws_event.payload.get("last_read_message_id")
@@ -553,6 +527,12 @@ async def websocket_endpoint(
                                 )
                             )
                             participant_ids = res.scalars().all()
+                            # Read receipts follow the same reciprocal rule as typing. The reader's
+                            # own devices are always kept, and the read mark above was stored
+                            # regardless: only the broadcast is filtered.
+                            participant_ids = await privacy_service.filter_recipients(
+                                db, user.id, participant_ids, "read_receipts"
+                            )
 
                     # Reading resets the manual "mark as unread" flag even when the position did
                     # not move; tell the user's other devices so their lists drop the dot too.
@@ -630,5 +610,7 @@ async def websocket_endpoint(
                 # between the decr and the delete — that connection would see 1, announce the
                 # user online, and then have its count thrown away. A key sitting at 0 costs
                 # nothing, expires on its own, and increments back to 1 correctly.
-                await redis.set(f"status:{user.id}", "0")
+                # With a TTL like the "1" written on connect: a key that outlives its session is
+                # a record of when someone was last seen, kept for no reader.
+                await redis.set(f"status:{user.id}", "0", ex=PRESENCE_TTL_SECONDS)
                 await _broadcast_presence(publisher, user.id, online=False)

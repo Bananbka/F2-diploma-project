@@ -338,7 +338,7 @@
     cursor: pointer;
 
     &:focus-visible {
-        outline: 2px solid var(--ring, currentColor);
+        outline: 2px solid var(--link);
         outline-offset: 1px;
     }
 
@@ -640,10 +640,13 @@
    one shows a tick, and glyphs of different heights would move the whole message when the send
    lands. `.pending-meta` in chat-view pins the same value — keep them in step. */
 .meta {
+    position: relative;
     display: flex;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 0.375rem;
+    gap: 0.125rem 0.375rem;
+    /* Never narrower than the bubble; chips that do not fit wrap onto a second line on the same edge. */
+    min-width: calc(100% - 0.5rem);
     min-height: 1.125rem;
     margin: 0.25rem 0.25rem 0;
     color: var(--chat-meta-fg, var(--muted-foreground));
@@ -662,12 +665,45 @@
     margin-left: 0;
 }
 
-:host(.is-leading) .meta .reaction-add-wrap {
-    order: -1;
+/* The two hover controls leave the flow, so a hidden control reserves no space between the chips and
+   the time. They sit just past the far end of the row; touch shows them in flow instead (below). */
+.meta > .action,
+.meta > .reaction-add-wrap {
+    position: absolute;
+    top: 50%;
+    translate: 0 -50%;
 }
 
-:host(.is-leading) .meta .action {
-    order: 1;
+:host(.is-outgoing:not(.is-broadcast)) .meta > .reaction-add-wrap {
+    right: calc(100% + 0.25rem);
+}
+
+:host(.is-outgoing:not(.is-broadcast)) .meta > .action {
+    right: calc(100% + 1.75rem);
+}
+
+:host(.is-leading) .meta > .reaction-add-wrap {
+    left: calc(100% + 0.25rem);
+}
+
+:host(.is-leading) .meta > .action {
+    left: calc(100% + 1.75rem);
+}
+
+@media (hover: none) {
+    .meta > .action,
+    .meta > .reaction-add-wrap {
+        position: static;
+        translate: none;
+    }
+
+    .meta > .action {
+        order: 2;
+    }
+
+    .meta > .reaction-add-wrap {
+        order: 3;
+    }
 }
 
 .edited {
@@ -832,13 +868,26 @@
 
 /* ── Reactions ────────────────────────────────────────────────────────────────────────────── */
 
+/* Lives inside .meta, level with the time. It shrinks and wraps its own chips rather than the meta
+   row, so the time and buttons keep their place when there are many reactions. */
 .reactions {
     position: relative;
+    order: 1;
     display: flex;
+    flex: 0 1 auto;
+    /* Negative block margin: the chip is taller than the 1.125rem row, and the row must not grow when the
+       first reaction lands. The chip still paints at full height, centred on the time. */
+    margin: -0.125rem 0.125rem;
     flex-wrap: wrap;
     align-items: center;
+    min-width: 0;
     gap: 0.25rem;
-    margin: 0.25rem 0.25rem 0;
+}
+
+@media (pointer: coarse) {
+    .reactions {
+        margin-block: -0.4375rem;
+    }
 }
 
 :host(.is-outgoing:not(.is-broadcast)) .reactions {
@@ -848,12 +897,6 @@
 .reaction-add-wrap {
     position: relative;
     flex-shrink: 0;
-}
-
-/* Incoming rows read left to right, so the control goes first; outgoing rows are reversed, where
-   its place after the actions button already puts it on the far left. */
-:host(.is-leading) .reaction-add-wrap {
-    order: -1;
 }
 
 .reaction-add {

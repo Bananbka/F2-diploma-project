@@ -97,6 +97,11 @@
     gap: 0.5rem;
     align-items: center;
     font-size: 0.8125rem;
+    cursor: pointer;
+
+    input {
+        @include ui.checkbox(1.2rem);
+    }
 }
 
 .check-block {
@@ -120,32 +125,13 @@
 }
 
 .actions {
-    display: flex;
-    gap: 0.5rem;
-    justify-content: flex-end;
+    @include ui.dialog-actions;
 }
 
 .btn {
-    padding: 0.75rem 1.25rem;
-    background: var(--surface-raised);
-    border: none;
-    border-radius: var(--radius-lg);
-    color: var(--foreground);
-    font-size: 0.875rem;
-    font-weight: 600;
+    @include ui.dialog-button;
 
     &.is-primary {
         flex: 1;
-        background: var(--primary);
-        color: var(--primary-foreground);
-
-        &:hover:not(:disabled) {
-            opacity: 0.9;
-        }
-    }
-
-    &:disabled {
-        opacity: 0.4;
-        cursor: not-allowed;
     }
 }

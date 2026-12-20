@@ -324,10 +324,11 @@ async def get_read_state(
         )
 
     rows = await chat_services.get_chat_read_state(db, chat_id)
+    rows = await chat_services.mask_read_state(db, user.id, rows)
     return SuccessResponse(
         data=[
-            ParticipantReadState(user_id=row.user_id, last_read_message_id=row.last_read_message_id)
-            for row in rows
+            ParticipantReadState(user_id=participant_id, last_read_message_id=last_read)
+            for participant_id, last_read in rows
         ]
     )
 

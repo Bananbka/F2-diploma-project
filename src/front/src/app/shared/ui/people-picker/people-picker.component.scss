@@ -1,0 +1,13 @@
+@use 'ui';
+
+:host {
+    @include ui.people-picker;
+
+    display: block;
+}
+
+.muted {
+    margin: 0.75rem 0;
+    color: var(--muted-foreground);
+    font-size: 0.8125rem;
+}

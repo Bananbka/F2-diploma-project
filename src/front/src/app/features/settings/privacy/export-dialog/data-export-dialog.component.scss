@@ -1,0 +1,139 @@
+@use 'ui';
+
+:host {
+    display: contents;
+}
+
+@include ui.dialog-kit(29.3333rem);
+
+.form {
+    display: flex;
+    flex-direction: column;
+    gap: 1.0667rem;
+}
+
+.contents {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5333rem;
+    margin: 0;
+    padding: 0;
+    color: var(--foreground);
+    font-size: 0.9rem;
+    list-style: none;
+
+    li {
+        display: flex;
+        gap: 0.6667rem;
+        align-items: center;
+    }
+
+    li::before {
+        flex-shrink: 0;
+        width: 5px;
+        height: 5px;
+        background: var(--link);
+        border-radius: 50%;
+        content: '';
+    }
+}
+
+.bar {
+    height: 0.5333rem;
+    overflow: hidden;
+    background: var(--border);
+    border-radius: 999px;
+}
+
+.bar-fill {
+    height: 100%;
+    background: var(--primary);
+    transition: width 0.2s ease;
+
+    @media (prefers-reduced-motion: reduce) {
+        transition: none;
+    }
+}
+
+.stages {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6667rem;
+    margin: 0;
+    padding: 0;
+    font-size: 0.9rem;
+    list-style: none;
+}
+
+.stage {
+    display: flex;
+    gap: 0.6667rem;
+    color: var(--muted-foreground);
+
+    &.is-current {
+        color: var(--foreground);
+    }
+
+    &.is-pending {
+        color: var(--placeholder);
+    }
+}
+
+.mark {
+    width: 1.0667rem;
+    text-align: center;
+}
+
+.stage-label {
+    flex: 1;
+}
+
+.stage-note {
+    color: var(--placeholder);
+}
+
+.file {
+    display: flex;
+    align-items: center;
+    gap: 0.9333rem;
+    padding: 0.9333rem 1.0667rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-2xl);
+}
+
+.file-text {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 0.1333rem;
+    min-width: 0;
+}
+
+.file-name {
+    color: var(--foreground);
+    font-size: 0.9333rem;
+    font-weight: 500;
+}
+
+.file-meta {
+    color: var(--muted-foreground);
+    font-size: 0.8333rem;
+}
+
+.file-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 2.6667rem;
+    height: 2.6667rem;
+    background: color-mix(in srgb, var(--accent-tint) 15%, transparent);
+    border-radius: var(--radius-lg);
+    color: var(--primary);
+
+    lucide-icon {
+        width: 1.3333rem;
+        height: 1.3333rem;
+    }
+}

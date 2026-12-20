@@ -5,9 +5,13 @@ import { firstValueFrom } from 'rxjs';
 
 import { Contact } from '../../../core/models/chat.model';
 import { ChatApiService } from '../../../core/services/chat-api.service';
-import { ChatStoreService, PRIVATE_CHAT_MISMATCH_NOTICE } from '../../../core/services/chat-store.service';
+import {
+    CHAT_NOT_ALLOWED_NOTICE,
+    ChatStoreService,
+    PRIVATE_CHAT_MISMATCH_NOTICE,
+} from '../../../core/services/chat-store.service';
 import { ContactsStoreService } from '../../../core/services/contacts-store.service';
-import { MembershipMismatchError } from '../../../core/services/crypto-errors';
+import { httpErrorCode, MembershipMismatchError } from '../../../core/services/crypto-errors';
 import { ToastService } from '../../../core/services/toast.service';
 import { AvatarComponent } from '../../../shared/ui/avatar/avatar.component';
 import { ConfirmService } from '../../../shared/ui/confirm-dialog/confirm.service';
@@ -91,7 +95,11 @@ export class ContactsListComponent {
         } catch (error) {
             // A refused chat is an alarm with its own wording, not an ordinary failure to open.
             this.toast.error(
-                error instanceof MembershipMismatchError ? PRIVATE_CHAT_MISMATCH_NOTICE : 'Could not open that chat.'
+                error instanceof MembershipMismatchError
+                    ? PRIVATE_CHAT_MISMATCH_NOTICE
+                    : httpErrorCode(error) === 'CHAT_NOT_ALLOWED'
+                      ? CHAT_NOT_ALLOWED_NOTICE
+                      : 'Could not open that chat.'
             );
         }
     }

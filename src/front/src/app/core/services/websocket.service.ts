@@ -7,6 +7,7 @@ export type WsEventType =
     | 'new_message'
     | 'message_edited'
     | 'message_deleted'
+    | 'messages_purged'
     | 'typing_start'
     | 'typing_stop'
     | 'message_read'
@@ -70,6 +71,9 @@ export const TYPING_MIN_INTERVAL_MS = 1000;
 /** Read receipts are coalesced: only the newest id within this window is sent. */
 export const READ_DEBOUNCE_MS = 500;
 
+/** Consecutive connects that never opened (browser close 1006) before the token is suspected. */
+export const STALLED_AFTER_FAILURES = 2;
+
 const RECONNECT_BASE_MS = 1000;
 const RECONNECT_MAX_MS = 30000;
 
@@ -97,6 +101,8 @@ export class WebSocketService {
     private readonly events$ = new Subject<WsEnvelope>();
     private readonly reconnected$ = new Subject<void>();
     private readonly sessionEnded$ = new Subject<void>();
+    private readonly stalled$ = new Subject<void>();
+    private failedWithoutOpen = 0;
 
     /**
      * Highest durable `stream_id` seen this session. Memory only, and dropped by `disconnect()`
@@ -137,6 +143,15 @@ export class WebSocketService {
         return this.sessionEnded$.asObservable();
     }
 
+    /**
+     * Repeated reconnects were refused before the socket ever opened. The handshake is rejected with
+     * a plain HTTP status the browser hides (close 1006), so an expired or missing access cookie
+     * looks exactly like an outage. The session layer decides whether a refresh is worth trying.
+     */
+    get stalled() {
+        return this.stalled$.asObservable();
+    }
+
     /** The cursor that would be sent on the next reconnect. */
     get currentCursor(): string | null {
         return this.cursor;
@@ -157,6 +172,10 @@ export class WebSocketService {
         }
 
         this.closedByUs = false;
+        if (this.reconnectTimer) {
+            clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = null;
+        }
 
         const configured = this.configService.wsUrl;
         // Resolve a relative path against the page origin so the dev server and the nginx
@@ -174,7 +193,10 @@ export class WebSocketService {
         const socket = new WebSocket(url);
         this.socket = socket;
 
+        let opened = false;
         socket.onopen = () => {
+            opened = true;
+            this.failedWithoutOpen = 0;
             this.reconnectAttempt = 0;
             this.rateLimited.set(false);
             this.isConnected.set(true);
@@ -209,6 +231,12 @@ export class WebSocketService {
                 const limited = event?.code === RATE_LIMITED_CLOSE_CODE;
                 this.rateLimited.set(limited);
                 this.scheduleReconnect(limited);
+                if (!opened && !limited) {
+                    this.failedWithoutOpen += 1;
+                    if (this.failedWithoutOpen >= STALLED_AFTER_FAILURES) {
+                        this.stalled$.next();
+                    }
+                }
             }
         };
 
@@ -325,6 +353,7 @@ export class WebSocketService {
 
     disconnect(): void {
         this.closedByUs = true;
+        this.failedWithoutOpen = 0;
         this.forgetCursor();
 
         if (this.reconnectTimer) {

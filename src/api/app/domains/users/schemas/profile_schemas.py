@@ -1,8 +1,9 @@
 import re
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, StrictBool, field_validator
 
 from app.core.config import settings
+from app.domains.users.schemas.user_schemas import normalize_phone
 
 
 class ProfileRequestSchema(BaseModel):
@@ -58,3 +59,65 @@ class ProfileRequestSchema(BaseModel):
         if v.lower().startswith("deleted"):
             raise ValueError("Usernames starting with 'deleted' are reserved.")
         return v
+
+
+class TermsAcceptRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: str = Field(..., min_length=1, max_length=16)
+
+
+class PrivacySettings(BaseModel):
+    """What the account shows and allows. Every switch is explicit, so a client never has to know
+    the defaults."""
+
+    show_online: bool = True
+    show_typing: bool = True
+    send_read_receipts: bool = True
+    # Being found by phone number is opt-in: a number is only ever meant for people who already
+    # have it, and discoverability is what turns that into a reverse-lookup directory.
+    find_by_phone: bool = False
+
+
+class PrivacySettingsPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    show_online: StrictBool | None = None
+    show_typing: StrictBool | None = None
+    send_read_receipts: StrictBool | None = None
+    find_by_phone: StrictBool | None = None
+
+
+class EmailChangeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    new_email: EmailStr
+    password: str = Field(..., min_length=1, max_length=72)
+
+
+class EmailChangeConfirm(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: str = Field(..., min_length=6, max_length=6, pattern=r"^[0-9]{6}$")
+
+
+class PhoneChangeRequest(BaseModel):
+    """`phone_number: null` removes the number."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    phone_number: str | None
+    password: str = Field(..., min_length=1, max_length=72)
+
+    @field_validator("phone_number")
+    @classmethod
+    def validate_phone(cls, v: str | None) -> str | None:
+        if v is None or not v.strip():
+            return None
+        return normalize_phone(v)
+
+
+class ExportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    password: str = Field(..., min_length=1, max_length=72)

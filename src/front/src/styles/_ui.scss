@@ -145,6 +145,146 @@
     max-width: 22rem;
 }
 
+/* ── System line (toasts and banners) ───────────────────────────────────────────────────────────
+   One definition for every transient or standing notice. Flat: no tinted fill, no coloured edge.
+   Danger is expressed only as coral text and a coral outline (`system-line-danger`, applied on top).
+   Variants: `pill` (floating toast with a progress sweep) and `strip` (full-width banner row). */
+@mixin system-line($variant: strip) {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+    line-height: 1.5;
+
+    @if $variant == pill {
+        position: relative;
+        overflow: hidden;
+        padding: 0.5rem 0.875rem;
+        border-radius: 999px;
+        box-shadow: 0 16px 40px rgb(0 0 0 / calc(45% * var(--mg-shadow-k, 1)));
+    } @else {
+        flex-shrink: 0;
+        padding: 0.5rem 1rem;
+        border-width: 0 0 1px;
+        border-radius: 0;
+    }
+
+    > lucide-icon {
+        flex-shrink: 0;
+        width: 1rem;
+        height: 1rem;
+    }
+
+    .sl-text {
+        flex: 1;
+        min-width: 0;
+        margin: 0;
+    }
+
+    /* Small-caps verb that names the kind of line. */
+    .sl-label {
+        flex-shrink: 0;
+        color: var(--foreground);
+        font-family: var(--font-brand);
+        font-size: 0.625rem;
+        font-weight: 500;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+    }
+
+    /* Undo / action: a text link, not a button. */
+    .sl-link {
+        flex-shrink: 0;
+        padding: 0;
+        background: none;
+        border: none;
+        color: var(--primary);
+        font: inherit;
+        font-weight: 600;
+        white-space: nowrap;
+        cursor: pointer;
+
+        &:hover {
+            text-decoration: underline;
+        }
+    }
+
+    .sl-dismiss {
+        display: grid;
+        flex-shrink: 0;
+        place-items: center;
+        padding: 0.125rem;
+        background: none;
+        border: none;
+        border-radius: var(--radius-sm);
+        color: inherit;
+        opacity: 0.7;
+        cursor: pointer;
+
+        &:hover {
+            opacity: 1;
+        }
+
+        lucide-icon {
+            width: 0.875rem;
+            height: 0.875rem;
+        }
+    }
+
+    @if $variant == pill {
+        /* Hairline auto-dismiss timer along the bottom edge; duration comes from the real timer. */
+        .sl-sweep {
+            position: absolute;
+            right: 0;
+            bottom: 0;
+            left: 0;
+            height: 1px;
+            background: var(--primary);
+            transform-origin: left;
+            animation: sl-sweep var(--sl-duration, 6s) linear forwards;
+        }
+
+        &:hover .sl-sweep,
+        &:focus-within .sl-sweep {
+            animation-play-state: paused;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .sl-sweep {
+                display: none;
+            }
+        }
+
+        @keyframes sl-sweep {
+            from {
+                transform: scaleX(1);
+            }
+
+            to {
+                transform: scaleX(0);
+            }
+        }
+    }
+}
+
+/* Coral text and outline only; never a fill. */
+@mixin system-line-danger($variant: strip) {
+    color: var(--danger);
+
+    @if $variant == pill {
+        border-color: var(--danger);
+    } @else {
+        border-bottom-color: var(--danger);
+    }
+
+    .sl-label {
+        color: var(--danger);
+    }
+}
+
 /* Everything the four auth screens share: heading, labelled fields, notice, error, footer link. */
 @mixin auth-form {
     .brand {
@@ -220,16 +360,13 @@
     }
 
     .notice {
-        display: flex;
+        @include system-line(strip);
+
         align-items: flex-start;
-        gap: 0.625rem;
         margin: 1rem 0;
         padding: 0.875rem;
-        background: var(--surface);
-        border: 1px solid var(--border);
+        border-width: 1px;
         border-radius: var(--radius-lg);
-        color: var(--muted-foreground);
-        font-size: 0.75rem;
 
         lucide-icon {
             flex-shrink: 0;
@@ -245,12 +382,14 @@
     }
 
     .error {
+        @include system-line(strip);
+        @include system-line-danger;
+
         margin: 1rem 0 0;
         padding: 0.75rem 0.875rem;
-        background: var(--danger-surface);
-        border: 1px solid var(--danger-border);
+        border-width: 1px;
+        border-color: var(--danger);
         border-radius: var(--radius-lg);
-        color: var(--danger-strong);
         font-size: 0.8125rem;
     }
 
@@ -421,16 +560,13 @@
     }
 
     .notice {
-        display: flex;
+        @include system-line(strip);
+
         align-items: flex-start;
-        gap: 0.625rem;
         margin: 1rem 0;
         padding: 0.875rem;
-        background: var(--surface);
-        border: 1px solid var(--border);
+        border-width: 1px;
         border-radius: var(--radius-lg);
-        color: var(--muted-foreground);
-        font-size: 0.75rem;
         line-height: 1.55;
 
         lucide-icon {
@@ -453,12 +589,14 @@
     }
 
     .error {
+        @include system-line(strip);
+        @include system-line-danger;
+
         margin: 1rem 0 0;
         padding: 0.75rem 0.875rem;
-        background: var(--danger-surface);
-        border: 1px solid var(--danger-border);
+        border-width: 1px;
+        border-color: var(--danger);
         border-radius: var(--radius-lg);
-        color: var(--danger-strong);
         font-size: 0.8125rem;
     }
 
@@ -470,6 +608,53 @@
         lucide-icon {
             width: 1rem;
             height: 1rem;
+        }
+    }
+}
+
+/* The sidebar-style search field (icon at left, muted fill, no border until focus). Used by the
+   Chats sidebar and the Contacts list so the two cannot drift. Height follows --head-control. */
+@mixin search-field {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+
+    lucide-icon {
+        position: absolute;
+        top: 50%;
+        left: 0.75rem;
+        width: 1rem;
+        height: 1rem;
+        color: var(--muted-foreground);
+        transform: translateY(-50%);
+        pointer-events: none;
+    }
+
+    input {
+        width: 100%;
+        height: var(--head-control, 2.25rem);
+        padding: 0 1rem 0 2.25rem;
+        background: color-mix(in srgb, var(--muted) 60%, transparent);
+        border: 1px solid transparent;
+        border-radius: var(--radius-lg);
+        color: var(--foreground);
+        font-size: 0.875rem;
+        outline: none;
+        transition:
+            background-color 0.15s ease,
+            border-color 0.15s ease;
+
+        &::placeholder {
+            color: var(--muted-foreground);
+        }
+
+        &::-webkit-search-cancel-button {
+            display: none;
+        }
+
+        &:focus {
+            background: var(--muted);
+            border-color: color-mix(in srgb, var(--accent-tint) 30%, transparent);
         }
     }
 }
@@ -747,5 +932,310 @@ $phone-query: '(width < 40rem)';
 
     &::-webkit-scrollbar {
         display: none;
+    }
+}
+
+/*
+ * The outlined action beside a settings row ("Download", "Change", "Delete"), and the same button at
+ * dialog size. One definition, so the danger variant in a settings row and in the dialog it opens
+ * cannot drift apart: `$large` changes the size and nothing else.
+ */
+@mixin outline-action($danger: false, $large: false) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    background: transparent;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-lg);
+    color: var(--foreground);
+    font-weight: 500;
+    text-decoration: none;
+    white-space: nowrap;
+    transition:
+        background-color 0.15s ease,
+        border-color 0.15s ease;
+
+    @if $large {
+        height: 2.8rem;
+        padding: 0 1.2rem;
+        font-size: 0.9333rem;
+    } @else {
+        height: 2.4rem;
+        padding: 0 0.9333rem;
+        font-size: 0.8667rem;
+    }
+
+    @if $danger {
+        border-color: var(--danger-border);
+        color: var(--danger);
+    }
+
+    &:hover:not(:disabled) {
+        background: var(--hover);
+
+        @if $danger {
+            background: var(--danger-surface);
+        }
+    }
+
+    &:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--link);
+        outline-offset: 2px;
+    }
+}
+
+/*
+ * The danger look for a full-width submit (`button-primary` base): outlined, never a solid red fill,
+ * so it matches the danger variant of `outline-action` everywhere else. Include it after
+ * `button-primary` on the modifier selector (`.submit.is-destructive`).
+ */
+@mixin button-danger {
+    background: transparent;
+    border: 1px solid var(--danger-border);
+    color: var(--danger);
+
+    &:hover:not(:disabled) {
+        background: var(--danger-surface);
+        opacity: 1;
+    }
+}
+
+/*
+ * A button in a dialog's action row: `outline-action` for the neutral (Cancel) and danger variants,
+ * a filled primary for the confirming one. `.is-confirm` is accepted as an alias of `.is-primary`
+ * for the confirm dialog. One definition, so every dialog's buttons look and hover alike.
+ */
+@mixin dialog-button($large: false) {
+    @include outline-action(false, $large);
+
+    &.is-primary,
+    &.is-confirm {
+        background: var(--primary);
+        border-color: transparent;
+        color: var(--primary-foreground);
+        font-weight: 600;
+
+        &:hover:not(:disabled) {
+            background: var(--primary-hover);
+        }
+    }
+
+    &.is-danger {
+        @include outline-action(true, $large);
+    }
+}
+
+/* The right-aligned row of buttons at the foot of a dialog. */
+@mixin dialog-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.5rem;
+}
+
+/* A two-state switch as a `<button role="switch" aria-checked>`. */
+@mixin switch {
+    position: relative;
+    flex-shrink: 0;
+    width: 2.9333rem;
+    height: 1.7333rem;
+    padding: 0;
+    background: var(--switch-off);
+    border: none;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background-color 0.15s ease;
+
+    &::after {
+        position: absolute;
+        top: 0.2rem;
+        left: 0.2rem;
+        width: 1.3333rem;
+        height: 1.3333rem;
+        background: #fff;
+        border-radius: 50%;
+        content: '';
+        transition: transform 0.15s ease;
+    }
+
+    /* `.is-on` is for a purely visual switch inside a button that carries the state itself. */
+    &[aria-checked='true'],
+    &.is-on {
+        background: var(--primary);
+
+        &::after {
+            transform: translateX(1.2rem);
+        }
+    }
+
+    &:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--link);
+        outline-offset: 2px;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        &,
+        &::after {
+            transition: none;
+        }
+    }
+}
+
+/*
+ * A custom checkbox on a real `<input type="checkbox">` (so keyboard, forms and assistive tech keep
+ * working): dark surface, 1px border, primary fill with a check when checked, a focus ring.
+ */
+@mixin checkbox($size: 1.2rem) {
+    appearance: none;
+    flex-shrink: 0;
+    width: $size;
+    height: $size;
+    margin: 0;
+    background-color: var(--surface-raised);
+    background-position: center;
+    background-repeat: no-repeat;
+    background-size: 78%;
+    border: 1px solid var(--border-strong);
+    border-radius: 0.3rem;
+    cursor: pointer;
+    transition:
+        background-color 0.15s ease,
+        border-color 0.15s ease;
+
+    &:hover:not(:disabled) {
+        border-color: var(--primary);
+    }
+
+    &:checked {
+        background-color: var(--primary);
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23fff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-7'/%3E%3C/svg%3E");
+        border-color: var(--primary);
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--link);
+        outline-offset: 2px;
+    }
+
+    &:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        transition: none;
+    }
+}
+
+/*
+ * The shared look of the privacy dialogs (export, change email, change phone, delete account): a card
+ * over a scrim, a small step label, a title, labelled fields and a row of actions. Include it on the
+ * component's host rule; `$width` is the card's width.
+ */
+@mixin dialog-kit($width: 26rem) {
+    .backdrop {
+        @include modal-backdrop;
+
+        z-index: 75;
+    }
+
+    .dialog {
+        @include modal-card($width);
+
+        z-index: 76;
+        gap: 1.0667rem;
+        padding: 1.6rem;
+        border-radius: var(--radius-2xl);
+
+        @include phone-sheet(sheet);
+    }
+
+    .step {
+        color: var(--placeholder);
+        font-size: 0.8rem;
+    }
+
+    .title {
+        margin: 0;
+        color: var(--foreground);
+        font-size: 1.2rem;
+        font-weight: 600;
+        line-height: 1.4;
+    }
+
+    .text {
+        margin: 0;
+        color: var(--muted-foreground);
+        font-size: 0.8333rem;
+        line-height: 1.55;
+    }
+
+    .field {
+        display: flex;
+        flex-direction: column;
+        gap: 0.4rem;
+    }
+
+    .field label {
+        color: var(--muted-foreground);
+        font-size: 0.8667rem;
+    }
+
+    .field input {
+        height: 2.9333rem;
+        padding: 0 0.9333rem;
+        background: var(--background);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-lg);
+        color: var(--foreground);
+        font-size: 1rem;
+        outline: none;
+        transition: border-color 0.15s ease;
+
+        &::placeholder {
+            color: var(--placeholder);
+        }
+
+        &:focus {
+            border-color: color-mix(in srgb, var(--accent-tint) 60%, transparent);
+        }
+
+        &[aria-invalid='true'] {
+            border-color: var(--danger);
+        }
+    }
+
+    .error {
+        @include system-line(strip);
+        @include system-line-danger;
+
+        margin: 0;
+        padding: 0.75rem 0.875rem;
+        border-width: 1px;
+        border-color: var(--danger);
+        border-radius: var(--radius-lg);
+        font-size: 0.8333rem;
+    }
+
+    .actions {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        gap: 0.6667rem;
+    }
+
+    .btn {
+        @include dialog-button(true);
     }
 }

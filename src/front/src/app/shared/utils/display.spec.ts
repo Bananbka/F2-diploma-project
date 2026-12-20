@@ -1,4 +1,4 @@
-import { avatarKindFor, chatTitle, groupInitials, initials } from './display';
+import { avatarKindFor, chatTitle, dayLabel, groupInitials, initials } from './display';
 
 describe('groupInitials', () => {
     it('takes the first letter of up to two words', () => {
@@ -67,5 +67,38 @@ describe('avatarKindFor and chatTitle', () => {
         expect(chatTitle({ chat_type: 'group', title: 'Team' })).toBe('Team');
         expect(chatTitle({ chat_type: 'group', title: '' })).toBe('Untitled chat');
         expect(chatTitle({ chat_type: 'channel', title: '   ' })).toBe('Channel');
+    });
+});
+
+describe('dayLabel', () => {
+    const now = new Date(2026, 11, 20, 0, 5);
+    const at = (y: number, m: number, d: number, h = 12, min = 0) => new Date(y, m, d, h, min).toISOString();
+
+    it('says Today for the same local day, including either midnight edge', () => {
+        expect(dayLabel(at(2026, 11, 20, 0, 0), now)).toBe('Today');
+        expect(dayLabel(at(2026, 11, 20, 23, 59), now)).toBe('Today');
+    });
+
+    it('says Yesterday across midnight even when under an hour apart', () => {
+        expect(dayLabel(at(2026, 11, 19, 23, 59), now)).toBe('Yesterday');
+        expect(dayLabel(at(2026, 11, 19, 0, 0), now)).toBe('Yesterday');
+    });
+
+    it('uses a date without a year inside the current year', () => {
+        const expected = new Date(2026, 3, 17).toLocaleDateString(undefined, { day: 'numeric', month: 'long' });
+        expect(dayLabel(at(2026, 3, 17), now)).toBe(expected);
+        expect(dayLabel(at(2026, 3, 17), now)).not.toContain('2026');
+        expect(dayLabel(at(2026, 11, 18), now)).not.toBe('Yesterday');
+    });
+
+    it('adds the year for another year, and handles the new-year boundary', () => {
+        expect(dayLabel(at(2025, 3, 17), now)).toContain('2025');
+        const newYear = new Date(2027, 0, 1, 0, 5);
+        expect(dayLabel(at(2026, 11, 31, 23, 59), newYear)).toBe('Yesterday');
+        expect(dayLabel(at(2026, 11, 30), newYear)).toContain('2026');
+    });
+
+    it('is empty for an invalid stamp', () => {
+        expect(dayLabel('nope', now)).toBe('');
     });
 });

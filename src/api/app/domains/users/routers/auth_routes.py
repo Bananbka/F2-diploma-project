@@ -92,6 +92,7 @@ async def register(
     request: Request,
     db: AsyncSession = Depends(get_db),
     redis: Redis = Depends(get_redis),
+    mongo_db: AsyncIOMotorDatabase = Depends(get_mongo_db),
 ):
     await enforce_rate_limit(
         redis,
@@ -102,16 +103,35 @@ async def register(
         message="Too many accounts created from here. Please try again later.",
     )
 
+    # Before anything is looked up or stored: an account is never created without these.
+    if not user_in.confirm_age:
+        raise AppException(
+            400, "AGE_NOT_CONFIRMED", "You must confirm that you are at least 16 years old."
+        )
+    if user_in.accepted_terms_version != settings.TERMS_VERSION:
+        raise AppException(
+            400,
+            "TERMS_VERSION_MISMATCH",
+            "The terms and privacy notice changed. Reload the page and accept the current version.",
+        )
+
     existing_user = await get_user_by_email(db, email=user_in.email)
     if existing_user:
         raise AppException(409, "INVALID_EMAIL", "Email already exists.")
 
     # `phone_number` is unique in the database but nothing checked it, so a duplicate surfaced as
-    # an IntegrityError and a 500 rather than a field error the form could show.
-    if await user_service.get_user_by_phone(db, user_in.phone_number):
+    # an IntegrityError and a 500 rather than a field error the form could show. It is optional,
+    # and an account without one has nothing to collide with.
+    if user_in.phone_number and await user_service.get_user_by_phone(db, user_in.phone_number):
         raise AppException(409, "INVALID_PHONE", "Phone number already registered.")
 
     user = await user_service.create_user(db, user_in)
+    await audit.record(
+        mongo_db,
+        AuditEvent.TERMS_ACCEPTED,
+        user_id=user.id,
+        details={"version": user.terms_version, "via": "registration", "age_confirmed": True},
+    )
 
     otp = await generate_otp(redis, "email-verification", user_in.email)
     enqueue_email(EmailTasks.EMAIL_VERIFICATION, user_in.email, otp)

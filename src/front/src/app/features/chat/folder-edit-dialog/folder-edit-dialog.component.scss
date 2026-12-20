@@ -164,8 +164,7 @@ input[type='search'] {
     }
 
     input {
-        flex-shrink: 0;
-        accent-color: var(--primary);
+        @include ui.checkbox(1.2rem);
     }
 }
 
@@ -197,22 +196,5 @@ input[type='search'] {
 }
 
 .btn {
-    padding: 0.5rem 0.875rem;
-    background: var(--surface-raised);
-    border: none;
-    border-radius: var(--radius-lg);
-    color: var(--foreground);
-    font-size: 0.8125rem;
-    font-weight: 600;
-    cursor: pointer;
-
-    &.is-primary {
-        background: var(--primary);
-        color: var(--primary-foreground);
-    }
-
-    &:disabled {
-        opacity: 0.5;
-        cursor: not-allowed;
-    }
+    @include ui.dialog-button;
 }

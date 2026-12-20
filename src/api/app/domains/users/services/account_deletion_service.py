@@ -24,17 +24,21 @@ What happens instead, all in **one PostgreSQL transaction**:
   * private 1:1 chats keep the tombstone as a participant so the peer still sees who the history is
     with, but become read-only (see `messages_service.ensure_peer_not_deleted`); its read marker and
     mute state are cleared; a private chat whose peer is also deleted is deleted;
-  * contacts (both directions), folders, sticker packs, pack subscriptions and invite links created
-    by the account are removed.
+  * contacts (both directions), blocks (both directions), folders, sticker packs, pack
+    subscriptions and invite links created by the account are removed, and so are its chat
+    appearance, privacy settings, consent record and phone number.
 
 Public keys, signatures and distributions stay: they are public, and they are exactly what lets
 everyone else keep opening and verifying old messages.
 
-Everything else (object store, Mongo reactions/pins, audit scrub, Redis sessions, WebSocket notices)
-happens *after* the commit and is best-effort with logging, each step on its own, because it cannot
-join the transaction and must never turn a committed deletion into an error response.
+Everything else (object store, Mongo reactions/pins in every chat, audit scrub, Redis sessions,
+WebSocket notices) happens *after* the commit and is best-effort with logging, each step on its own,
+because it cannot join the transaction and must never turn a committed deletion into an error
+response. The steps that can fail and leave data behind are also recorded as a deletion job
+(`deletion_job_service`) and retried by a recurring task until they succeed.
 """
 
+import re
 import secrets
 import uuid
 from dataclasses import dataclass, field
@@ -67,7 +71,7 @@ from app.domains.crypto.models import (
 )
 from app.domains.crypto.services import epoch_service, identity_service
 from app.domains.stickers.models import Sticker, StickerPack, StickerPackSubscription
-from app.domains.users.models import User
+from app.domains.users.models import User, UserBlock
 from app.domains.users.schemas.user_schemas import DELETED_USER_FULL_NAME
 from app.infrastructure.services import redis_service
 from app.infrastructure.services.event_publisher import EventPublisher
@@ -117,7 +121,6 @@ def _tombstone_identifiers(token: str) -> dict[str, str]:
     return {
         "username": f"deleted-{token}",
         "email": f"deleted-{token}@deleted.invalid",
-        "phone_number": f"x{token[:19]}",
     }
 
 
@@ -331,6 +334,11 @@ async def _delete_account_once(
     await db.execute(
         delete(Contact).where(or_(Contact.owner_id == user_id, Contact.contact_id == user_id))
     )
+    await db.execute(
+        delete(UserBlock).where(
+            or_(UserBlock.blocker_id == user_id, UserBlock.blocked_id == user_id)
+        )
+    )
     await db.execute(delete(ChatFolder).where(ChatFolder.user_id == user_id))
     await db.execute(delete(ChatInviteLink).where(ChatInviteLink.created_by == user_id))
     await db.execute(
@@ -352,9 +360,16 @@ async def _delete_account_once(
     user.full_name = DELETED_USER_FULL_NAME
     user.username = placeholders["username"]
     user.email = placeholders["email"]
-    user.phone_number = placeholders["phone_number"]
+    user.phone_number = None
     user.bio = None
     user.avatar_url = None
+    # Everything else the account stored about its owner: chosen appearance (its uploaded image is
+    # removed with the other objects), who may see them, and the consent record.
+    user.chat_appearance = None
+    user.privacy_settings = None
+    user.terms_version = None
+    user.terms_accepted_at = None
+    user.age_confirmed_at = None
     # A valid hash of a secret nobody ever sees, rather than a sentinel string: the login path
     # runs bcrypt against whatever is stored, and a malformed hash would raise instead of failing.
     user.hashed_password = await get_password_hash_async(secrets.token_urlsafe(32))
@@ -402,48 +417,67 @@ async def purge_outside_postgres(mongo_db, minio, settings, outcome: DeletionOut
         return
 
     messages = mongo_db["messages"]
-    scope = {"chat_id": {"$in": outcome.chat_ids}}
 
-    # Reactions are the account's own activity, not content other members own. The messages they
-    # sit on are left exactly as they were.
+    # Reactions are the account's own activity, not content other members own, and they are
+    # removed in every chat, including ones the account left long before it was deleted. The
+    # messages they sit on are left exactly as they were.
     await safely(
         "reactions",
         messages.update_many(
-            {**scope, "reactions.user_id": user_id},
+            {"reactions.user_id": user_id},
             {"$pull": {"reactions": {"user_id": user_id}}},
         ),
     )
     # A pin is chat state and stays; only the attribution to the deleted account is dropped.
     await safely(
         "pins",
-        messages.update_many({**scope, "pinned_by": user_id}, {"$set": {"pinned_by": None}}),
+        messages.update_many({"pinned_by": user_id}, {"$set": {"pinned_by": None}}),
     )
 
     await scrub_audit_log(mongo_db, user_id, outcome.old_username)
 
 
-async def scrub_audit_log(mongo_db, user_id: uuid.UUID, old_username: str) -> None:
-    """Strip a removed account out of the security audit log. Never raises.
+def _audit_scrub_operations(
+    user_id: uuid.UUID, old_username: str | None, username_hmac: str | None
+) -> tuple[dict, dict, dict]:
+    """The three Mongo operations that remove an account from the audit log.
 
     The log is retained for a year but must not keep where the account signed in from, nor failed
-    sign-ins that identify it. The `account_deleted` record itself carries neither.
+    sign-ins that identify it, nor the digests of addresses it once used. The `account_deleted`
+    record itself carries none of these.
     """
-    audit_log = mongo_db["security_audit"]
-    await safely(
-        "audit client_ip",
-        audit_log.update_many({"user_id": user_id}, {"$unset": {"client_ip": ""}}),
-    )
+    unset = {"client_ip": "", "details.email_hmac": "", "details.old_email_hmac": ""}
 
     matches: list[dict] = [{"user_id": user_id}]
+    digest = username_hmac or (audit.username_digest(old_username) if old_username else None)
+    if digest:
+        # Attempts that matched no account are stored by digest, which is case-insensitive.
+        matches.append({"details.username_hmac": digest})
     if old_username:
-        # By digest for attempts that matched no account (a different letter case), and by the raw
-        # name for records written before digests.
-        matches.append({"details.username_hmac": audit.username_digest(old_username)})
-        matches.append({"details.username": old_username})
-    await safely(
-        "audit failed logins",
-        audit_log.delete_many({"event": "login_failed", "$or": matches}),
-    )
+        # Records written before digests carry the raw name, in whatever letter case was typed.
+        matches.append(
+            {"details.username": {"$regex": f"^{re.escape(old_username)}$", "$options": "i"}}
+        )
+
+    return {"user_id": user_id}, {"$unset": unset}, {"event": "login_failed", "$or": matches}
+
+
+async def scrub_audit_log(mongo_db, user_id: uuid.UUID, old_username: str) -> None:
+    """Strip a removed account out of the security audit log. Never raises."""
+    audit_log = mongo_db["security_audit"]
+    owner, unset, failed_logins = _audit_scrub_operations(user_id, old_username, None)
+    await safely("audit client_ip", audit_log.update_many(owner, unset))
+    await safely("audit failed logins", audit_log.delete_many(failed_logins))
+
+
+async def scrub_audit_log_strict(
+    mongo_db, user_id: uuid.UUID, old_username: str | None, username_hmac: str | None
+) -> None:
+    """The same scrub, but a failure is raised so a deletion job can retry it."""
+    audit_log = mongo_db["security_audit"]
+    owner, unset, failed_logins = _audit_scrub_operations(user_id, old_username, username_hmac)
+    await audit_log.update_many(owner, unset)
+    await audit_log.delete_many(failed_logins)
 
 
 async def notify_chats(publisher: EventPublisher, outcome: DeletionOutcome) -> None:

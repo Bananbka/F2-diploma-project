@@ -54,6 +54,7 @@ import {
 } from '../../../shared/emoji/emoji-autocomplete';
 import type { EmojiSearchRow } from '../../../shared/emoji/emoji-search-data';
 import { TwemojiPipe } from '../../../shared/emoji/twemoji.pipe';
+import { formatBytes } from '../../../shared/utils/format';
 import { readMediaSize } from '../../../shared/utils/image-meta';
 import { isTouchPrimary } from '../../../shared/utils/touch';
 import { LocationDialogComponent } from '../location-dialog/location-dialog.component';
@@ -493,13 +494,7 @@ export class ComposerComponent {
     }
 
     readableSize(bytes: number): string {
-        if (bytes < 1024) {
-            return `${bytes} B`;
-        }
-        if (bytes < 1024 * 1024) {
-            return `${Math.round(bytes / 1024)} KB`;
-        }
-        return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+        return formatBytes(bytes);
     }
 
     openFilePicker(): void {

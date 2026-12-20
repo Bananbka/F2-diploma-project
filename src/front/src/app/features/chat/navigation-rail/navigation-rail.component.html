@@ -78,16 +78,18 @@
 </nav>
 
 <div class="foot">
-    <button
-        type="button"
-        class="rail-button"
-        title="Settings"
-        data-settings-trigger
-        (click)="openSettings('profile', $event, true)"
-    >
-        <lucide-icon [img]="settingsIcon" />
-        <span class="sr-only">Settings</span>
-    </button>
+    @if (!narrow()) {
+        <button
+            type="button"
+            class="rail-button"
+            title="Settings"
+            data-settings-trigger
+            (click)="openSettings('profile', $event, true)"
+        >
+            <lucide-icon [img]="settingsIcon" />
+            <span class="sr-only">Settings</span>
+        </button>
+    }
 
     <div class="account">
         <button
@@ -133,6 +135,17 @@
                     <lucide-icon [img]="keyIcon" />
                     Change password
                 </button>
+                @if (narrow()) {
+                    <button
+                        type="button"
+                        role="menuitem"
+                        class="menu-item"
+                        (click)="openSettings('profile', accountTrigger, true)"
+                    >
+                        <lucide-icon [img]="settingsIcon" />
+                        Settings
+                    </button>
+                }
                 <button
                     type="button"
                     role="menuitem"

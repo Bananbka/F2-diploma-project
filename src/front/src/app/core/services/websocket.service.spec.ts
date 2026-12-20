@@ -263,3 +263,67 @@ describe('WebSocketService event stream', () => {
         });
     });
 });
+
+describe('WebSocketService stalled handshake (close 1006 without open)', () => {
+    let service: WebSocketService;
+    let original: typeof WebSocket;
+    let stalls: number;
+    const last = () => FakeSocket.instances[FakeSocket.instances.length - 1];
+
+    beforeEach(() => {
+        jasmine.clock().install();
+        original = window.WebSocket;
+        FakeSocket.instances = [];
+        (window as unknown as { WebSocket: unknown }).WebSocket = FakeSocket;
+        TestBed.configureTestingModule({
+            providers: [{ provide: ConfigService, useValue: { wsUrl: 'ws://test/ws' } }],
+        });
+        service = TestBed.inject(WebSocketService);
+        stalls = 0;
+        service.stalled.subscribe(() => (stalls += 1));
+    });
+
+    afterEach(() => {
+        service.disconnect();
+        (window as unknown as { WebSocket: unknown }).WebSocket = original;
+        jasmine.clock().uninstall();
+    });
+
+    it('signals after two consecutive connects that never opened, not after one', () => {
+        service.connect();
+        last().drop();
+        expect(stalls).toBe(0);
+        jasmine.clock().tick(31_000);
+        last().drop();
+        expect(stalls).toBe(1);
+    });
+
+    it('does not signal when the socket opened before dropping', () => {
+        service.connect();
+        last().open();
+        last().drop();
+        jasmine.clock().tick(31_000);
+        last().drop();
+        expect(stalls).toBe(0);
+    });
+
+    it('resets the count once a socket opens', () => {
+        service.connect();
+        last().drop();
+        jasmine.clock().tick(31_000);
+        last().open();
+        last().drop();
+        jasmine.clock().tick(31_000);
+        last().drop();
+        expect(stalls).toBe(0);
+    });
+
+    it('keeps the backoff: a stall does not reconnect by itself', () => {
+        service.connect();
+        last().drop();
+        jasmine.clock().tick(31_000);
+        const before = FakeSocket.instances.length;
+        last().drop();
+        expect(FakeSocket.instances.length).toBe(before);
+    });
+});

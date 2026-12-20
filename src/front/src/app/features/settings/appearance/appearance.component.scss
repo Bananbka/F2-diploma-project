@@ -138,17 +138,7 @@ select {
 }
 
 .reset {
-    padding: 0.5rem 1rem;
-    background: var(--danger-surface);
-    border: 1px solid var(--danger-border);
-    border-radius: var(--radius-lg);
-    color: var(--danger);
-    font-size: 0.8125rem;
-
-    &:focus-visible {
-        outline: 2px solid var(--link);
-        outline-offset: 2px;
-    }
+    @include ui.outline-action(true);
 }
 
 /* The preview mirrors the message bubble's rules, driven by the same custom properties. */
@@ -300,7 +290,7 @@ select {
 
     &[aria-checked='true'] {
         background: var(--primary);
-        color: var(--primary-foreground, #fff);
+        color: var(--primary-foreground);
     }
 
     &:focus-visible {

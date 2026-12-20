@@ -392,19 +392,15 @@
                                         class="tile"
                                         (click)="openSafety(peer()!)"
                                     >
-                                        <span class="tile-icon">
-                                            <lucide-icon [img]="shieldIcon" />
-                                        </span>
                                         <span class="tile-text">
                                             <span class="tile-title">Safety number</span>
-                                            <span class="mono tile-sub">
-                                                @if (safetyPreview().length) {
-                                                    {{ safetyPreview().join(' ') }}…
-                                                } @else {
-                                                    Compare to confirm no key was substituted
-                                                }
-                                            </span>
+                                            @if (!safetyPreview().length) {
+                                                <span class="tile-sub">Compare to confirm no key was substituted</span>
+                                            }
                                         </span>
+                                        @if (safetyPreview().length) {
+                                            <span class="mono tile-value">{{ safetyPreview().join(' ') }}…</span>
+                                        }
                                         <lucide-icon
                                             [img]="chevronRightIcon"
                                             class="tile-chevron"
@@ -432,6 +428,27 @@
                                                 </span>
                                             </button>
                                         }
+
+                                        <!-- Blocking only stops new private chats and presence reaching them; the
+                                             existing chat and its messages are untouched, and the sub-line says so. -->
+                                        <button
+                                            type="button"
+                                            class="tile"
+                                            [class.is-danger]="!peerBlocked()"
+                                            [disabled]="busy() || !blockedKnown()"
+                                            (click)="toggleBlock(other)"
+                                        >
+                                            <span class="tile-text">
+                                                <span class="tile-title">{{ peerBlocked() ? 'Unblock' : 'Block' }}</span>
+                                                <span class="tile-sub">
+                                                    @if (peerBlocked()) {
+                                                        They can start a private chat with you again
+                                                    } @else {
+                                                        They cannot start a private chat with you or see when you are online
+                                                    }
+                                                </span>
+                                            </span>
+                                        </button>
                                     }
                                 }
                             </section>
@@ -866,23 +883,9 @@
     #savedBlock
     let-member
 >
-    <p class="saved-note">
-        <lucide-icon [img]="checkIcon" />
-        Saved as a contact
-    </p>
-    @if (renamingContact() === member.userId) {
-        <input
-            class="alias-input"
-            type="text"
-            maxlength="64"
-            aria-label="Contact name"
-            [value]="aliasDraft()"
-            (input)="aliasDraft.set($any($event.target).value)"
-            (keydown.enter)="commitRenameContact(member)"
-            (keydown.escape)="renamingContact.set(null); $event.stopPropagation()"
-            (blur)="commitRenameContact(member)"
-        />
-    } @else {
+<div class="saved-row">
+    <p class="saved-note">Saved as a contact</p>
+    @if (renamingContact() !== member.userId) {
         <div class="saved-actions">
             <button
                 type="button"
@@ -902,4 +905,18 @@
             </button>
         </div>
     }
+</div>
+@if (renamingContact() === member.userId) {
+    <input
+        class="alias-input"
+        type="text"
+        maxlength="64"
+        aria-label="Contact name"
+        [value]="aliasDraft()"
+        (input)="aliasDraft.set($any($event.target).value)"
+        (keydown.enter)="commitRenameContact(member)"
+        (keydown.escape)="renamingContact.set(null); $event.stopPropagation()"
+        (blur)="commitRenameContact(member)"
+    />
+}
 </ng-template>

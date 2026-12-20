@@ -1,0 +1,128 @@
+@use 'ui';
+
+:host {
+    display: contents;
+}
+
+@include ui.dialog-kit(32rem);
+
+.form {
+    display: flex;
+    flex-direction: column;
+    gap: 1.0667rem;
+}
+
+.consequences {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5333rem;
+
+    .lead {
+        margin: 0;
+        color: var(--foreground);
+        font-size: 0.9rem;
+        line-height: 1.55;
+    }
+
+    ul {
+        margin: 0;
+        padding-left: 1.2rem;
+        color: var(--muted-foreground);
+        font-size: 0.8667rem;
+        line-height: 1.65;
+    }
+}
+
+.choices {
+    display: flex;
+    flex-direction: column;
+    gap: 0.6667rem;
+    margin: 0;
+    padding: 0;
+    border: 0;
+
+    legend {
+        margin-bottom: 0.6667rem;
+        padding: 0;
+        color: var(--foreground);
+        font-size: 0.8667rem;
+        font-weight: 600;
+    }
+}
+
+.choice {
+    display: flex;
+    gap: 0.8rem;
+    align-items: flex-start;
+    padding: 0.9333rem 1.0667rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-2xl);
+    cursor: pointer;
+
+    &.is-selected {
+        background: var(--selected);
+        border-color: var(--primary);
+    }
+
+    input {
+        margin: 0.2rem 0 0;
+        accent-color: var(--primary);
+    }
+
+    &:has(input:focus-visible) {
+        outline: 2px solid var(--link);
+        outline-offset: 2px;
+    }
+}
+
+.choice-text {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+}
+
+.choice-title {
+    color: var(--foreground);
+    font-size: 0.9333rem;
+    font-weight: 500;
+}
+
+.choice-sub {
+    color: var(--muted-foreground);
+    font-size: 0.8333rem;
+    line-height: 1.55;
+}
+
+.check {
+    display: flex;
+    gap: 0.8rem;
+    align-items: flex-start;
+    color: var(--foreground);
+    font-size: 0.9rem;
+    line-height: 1.5;
+    cursor: pointer;
+
+    input {
+        @include ui.checkbox(1.2rem);
+
+        margin-top: 0.0667rem;
+    }
+}
+
+.copy {
+    margin: 0;
+    color: var(--muted-foreground);
+    font-size: 0.8667rem;
+}
+
+.link {
+    padding: 0;
+    background: none;
+    border: none;
+    color: var(--link);
+    font-size: inherit;
+
+    &:hover:not(:disabled) {
+        text-decoration: underline;
+    }
+}

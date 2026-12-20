@@ -223,7 +223,7 @@
         // Hover or keyboard focus turns "Added" into the action it actually performs.
         &:hover:not(:disabled),
         &:focus-visible {
-            color: var(--destructive, var(--foreground));
+            color: var(--danger);
 
             .added {
                 display: none;
@@ -279,7 +279,7 @@
 
 .error {
     margin: 0.75rem 0 0;
-    color: var(--destructive, #f87171);
+    color: var(--danger);
     font-size: 0.8125rem;
 }
 

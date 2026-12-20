@@ -1,6 +1,22 @@
 <div class="card">
     @if (valid()) {
-        @if (interactive()) {
+        @if (!showMap()) {
+            <!-- No request has been made: the map is fetched only when the user asks for it. -->
+            @if (interactive()) {
+                <button
+                    type="button"
+                    class="thumb placeholder"
+                    (click)="loadMap()"
+                >
+                    <span class="placeholder-title">Tap to load the map</span>
+                    <span class="placeholder-sub">Map tiles for this area are fetched through this server.</span>
+                </button>
+            } @else {
+                <div class="thumb placeholder">
+                    <span class="placeholder-title">Map not loaded</span>
+                </div>
+            }
+        } @else if (interactive()) {
             <button
                 type="button"
                 class="thumb"

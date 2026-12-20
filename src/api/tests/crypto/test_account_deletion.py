@@ -171,7 +171,7 @@ async def test_deleted_account_is_anonymised_locked_out_and_its_names_are_free()
         assert row.public_key, "the public key is public and stays"
 
         # Sessions die immediately.
-        assert (await alice.get("/profile/me")).status_code in (401, 403)
+        assert (await alice.get("/profile/me")).status_code == 401
 
         # The old credentials no longer work, and say nothing different from "wrong password".
         async with httpx.AsyncClient(base_url=BASE, headers=rate_limit_bypass_headers()) as anon:
@@ -191,6 +191,7 @@ async def test_deleted_account_is_anonymised_locked_out_and_its_names_are_free()
                 "email": before["email"],
                 "phone_number": f"+38067{uuid.uuid4().int % 10_000_000:07d}",
                 "public_key": "legacy", "encrypted_private_key": "legacy",
+                "confirm_age": True, "accepted_terms_version": app_settings.TERMS_VERSION,
             })
             assert r.status_code == 200, r.text
             assert r.json()["data"]["id"] != str(alice_id)
@@ -235,6 +236,8 @@ async def test_audit_event_is_recorded_without_personal_data():
         assert doc.get("client_ip") is None
         assert set(doc["details"]) <= {
             "chats_left", "chats_deleted", "private_chats_frozen", "ownership_transfers",
+            # A boolean about what the owner asked for; no content, name or address.
+            "messages_requested_deleted",
         }
     finally:
         mongo.close()
@@ -245,7 +248,7 @@ async def test_second_delete_is_not_possible():
     alice, alice_id = await _register_user()
     try:
         assert (await _delete_account(alice)).status_code == 200
-        assert (await _delete_account(alice)).status_code in (401, 403)
+        assert (await _delete_account(alice)).status_code == 401
     finally:
         await alice.aclose()
 
@@ -710,6 +713,7 @@ async def test_usernames_starting_with_deleted_are_reserved(name):
                 "email": f"sq{uuid.uuid4().hex[:10]}@example.com",
                 "phone_number": f"+38063{uuid.uuid4().int % 10_000_000:07d}",
                 "public_key": "legacy", "encrypted_private_key": "legacy",
+                "confirm_age": True, "accepted_terms_version": app_settings.TERMS_VERSION,
             })
             assert r.status_code == 422, r.text
     finally:
@@ -758,7 +762,11 @@ async def test_a_tombstone_cannot_authenticate_or_recover():
         async with httpx.AsyncClient(
             base_url=BASE, headers={**rate_limit_bypass_headers(), "Cookie": cookie_header}
         ) as old_session:
-            assert (await old_session.get("/profile/me")).status_code in (401, 403)
+            # B2: another still-open session must be told 401 (the client signs out only on
+            # 401), never 403 ACCOUNT_DISABLED, for both the access and the refresh path.
+            r = await old_session.get("/profile/me")
+            assert r.status_code == 401, r.text
+            assert r.json()["error_code"] != "ACCOUNT_DISABLED"
             assert (await old_session.post("/auth/refresh")).status_code == 401
 
         async with httpx.AsyncClient(base_url=BASE, headers=rate_limit_bypass_headers()) as anon:

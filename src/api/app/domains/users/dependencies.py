@@ -57,11 +57,9 @@ async def get_current_unverified_user(
     if user is None:
         raise AppException(401, "INVALID_TOKEN", "Invalid token.")
 
-    # `is_active` existed on the model and was read nowhere, so disabling an account did nothing:
-    # existing sessions kept working and the holder could sign in again.
-    if not user.is_active:
-        raise AppException(403, "ACCOUNT_DISABLED", "This account has been disabled.")
-
+    # Revocation is judged before `is_active`: account deletion sets both, and a session that
+    # predates it must get the same 401 as any other ended session (the client only signs out on
+    # 401). A tombstone is always a 401 and never reveals that the account existed.
     iat = payload.get("iat")
     if iat:
         logout_timestamp = await redis.get(f"force_logout:{user.id}")
@@ -75,6 +73,18 @@ async def get_current_unverified_user(
                 "SESSION_EXPIRED",
                 "Your session was terminated. Please log in again.",
             )
+
+    if user.deleted_at is not None:
+        raise AppException(
+            status.HTTP_401_UNAUTHORIZED,
+            "SESSION_EXPIRED",
+            "Your session was terminated. Please log in again.",
+        )
+
+    # `is_active` existed on the model and was read nowhere, so disabling an account did nothing:
+    # existing sessions kept working and the holder could sign in again.
+    if not user.is_active:
+        raise AppException(403, "ACCOUNT_DISABLED", "This account has been disabled.")
 
     return user
 

@@ -45,37 +45,5 @@
 }
 
 .btn {
-    padding: 0.5rem 1rem;
-    background: var(--muted);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    color: var(--foreground);
-    font-size: 0.875rem;
-    font-weight: 500;
-    cursor: pointer;
-
-    &:hover {
-        background: var(--surface-raised);
-    }
-
-    &:focus-visible {
-        outline: 2px solid var(--link);
-        outline-offset: 2px;
-    }
-
-    &.is-confirm {
-        background: var(--primary);
-        border-color: transparent;
-        color: var(--primary-foreground);
-
-        &:hover {
-            opacity: 0.9;
-        }
-
-        &.is-danger {
-            background: var(--danger-surface);
-            border-color: var(--danger-border);
-            color: var(--danger-strong);
-        }
-    }
+    @include ui.dialog-button;
 }

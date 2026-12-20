@@ -34,7 +34,7 @@ from app.domains.crypto.models import (
 )
 from app.domains.stickers.models import StickerPack
 from app.domains.users.models import User
-from app.domains.users.services import account_deletion_service
+from app.domains.users.services import account_deletion_service, deletion_job_service
 from app.infrastructure.minio import MinioClient
 from app.infrastructure.services.event_publisher import EventPublisher
 
@@ -183,6 +183,18 @@ async def _purge_one(
         return "deleted"
 
     await safely("notify", account_deletion_service.notify_chats(publisher, outcome))
+    # Recorded so that a storage or Mongo failure in the purge below is retried, not forgotten.
+    await safely("job", deletion_job_service.register(mongo_db, user_id, delete_messages=False))
+    await safely(
+        "job",
+        deletion_job_service.attach_outcome(
+            mongo_db,
+            user_id,
+            avatar_url=outcome.avatar_url,
+            sticker_urls=outcome.sticker_urls,
+            old_username=outcome.old_username,
+        ),
+    )
     await safely(
         "purge",
         account_deletion_service.purge_outside_postgres(mongo_db, minio, config, outcome),

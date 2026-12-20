@@ -1,5 +1,6 @@
 import asyncio
 import enum
+import uuid
 from datetime import datetime, timedelta, timezone
 
 from smtplib import SMTPException
@@ -22,7 +23,7 @@ from app.domains.chats.models import Chat  # noqa: F401
 from app.domains.crypto.models import UserDevice  # noqa: F401
 from app.domains.stickers.models import StickerPack  # noqa: F401
 from app.domains.users.models import User  # noqa: F401
-from app.domains.users.services import unverified_cleanup_service
+from app.domains.users.services import deletion_job_service, unverified_cleanup_service
 from app.domains.users.services.auth_service import OTP_TTL_SECONDS
 from app.domains.users.services.mail_payload import (
     InvalidMailPayload,
@@ -94,9 +95,34 @@ async def send_email_verification_email(email_to: str, otp: str):
     await fm.send_message(message)
 
 
+async def send_email_change_email(email_to: str, otp: str):
+    html_content = f"""
+    <div style="font-family: Arial, sans-serif; padding: 20px;">
+        <h2>Confirm your new email address - Mess&amp;Gags</h2>
+        <p>Your confirmation code:</p>
+        <h1 style="color: #4CAF50; letter-spacing: 5px;">{otp}</h1>
+        <p style="font-size: 12px;">
+            The code is valid for 10 minutes. If you did not ask to use this address for a
+            Mess&amp;Gags account, ignore this message and nothing will change.
+        </p>
+    </div>
+    """
+
+    message = MessageSchema(
+        subject="Confirm your new email address",
+        recipients=[email_to],
+        body=html_content,
+        subtype=MessageType.html,
+    )
+
+    fm = FastMail(conf)
+    await fm.send_message(message)
+
+
 class EmailTasks(enum.Enum):
     PASSWORD_RESET = "password_reset"
     EMAIL_VERIFICATION = "email_verification"
+    EMAIL_CHANGE = "email_change"
 
 
 def _smtp_code(error: BaseException) -> int | None:
@@ -161,6 +187,8 @@ def send_email(type_: str, payload: str, **legacy: object) -> bool:
                 func = send_password_reset_email
             case EmailTasks.EMAIL_VERIFICATION.value:
                 func = send_email_verification_email
+            case EmailTasks.EMAIL_CHANGE.value:
+                func = send_email_change_email
             case _:
                 raise ValueError("Unknown email type")
 
@@ -242,3 +270,50 @@ def purge_unverified_accounts_task() -> None:
         f"UNVERIFIED ACCOUNTS: deleted {result.deleted}, tombstoned {result.tombstoned}, "
         f"skipped {result.skipped}, failed {result.failed}"
     )
+
+
+async def _process_deletion_jobs(only: uuid.UUID | None) -> deletion_job_service.JobRunResult:
+    engine = create_async_engine(settings.DATABASE_URL, poolclass=NullPool, hide_parameters=True)
+    mongo = AsyncIOMotorClient(settings.MONGO_URL, uuidRepresentation="standard")
+    events = aioredis.from_url(settings.EVENTS_REDIS_URL, decode_responses=True)
+
+    try:
+        return await deletion_job_service.run_pending(
+            async_sessionmaker(bind=engine, expire_on_commit=False),
+            mongo[settings.MONGO_DB_NAME],
+            minio_manager,
+            RedisEventPublisher(events),
+            settings,
+            only=only,
+        )
+    finally:
+        await events.aclose()
+        mongo.close()
+        await engine.dispose()
+
+
+# Acknowledged only after it has run, so a worker that dies half-way (deleting thousands of
+# messages takes a while) hands the job to another one instead of losing it. The job itself is
+# kept in MongoDB until every step succeeded, and the beat schedule re-runs whatever remains.
+@shared_task(
+    autoretry_for=(Exception,),
+    max_retries=5,
+    retry_backoff=True,
+    acks_late=True,
+)
+def process_deletion_jobs_task(user_id: str | None = None) -> None:
+    """Finish what account deletion left to do outside Postgres.
+
+    With `user_id` it handles that account's job right away (the hand-off from the deletion
+    request); without, every outstanding job (the recurring sweep). Logged by counts only, never by
+    content or names.
+    """
+    only = uuid.UUID(user_id) if user_id else None
+    result = asyncio.run(_process_deletion_jobs(only))
+    logger.info(
+        f"DELETION JOBS: finished {result.finished}, pending {result.pending}, "
+        f"discarded {result.discarded}"
+    )
+    if only is not None and result.pending:
+        # Raised so the retry policy above backs off and tries again; the sweep is the last resort.
+        raise RuntimeError("deletion job incomplete")

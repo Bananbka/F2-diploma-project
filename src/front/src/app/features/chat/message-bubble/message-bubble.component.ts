@@ -55,6 +55,7 @@ import { LongPressDirective, LongPressEvent } from '../../../shared/ui/long-pres
 import { SkeletonComponent } from '../../../shared/ui/skeleton/skeleton.component';
 import { SkeletonRegionComponent } from '../../../shared/ui/skeleton/skeleton-region.component';
 import { messageTime } from '../../../shared/utils/display';
+import { formatBytes } from '../../../shared/utils/format';
 import { resolveImageType, typeMayBeTransparent } from '../../../shared/utils/image-meta';
 import { PublicObjectUrlPipe } from '../../../shared/utils/public-object-url';
 import { safeFileName } from '../../../shared/utils/safe-file-name';
@@ -916,13 +917,7 @@ export class MessageBubbleComponent {
     }
 
     readableSize(bytes: number): string {
-        if (bytes < 1024) {
-            return `${bytes} B`;
-        }
-        if (bytes < 1024 * 1024) {
-            return `${Math.round(bytes / 1024)} KB`;
-        }
-        return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+        return formatBytes(bytes);
     }
 
     mediaStatus(url: string): MediaStatus {

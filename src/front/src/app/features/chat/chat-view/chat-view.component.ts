@@ -3,6 +3,7 @@ import {
     ChangeDetectionStrategy,
     Component,
     computed,
+    DestroyRef,
     effect,
     ElementRef,
     inject,
@@ -61,7 +62,7 @@ import { DismissOnEscapeDirective } from '../../../shared/ui/dismiss/dismiss-on-
 import { HelpTipComponent } from '../../../shared/ui/help-tip/help-tip.component';
 import { SkeletonComponent } from '../../../shared/ui/skeleton/skeleton.component';
 import { SkeletonRegionComponent } from '../../../shared/ui/skeleton/skeleton-region.component';
-import { avatarKindFor, DELETED_USER_LABEL } from '../../../shared/utils/display';
+import { avatarKindFor, dayLabel,DELETED_USER_LABEL } from '../../../shared/utils/display';
 import { SettingsService } from '../../settings/settings.service';
 import { ChatBackgroundComponent } from '../chat-background/chat-background.component';
 import { ComposedMessage, ComposerComponent } from '../composer/composer.component';
@@ -106,6 +107,9 @@ const UNREAD_TOP_GAP_PX = 8;
 
 /** Further from the bottom than this, the "to latest" button appears. */
 const TO_LATEST_THRESHOLD_PX = 240;
+
+/** The floating date chip fades out this long after scrolling stops. */
+export const DAY_CHIP_HIDE_MS = 1500;
 
 /** A detached window starts fetching newer messages this close to its bottom. */
 const NEWER_PREFETCH_PX = 400;
@@ -179,6 +183,26 @@ export class ChatViewComponent {
     readonly unreadBelow = computed(() => this.chat()?.unread_count ?? 0);
     /** The reader has scrolled away from the newest message. */
     readonly awayFromLatest = signal(false);
+
+    /** Day of the message at the top of the pane, for the floating chip; null until one is known. */
+    readonly dayChipLabel = signal<string | null>(null);
+    /** The chip shows only while the list is moving. */
+    readonly dayChipVisible = signal(false);
+    private dayChipTimer: ReturnType<typeof setTimeout> | null = null;
+    private dayChipFrame = 0;
+    private readonly destroyRef = inject(DestroyRef);
+
+    /** Send time by row id, for resolving the top row's day without touching the message objects. */
+    private readonly rowTimes = computed(() => {
+        const times = new Map<string, string>();
+        for (const item of this.conversation()) {
+            if (item.kind === 'message' || item.kind === 'pending') {
+                const message = this.bubbleMessage(item);
+                times.set(message.id, message.createdAt);
+            }
+        }
+        return times;
+    });
     /** The round "to latest" button: away from the bottom, or on a window that does not reach it. */
     readonly showToLatest = computed(() => !this.jumpLoading() && (this.detached() || this.awayFromLatest()));
     readonly hasMoreHistory = this.store.hasMoreHistory;
@@ -357,6 +381,11 @@ export class ChatViewComponent {
     }
 
     constructor() {
+        this.destroyRef.onDestroy(() => {
+            this.clearDayChipTimer();
+            cancelAnimationFrame(this.dayChipFrame);
+        });
+
         // A notice nobody dismisses clears itself; a new one restarts the clock.
         effect((onCleanup) => {
             if (!this.realtimeError()) {
@@ -673,6 +702,64 @@ export class ChatViewComponent {
         return document.visibilityState === 'visible' && document.hasFocus();
     }
 
+    private clearDayChipTimer(): void {
+        if (this.dayChipTimer !== null) {
+            clearTimeout(this.dayChipTimer);
+            this.dayChipTimer = null;
+        }
+    }
+
+    /** At most one measurement per frame, however fast the scroll events arrive. */
+    private scheduleDayChip(element: HTMLElement): void {
+        if (this.dayChipFrame) {
+            return;
+        }
+        this.dayChipFrame = requestAnimationFrame(() => {
+            this.dayChipFrame = 0;
+            this.updateDayChip(element);
+        });
+    }
+
+    /**
+     * Label the chip with the day of the first row still showing at the top of the pane. Rows are in
+     * time order in the DOM, so a binary search finds it in O(log n) measurements. Hidden at the very
+     * bottom, where the newest messages are plainly "now" and the chip would only cover them.
+     */
+    private updateDayChip(element: HTMLElement): void {
+        this.clearDayChipTimer();
+        const fromBottom = element.scrollHeight - element.scrollTop - element.clientHeight;
+        const rows = element.querySelectorAll<HTMLElement>('[id^="msg-"]');
+        if (rows.length === 0 || fromBottom < 8) {
+            this.dayChipVisible.set(false);
+            return;
+        }
+
+        const top = element.getBoundingClientRect().top;
+        let low = 0;
+        let high = rows.length - 1;
+        while (low < high) {
+            const mid = (low + high) >> 1;
+            if (rows[mid].getBoundingClientRect().bottom > top) {
+                high = mid;
+            } else {
+                low = mid + 1;
+            }
+        }
+
+        const iso = this.rowTimes().get(rows[low].id.slice('msg-'.length));
+        const label = iso ? dayLabel(iso) : '';
+        if (!label) {
+            this.dayChipVisible.set(false);
+            return;
+        }
+        this.dayChipLabel.set(label);
+        this.dayChipVisible.set(true);
+        this.dayChipTimer = setTimeout(() => {
+            this.dayChipTimer = null;
+            this.dayChipVisible.set(false);
+        }, DAY_CHIP_HIDE_MS);
+    }
+
     private updateAwayFromLatest(element: HTMLElement): void {
         const fromBottom = element.scrollHeight - element.scrollTop - element.clientHeight;
         this.awayFromLatest.set(fromBottom > TO_LATEST_THRESHOLD_PX);
@@ -778,6 +865,7 @@ export class ChatViewComponent {
             this.stick?.onScroll();
         }
         this.updateAwayFromLatest(element);
+        this.scheduleDayChip(element);
 
         this.maybeLoadNewer(true);
 

@@ -1,10 +1,13 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { inject, Injectable, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 
+import { LEGAL_VERSION } from '../legal/legal-version';
 import { UserProfile } from '../models/chat.model';
 import { AppearanceStore } from './appearance-store.service';
 import { AuthApiService, RegisterRequest, RewrappedIdentity } from './auth-api.service';
+import { forgetAccountData, forgetBrowserData } from './browser-data.service';
 import { CryptoApiService } from './crypto-api.service';
 import { KeyStoreService, UnlockStageReporter } from './key-store.service';
 import { MessageService } from './message.service';
@@ -52,8 +55,12 @@ export interface RegisterInput {
     fullName: string;
     username: string;
     email: string;
+    /** Optional: an empty string means none, and nothing is sent. */
     phoneNumber: string;
     password: string;
+    /** The two checkboxes. Registration is refused without them, here and on the server. */
+    confirmAge: boolean;
+    acceptedTerms: boolean;
 }
 
 /**
@@ -85,6 +92,8 @@ export class SessionService {
 
     private socketEndBound = false;
     private lastSocketRefresh = 0;
+    private lastStallRefresh = 0;
+    private socketRefreshing = false;
 
     readonly user = signal<UserProfile | null>(null);
     /** False until the initial `me()` probe settles, so guards do not redirect on a cold reload. */
@@ -124,12 +133,18 @@ export class SessionService {
     }
 
     async register(input: RegisterInput): Promise<void> {
+        // The form already blocks this; a caller that skips the form must not skip the consent.
+        if (!input.confirmAge || !input.acceptedTerms) {
+            throw new Error('age and terms must be confirmed');
+        }
         const payload: RegisterRequest = {
             full_name: input.fullName,
             username: input.username,
             password: input.password,
             email: input.email,
-            phone_number: input.phoneNumber,
+            phone_number: input.phoneNumber.trim() || null,
+            confirm_age: input.confirmAge,
+            accepted_terms_version: LEGAL_VERSION,
             public_key: LEGACY_KEY_PLACEHOLDER,
             encrypted_private_key: LEGACY_KEY_PLACEHOLDER,
         };
@@ -198,6 +213,33 @@ export class SessionService {
         }
         this.socketEndBound = true;
         this.ws.sessionEnded.subscribe(() => void this.onSocketSessionEnded());
+        this.ws.stalled.subscribe(() => void this.onSocketStalled());
+    }
+
+    /**
+     * Reconnects keep failing before opening: the access cookie may have expired (laptop sleep) and
+     * the handshake refusal is invisible to the browser. Try one silent refresh, at most once a
+     * minute and never two at a time. Only a 401 from the refresh ends the session; a network error
+     * leaves the backoff to keep trying.
+     */
+    private async onSocketStalled(): Promise<void> {
+        const now = Date.now();
+        if (this.socketRefreshing || now - this.lastStallRefresh < 60_000) {
+            return;
+        }
+        this.lastStallRefresh = now;
+        this.socketRefreshing = true;
+        try {
+            await firstValueFrom(this.authApi.refresh());
+        } catch (error) {
+            if (error instanceof HttpErrorResponse && error.status === 401) {
+                await this.endSession();
+            }
+            return;
+        } finally {
+            this.socketRefreshing = false;
+        }
+        this.ws.connect();
     }
 
     /**
@@ -218,6 +260,10 @@ export class SessionService {
             }
         }
 
+        await this.endSession();
+    }
+
+    private async endSession(): Promise<void> {
         this.ws.disconnect();
         await this.keyStore.lock();
         this.messages.forgetOpened();
@@ -317,12 +363,15 @@ export class SessionService {
      * socket go, exactly as on logout, plus the device id — the server keeps the deleted account's
      * public keys under it.
      *
-     * `TrustStoreService` is deliberately left alone. It holds public fingerprints of *other* people,
-     * keyed by the (own id, peer id) pair, so it is no part of this account's data; and forgetting a confirmed
-     * number costs the only defence against a later key substitution.
+     * This browser's local record for the account (`forgetAccountData`) goes with it. Those records are
+     * keyed by the account's own id, so they can never apply to a later account, and what they hold is
+     * about the deleted account's contacts. The only thing this costs is a safety number the user
+     * confirmed under an account that no longer exists. `forgetBrowser` (the dialog's checkbox) clears
+     * the whole local record instead (`forgetBrowserData`).
      */
-    async deleteAccount(password: string): Promise<void> {
-        await firstValueFrom(this.profileApi.deleteAccount(password));
+    async deleteAccount(password: string, deleteMessages = false, forgetBrowser = true): Promise<void> {
+        const accountId = this.user()?.id ?? '';
+        await firstValueFrom(this.profileApi.deleteAccount(password, deleteMessages));
 
         this.ws.disconnect();
         await this.keyStore.lock();
@@ -331,9 +380,33 @@ export class SessionService {
         this.appearance.clear();
         this.user.set(null);
         writeHint(false);
+        // What this browser remembers for the account (confirmed safety numbers, pinned peers, recents)
+        // is always removed: it is about the account's own contacts and means nothing once it is gone.
+        // "Also forget this browser" widens that to everything, other accounts included. Callers that
+        // want an in-memory-clean start follow this with a page load.
+        forgetAccountData(accountId);
+        if (forgetBrowser) {
+            forgetBrowserData();
+        }
     }
 
-    async logout(): Promise<void> {
+    /** Re-read the signed-in profile after something that changes it (email, phone, terms). */
+    async refreshUser(): Promise<void> {
+        this.user.set(await firstValueFrom(this.authApi.me()));
+    }
+
+    /** Record acceptance of the current terms for an account that has none on file. */
+    async acceptTerms(): Promise<void> {
+        await firstValueFrom(this.profileApi.acceptTerms(LEGAL_VERSION));
+        await this.refreshUser();
+    }
+
+    /**
+     * `forgetBrowser` is the unchecked-by-default box on the sign-out menu: also clear this browser's
+     * local record (confirmed safety numbers and the rest). Done in the same `finally` as the rest of
+     * the local clean-up, so a dead network cannot leave it undone.
+     */
+    async logout(forgetBrowser = false): Promise<void> {
         try {
             await firstValueFrom(this.authApi.logout());
         } finally {
@@ -346,6 +419,9 @@ export class SessionService {
             this.appearance.clear();
             this.user.set(null);
             writeHint(false);
+            if (forgetBrowser) {
+                forgetBrowserData();
+            }
         }
     }
 }

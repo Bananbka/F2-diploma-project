@@ -83,12 +83,16 @@ export interface UserProfile {
     full_name: string;
     username: string;
     email: string;
-    phone_number: string;
+    /** Optional since the GDPR work: an account may have no phone number at all. */
+    phone_number: string | null;
     public_key: string;
     bio: string | null;
     avatar_url: string | null;
     is_active: boolean;
     is_deleted?: boolean;
+    /** The terms version this account accepted; null or absent for an account that predates the terms. */
+    terms_version?: string | null;
+    terms_accepted_at?: string | null;
 }
 
 export interface UserSearchResult {

@@ -16,12 +16,18 @@ import { ToastService } from '../../../core/services/toast.service';
                     class="toast"
                     [class.is-error]="toast.tone === 'error'"
                     [attr.role]="toast.tone === 'error' ? 'alert' : 'status'"
+                    [style.--sl-duration.ms]="toast.durationMs"
+                    (mouseenter)="pause(toast.id)"
+                    (mouseleave)="resume(toast.id)"
+                    (focusin)="pause(toast.id)"
+                    (focusout)="resume(toast.id)"
                 >
-                    <span>{{ toast.message }}</span>
+                    <span class="sl-label">{{ toast.tone === 'error' ? 'Failed' : 'Notice' }}</span>
+                    <span class="sl-text">{{ toast.message }}</span>
                     @if (toast.action; as action) {
                         <button
                             type="button"
-                            class="action"
+                            class="sl-link"
                             (click)="act(toast.id)"
                         >
                             {{ action.label }}
@@ -29,16 +35,23 @@ import { ToastService } from '../../../core/services/toast.service';
                     }
                     <button
                         type="button"
+                        class="sl-dismiss"
                         aria-label="Dismiss"
                         (click)="dismiss(toast.id)"
                     >
                         <lucide-icon [img]="closeIcon" />
                     </button>
+                    <span
+                        class="sl-sweep"
+                        aria-hidden="true"
+                    ></span>
                 </div>
             }
         </div>
     `,
     styles: `
+        @use 'ui';
+
         .stack {
             position: fixed;
             right: 1rem;
@@ -51,51 +64,10 @@ import { ToastService } from '../../../core/services/toast.service';
         }
 
         .toast {
-            display: flex;
-            align-items: flex-start;
-            gap: 0.75rem;
-            padding: 0.75rem 0.875rem;
-            background: var(--surface);
-            border: 1px solid var(--border);
-            border-radius: var(--radius-lg);
-            box-shadow: 0 16px 40px rgb(0 0 0 / calc(45% * var(--mg-shadow-k, 1)));
-            color: var(--foreground);
-            font-size: 0.8125rem;
-            line-height: 1.5;
+            @include ui.system-line(pill);
 
             &.is-error {
-                background: var(--danger-surface);
-                border-color: var(--danger-border);
-                color: var(--danger-strong);
-            }
-
-            button {
-                flex-shrink: 0;
-                padding: 0;
-                background: none;
-                border: none;
-                color: inherit;
-                opacity: 0.7;
-
-                &:hover {
-                    opacity: 1;
-                }
-            }
-
-            button.action {
-                padding: 0 0.25rem;
-                color: var(--primary);
-                font-weight: 600;
-                opacity: 1;
-
-                &:hover {
-                    text-decoration: underline;
-                }
-            }
-
-            lucide-icon {
-                width: 0.875rem;
-                height: 0.875rem;
+                @include ui.system-line-danger(pill);
             }
         }
     `,
@@ -113,5 +85,13 @@ export class ToastHostComponent {
 
     act(id: number): void {
         this.toastService.act(id);
+    }
+
+    pause(id: number): void {
+        this.toastService.pause(id);
+    }
+
+    resume(id: number): void {
+        this.toastService.resume(id);
     }
 }

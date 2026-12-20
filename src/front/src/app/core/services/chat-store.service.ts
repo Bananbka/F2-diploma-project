@@ -83,6 +83,12 @@ export const FORWARD_MEMBERSHIP_NOTICE = 'Not forwarded: the members of that cha
  * the server's answer is not a private chat with the person the user picked. Shown by every screen
  * that starts a private chat, so the alarm reads the same wherever it is raised.
  */
+/**
+ * `POST /chats/private` answers 403 `CHAT_NOT_ALLOWED` in both directions when either person has blocked the
+ * other, so the wording does not say who did.
+ */
+export const CHAT_NOT_ALLOWED_NOTICE = 'You cannot start a private chat with this person.';
+
 export const PRIVATE_CHAT_MISMATCH_NOTICE = 'That chat is not with the person you chose, so it was not opened.';
 
 /** The key-changed banner's re-check could not confirm the chat's members (MEMBERSHIP_UNCONFIRMED). */
@@ -854,6 +860,10 @@ export class ChatStoreService {
                     break;
                 case 'message_deleted':
                     this.enqueue(event.chat_id, () => this.onMessageDeleted(event.payload));
+                    break;
+                case 'messages_purged':
+                    // A deleted account's author asked for every message they sent to go.
+                    this.enqueue(event.chat_id, () => this.onMessagesPurged(event.chat_id, event.payload));
                     break;
                 case 'error':
                     this.onServerError(event.payload);
@@ -3410,6 +3420,45 @@ export class ChatStoreService {
         }
         const message = payload['message'] ?? payload['detail'];
         this.realtimeError.set(typeof message === 'string' ? message : 'The server rejected a realtime request.');
+    }
+
+    /**
+     * `messages_purged`: everything one sender wrote in a chat is gone (their account was deleted
+     * with the "delete my messages" choice). The open conversation drops those messages at once; the
+     * chat list is re-read because the preview, the unread count and the order may all have changed.
+     * A purge is by sender, so the ids are not known and cannot be remembered the way single deletions
+     * are; a later page load simply no longer returns them.
+     */
+    private onMessagesPurged(chatId: string | null, payload: Record<string, unknown> | undefined): void {
+        const senderId = payload?.['sender_id'];
+        const target = chatId ?? (typeof payload?.['chat_id'] === 'string' ? payload['chat_id'] : null);
+        if (typeof senderId !== 'string' || !target) {
+            return;
+        }
+        if (this.activeChatId() === target) {
+            const gone = new Set<string>();
+            for (const message of [...this.messages(), ...this.pinnedMessages()]) {
+                if (message.senderId === senderId) {
+                    gone.add(message.id);
+                }
+            }
+            for (const id of gone) {
+                this.polls.forget(id);
+                this.polls.removeControl(id);
+                this.rawMessages.delete(id);
+            }
+            this.messages.update((list) => list.filter((m) => m.senderId !== senderId));
+            this.pinnedMessages.update((list) => list.filter((m) => m.senderId !== senderId));
+        }
+        this.previewOverrides.update((map) => {
+            if (!map.has(target)) {
+                return map;
+            }
+            const next = new Map(map);
+            next.delete(target);
+            return next;
+        });
+        void this.loadChats();
     }
 
     private onMessageDeleted(payload: Record<string, unknown>): void {

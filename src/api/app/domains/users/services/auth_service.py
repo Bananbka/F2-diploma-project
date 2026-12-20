@@ -44,7 +44,10 @@ def _attempts_key(naming: str, identificator) -> str:
 
 
 async def generate_otp(
-    redis: Redis, naming: str, identificator: uuid.UUID | str
+    redis: Redis,
+    naming: str,
+    identificator: uuid.UUID | str,
+    ttl_seconds: int = OTP_TTL_SECONDS,
 ) -> str:
     """Issue a fresh one-time code, resetting the attempt counter with it.
 
@@ -54,7 +57,7 @@ async def generate_otp(
     """
     otp = f"{secrets.randbelow(1_000_000):06d}"
 
-    await redis.setex(_code_key(naming, identificator), OTP_TTL_SECONDS, otp_digest(naming, identificator, otp))
+    await redis.setex(_code_key(naming, identificator), ttl_seconds, otp_digest(naming, identificator, otp))
     await redis.delete(_attempts_key(naming, identificator))
 
     return otp

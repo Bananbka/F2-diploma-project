@@ -81,7 +81,7 @@ export const HELP_TOPICS = {
     },
     deleteAccount: {
         topic: 'deleting your account',
-        text: 'Your profile is erased and you are signed out everywhere. What you sent stays in other chats.',
+        text: 'Your profile is erased and you are signed out everywhere. You choose whether your messages stay or go.',
         slug: 'delete-account',
     },
     exportHistory: {

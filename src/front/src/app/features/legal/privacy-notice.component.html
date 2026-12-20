@@ -1,0 +1,102 @@
+<app-legal-shell page="privacy">
+    <div class="stack">
+        <div class="intro">
+            <h1>Privacy Notice</h1>
+            <p class="meta">Version {{ version }} · in effect from {{ effective }}</p>
+            <p class="lead">
+                Private chats and groups are encrypted on your device. The server still knows some things about you.
+                This page says which, why, and for how long.
+            </p>
+        </div>
+
+        <section class="compare">
+            <div class="compare-side" data-section id="server-cannot-see">
+                <h2 class="eyebrow">The server cannot see</h2>
+                <ul class="dots">
+                    @for (item of hidden; track item) {
+                        <li>{{ item }}</li>
+                    }
+                </ul>
+            </div>
+            <div class="compare-divider"></div>
+            <div class="compare-side" data-section id="server-can-see">
+                <h2 class="eyebrow">The server can see</h2>
+                <ul class="dots">
+                    @for (item of visible; track item) {
+                        <li>{{ item }}</li>
+                    }
+                </ul>
+            </div>
+        </section>
+
+        <section data-section id="keep">
+            <h2>What we keep and why</h2>
+            <div class="grid">
+                @for (row of kept; track row.what) {
+                    <div
+                        class="card"
+                        [class.wide]="row.wide"
+                    >
+                        <span class="card-title">{{ row.what }}</span>
+                        <span class="card-body">{{ row.why }}</span>
+                        <span class="card-foot">
+                            <span class="label">{{ row.basis }} · </span>{{ row.howLong }}
+                        </span>
+                    </div>
+                }
+            </div>
+        </section>
+
+        <section data-section id="recipients">
+            <h2>Who receives your data</h2>
+            <p>
+                There is no advertising and no analytics. Two outside parties are involved: the mail service that
+                delivers verification codes (<span class="placeholder">[MAIL PROVIDER], [COUNTRY]</span>) and
+                OpenStreetMap, which sees the area of a map but not your address, because map requests go through our
+                server.
+            </p>
+        </section>
+
+        <section data-section id="rights">
+            <h2>Your rights</h2>
+            <div class="grid">
+                @for (right of rights; track right.title) {
+                    <div class="card">
+                        <span class="card-title">{{ right.title }}</span>
+                        <span class="card-body">{{ right.text }}</span>
+                        @if (right.to) {
+                            <a
+                                class="card-link"
+                                [routerLink]="right.to"
+                            >
+                                {{ right.link }} →
+                            </a>
+                        } @else {
+                            <a
+                                class="card-link"
+                                href="#controller"
+                                (click)="scrollToController($event)"
+                            >
+                                {{ right.link }} →
+                            </a>
+                        }
+                    </div>
+                }
+            </div>
+        </section>
+
+        <section
+            id="controller"
+            data-section
+            class="contact"
+        >
+            <h2>Who is responsible, and how to reach us</h2>
+            <p>
+                Data controller: <span class="placeholder">[NAME]</span>. Data requests:
+                <span class="placeholder">[CONTACT EMAIL]</span>. We reply within one month. If you believe your rights
+                were breached, you can complain to the supervisory authority:
+                <span class="placeholder">[AUTHORITY NAME]</span>.
+            </p>
+        </section>
+    </div>
+</app-legal-shell>
