@@ -97,10 +97,28 @@
     height: calc(2.5rem * var(--chat-font-scale, 1));
     margin-bottom: 0;
 
-    /* The state lives in the icon: muted and warning-toned, still clickable to ask again. */
-    &.is-blocked {
+    /* The same filled primary circle as .send (kit .mg-icon-btn.is-send): one primary action, two occupants. */
+    background: var(--primary);
+    border-radius: var(--mg-r-pill);
+    color: var(--primary-foreground);
+
+    &:hover:not(:disabled) {
+        background: var(--primary);
+        color: var(--primary-foreground);
+        opacity: 0.9;
+    }
+
+    &:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+    }
+
+    /* The state lives in the icon: coral on a neutral disc, still clickable to ask again. */
+    &.is-blocked,
+    &.is-blocked:hover:not(:disabled) {
+        background: var(--surface-raised);
         color: var(--danger);
-        opacity: 0.7;
+        opacity: 0.85;
     }
 }
 

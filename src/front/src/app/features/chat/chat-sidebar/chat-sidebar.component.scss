@@ -175,7 +175,10 @@
 }
 
 .badge.is-warn {
-    @include ui.badge(var(--warn), var(--warn-surface), var(--warn-border));
+    @include ui.badge-kit(var(--warn));
+
+    padding: 0.125rem 0.4375rem;
+    font-size: 0.6875rem;
 
     lucide-icon {
         width: 0.625rem;

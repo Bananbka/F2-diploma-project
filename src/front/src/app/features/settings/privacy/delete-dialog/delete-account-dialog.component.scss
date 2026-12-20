@@ -4,12 +4,34 @@
     display: contents;
 }
 
-@include ui.dialog-kit(32rem);
+@include ui.dialog-kit;
+
+/* At 900px the card is taller than the viewport: the form scrolls and the action row stays pinned. */
+.dialog {
+    --sheet-pad: 0px;
+
+    padding: 0;
+    overflow: hidden;
+}
 
 .form {
+    --form-pad: 1.6rem;
+
     display: flex;
     flex-direction: column;
     gap: 1.0667rem;
+    padding: var(--form-pad) var(--form-pad) 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.form .actions {
+    position: sticky;
+    bottom: 0;
+    margin: 0 calc(-1 * var(--form-pad));
+    padding: 0.8rem var(--form-pad) calc(1.2rem + var(--safe-bottom, 0px));
+    background: var(--card);
+    border-top: 1px solid var(--border);
 }
 
 .consequences {
@@ -17,11 +39,11 @@
     flex-direction: column;
     gap: 0.5333rem;
 
+    /* The kit's neutral FINAL strip: a dashed rule and the verb, not a tinted warning. */
     .lead {
-        margin: 0;
+        @include ui.verb-strip('Final', danger);
+
         color: var(--foreground);
-        font-size: 0.9rem;
-        line-height: 1.55;
     }
 
     ul {

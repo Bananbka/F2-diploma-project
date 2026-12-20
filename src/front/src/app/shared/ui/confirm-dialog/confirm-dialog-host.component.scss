@@ -8,7 +8,7 @@
 }
 
 .dialog {
-    @include ui.modal-card(24rem);
+    @include ui.modal-card;
 
     z-index: 96;
 
@@ -45,5 +45,5 @@
 }
 
 .btn {
-    @include ui.dialog-button;
+    @include ui.dialog-button(true);
 }

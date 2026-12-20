@@ -4,7 +4,7 @@
     display: contents;
 }
 
-@include ui.dialog-kit(25rem);
+@include ui.dialog-kit;
 
 .form {
     display: flex;

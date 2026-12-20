@@ -46,33 +46,28 @@
     align-items: center;
     gap: 0.25rem;
     margin: 0.5rem 0 0;
-    padding: 0.125rem 0.5rem;
-    background: color-mix(in srgb, var(--muted-foreground) 12%, transparent);
-    border-radius: 999px;
-    color: var(--muted-foreground);
+    @include ui.badge-kit;
+
+    padding: 0.1875rem 0.5rem;
     font-size: 0.6875rem;
-    font-weight: 500;
     text-transform: capitalize;
 
-    lucide-icon {
-        width: 0.75rem;
-        height: 0.75rem;
+    /* Neutral badge for every state; the tone is the icon only (kit Badges: a green lock for encrypted). */
+    &.is-ok lucide-icon {
+        color: var(--ok);
     }
 
-    &.is-ok {
-        background: color-mix(in srgb, var(--accent-tint) 14%, transparent);
-        color: var(--primary);
-    }
-
-    &.is-warn {
-        background: var(--warn-surface);
+    &.is-warn lucide-icon {
         color: var(--warn);
     }
 
     &.is-danger {
-        background: var(--danger-surface);
         color: var(--danger);
         font-weight: 600;
+
+        lucide-icon {
+            color: var(--danger);
+        }
     }
 }
 

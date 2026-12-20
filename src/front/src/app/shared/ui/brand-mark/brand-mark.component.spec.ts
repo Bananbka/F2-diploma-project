@@ -21,6 +21,13 @@ describe('BrandMarkComponent', () => {
         expect(img.getAttribute('height')).toBe('48');
     });
 
+    it('shows the wordmark only when asked, keeping the mark decorative', () => {
+        render({ wordmark: true });
+        expect((fixture.nativeElement as HTMLElement).querySelector('.wordmark')?.textContent).toBe('Mess&Gags');
+        render();
+        expect((fixture.nativeElement as HTMLElement).querySelector('.wordmark')).toBeNull();
+    });
+
     it('is decorative by default: hidden from assistive technology', () => {
         const img = render();
         expect(img.getAttribute('aria-hidden')).toBe('true');

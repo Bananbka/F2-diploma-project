@@ -263,7 +263,8 @@
     margin: 0.25rem 0 0;
     font-size: calc(0.6875rem * var(--chat-font-scale, 1));
     line-height: 1.45;
-    opacity: 0.85;
+    color: var(--bubble-muted, var(--muted-foreground));
+    opacity: 0.9;
 }
 
 .status-icon {
