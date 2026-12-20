@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import {
     ChangeDetectionStrategy,
     Component,
@@ -208,7 +209,7 @@ const STATUS_VIEWS: Record<DecryptStatus, StatusView> = {
 
 @Component({
     selector: 'app-message-bubble',
-    imports: [SkeletonComponent, SkeletonRegionComponent, 
+    imports: [NgTemplateOutlet, SkeletonComponent, SkeletonRegionComponent, 
         LucideAngularModule,
         AvatarComponent,
         VisibleOnceDirective,
@@ -414,6 +415,13 @@ export class MessageBubbleComponent {
         event?.stopPropagation();
         this.viewer.open(this.message().chatId, file.url);
     }
+
+    /**
+     * Time, edited mark and tick live inside the bubble, as in the UI kit. A bare sticker and a bare
+     * picture have no bubble body to hold them (the picture carries its own time pill), so for those
+     * they stay in the footer row.
+     */
+    readonly stampInBubble = computed(() => !this.isStickerOnly() && this.mediaLayout() !== 'only');
 
     /** A sticker is a bare image with no bubble chrome — only when it is the *entire* message. */
     readonly isStickerOnly = computed(() => {

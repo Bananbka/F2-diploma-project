@@ -62,11 +62,11 @@ const ICONS: Record<PinnedPreviewKind, LucideIconData> = {
                 alt=""
             />
         } @else if (decrypting()) {
-            <!-- Same 1.375rem square the picture will fill, so the bar does not move when it lands. -->
+            <!-- Same 1.75rem square the picture will fill, so the bar does not move when it lands. -->
             <app-skeleton
                 shape="rect"
-                width="1.375rem"
-                height="1.375rem"
+                width="1.75rem"
+                height="1.75rem"
             />
         } @else if (preview().kind !== 'text') {
             <lucide-icon
@@ -78,6 +78,8 @@ const ICONS: Record<PinnedPreviewKind, LucideIconData> = {
     styles: `
         :host {
             display: inline-flex;
+            width: 1.75rem;
+            height: 1.75rem;
             flex-shrink: 0;
             align-items: center;
             justify-content: center;
@@ -88,15 +90,15 @@ const ICONS: Record<PinnedPreviewKind, LucideIconData> = {
         }
 
         .thumb-img {
-            width: 1.375rem;
-            height: 1.375rem;
-            border-radius: var(--radius-sm);
+            width: 1.75rem;
+            height: 1.75rem;
+            border-radius: var(--radius-lg);
             object-fit: cover;
         }
 
         .thumb-icon {
-            width: 1rem;
-            height: 1rem;
+            width: 1.125rem;
+            height: 1.125rem;
             color: var(--muted-foreground);
         }
     `,

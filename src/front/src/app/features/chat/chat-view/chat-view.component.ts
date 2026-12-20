@@ -44,6 +44,7 @@ import { ChatPanelStoreService } from '../../../core/services/chat-panel-store.s
 import {
     ChatStoreService,
     ConversationItem,
+    localDayKey,
     MessageReadReceipt,
     PendingMessage,
     PinnedPreview,
@@ -70,6 +71,7 @@ import { InfoDialogService } from '../info-dialog/info-dialog.service';
 import { MessageBubbleComponent, MessageMenuRequest } from '../message-bubble/message-bubble.component';
 import { PollActionsService } from '../poll-card/poll-actions.service';
 import { StickerPackViewerService } from '../stickers/sticker-pack-dialog/sticker-pack-viewer';
+import { canCopyText, canEditMedia } from './message-capabilities';
 import { PinnedThumbComponent } from './pinned-thumb.component';
 import { StickToBottom } from './stick-to-bottom';
 
@@ -113,6 +115,9 @@ export const DAY_CHIP_HIDE_MS = 1500;
 
 /** A detached window starts fetching newer messages this close to its bottom. */
 const NEWER_PREFETCH_PX = 400;
+
+/** Small breathing space left above a day boundary when jumping to it. */
+const DAY_JUMP_GAP_PX = 4;
 
 @Component({
     selector: 'app-chat-view',
@@ -188,6 +193,8 @@ export class ChatViewComponent {
     readonly dayChipLabel = signal<string | null>(null);
     /** The chip shows only while the list is moving. */
     readonly dayChipVisible = signal(false);
+    /** Local day (YYYY-MM-DD) the chip currently names; what its click scrolls to. */
+    private dayChipDay: string | null = null;
     private dayChipTimer: ReturnType<typeof setTimeout> | null = null;
     private dayChipFrame = 0;
     private readonly destroyRef = inject(DestroyRef);
@@ -752,11 +759,59 @@ export class ChatViewComponent {
             return;
         }
         this.dayChipLabel.set(label);
+        this.dayChipDay = localDayKey(iso!);
         this.dayChipVisible.set(true);
+        this.armDayChipHide();
+    }
+
+    private armDayChipHide(): void {
+        this.clearDayChipTimer();
         this.dayChipTimer = setTimeout(() => {
             this.dayChipTimer = null;
             this.dayChipVisible.set(false);
         }, DAY_CHIP_HIDE_MS);
+    }
+
+    /** Keeps the floating chip up while it is hovered or focused, so it can actually be clicked. */
+    holdDayChip(hold: boolean): void {
+        if (!this.dayChipVisible()) {
+            return;
+        }
+        if (hold) {
+            this.clearDayChipTimer();
+        } else {
+            this.armDayChipHide();
+        }
+    }
+
+    /**
+     * The floating chip's click: scroll to the first loaded message of the day it names. The day's
+     * boundary row is the first loaded row of that day, so if the real start is above the loaded window
+     * this lands on the topmost loaded one; nothing is fetched.
+     */
+    jumpToChipDay(): void {
+        const day = this.dayChipDay;
+        const scroller = this.scroller()?.nativeElement;
+        if (!day || !scroller) {
+            return;
+        }
+        const target = scroller.querySelector<HTMLElement>(`.day-row[data-day="${day}"]`);
+        if (target) {
+            this.scrollRowToTop(scroller, target);
+        }
+    }
+
+    /**
+     * Scrolls only the message pane so a row sits at its top. `scrollIntoView` would also scroll every
+     * scrollable ancestor, which can shift the whole page on a small screen.
+     */
+    private scrollRowToTop(scroller: HTMLElement, row: HTMLElement): void {
+        const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const offset = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+        scroller.scrollTo({
+            top: Math.max(0, scroller.scrollTop + offset - DAY_JUMP_GAP_PX),
+            behavior: reduced ? 'auto' : 'smooth',
+        });
     }
 
     private updateAwayFromLatest(element: HTMLElement): void {
@@ -832,6 +887,23 @@ export class ChatViewComponent {
         return attachments.length > 0 && attachments.every((file) => file.kind === 'sticker');
     }
 
+    /**
+     * Scrolls the pane so the clicked day boundary is at its top: the first message of that day sits
+     * right below it. The boundary is only rendered for loaded rows, so this never pages history.
+     */
+    jumpToDay(event: Event): void {
+        const row = (event.currentTarget as HTMLElement).closest<HTMLElement>('.day-row');
+        const scroller = this.scroller()?.nativeElement;
+        if (row && scroller) {
+            this.scrollRowToTop(scroller, row);
+        }
+    }
+
+    /** The label of an in-flow day boundary: Today, Yesterday or a date. */
+    dayRowLabel(iso: string): string {
+        return dayLabel(iso);
+    }
+
     itemKey(item: ConversationItem, index: number): string {
         switch (item.kind) {
             // One namespace for both: the store hands a delivered message the key of the pending row
@@ -840,6 +912,8 @@ export class ChatViewComponent {
             case 'message':
             case 'pending':
                 return `m:${item.key}`;
+            case 'day':
+                return `day:${item.day}`;
             default:
                 return `${item.kind}:${index}`;
         }
@@ -920,12 +994,12 @@ export class ChatViewComponent {
     buildMessageMenu(message: DecryptedMessage): ContextMenuItem[] {
         const items: ContextMenuItem[] = [{ icon: Reply, label: 'Reply', action: () => this.startReply(message) }];
 
-        if (message.text !== null) {
+        if (canCopyText(message)) {
             items.push({ icon: Copy, label: 'Copy text', action: () => void this.copyText(message) });
         }
 
         // Only plain text can be re-sealed by the composer; a poll or location is not editable.
-        if (this.directory.isMe(message.senderId) && message.status === 'ok' && contentOf(message).kind === 'text') {
+        if (this.canEditMessage(message)) {
             items.push({ icon: Pencil, label: 'Edit', action: () => this.startEdit(message) });
         }
 
@@ -1114,6 +1188,16 @@ export class ChatViewComponent {
         this.replyingTo.set(message);
     }
 
+    /** Our own, decrypted, plain-text-or-captioned-media message; never a sticker, voice note, poll or location. */
+    private canEditMessage(message: DecryptedMessage): boolean {
+        return (
+            this.directory.isMe(message.senderId) &&
+            message.status === 'ok' &&
+            contentOf(message).kind === 'text' &&
+            canEditMedia(message)
+        );
+    }
+
     /**
      * Load the message back into the composer. Sending replaces it rather than posting anew.
      *
@@ -1124,6 +1208,10 @@ export class ChatViewComponent {
      * default than quietly discarding the edit request, since the user explicitly asked to edit.
      */
     startEdit(message: DecryptedMessage): void {
+        // The menu already hides Edit for these; refuse here too so no other caller can route a sticker into an edit.
+        if (!this.canEditMessage(message)) {
+            return;
+        }
         if (this.voiceRecorder.recordingState() === 'recording') {
             this.voiceRecorder.cancel();
         }

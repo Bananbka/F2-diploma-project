@@ -261,6 +261,14 @@ export type PinnedPreviewKind =
     | 'empty'
     | 'unreadable';
 
+/** Attachment kinds that have a picture to show beside a pinned message, even when it carries a caption. */
+const PICTURE_KINDS: Partial<Record<string, PinnedPreviewKind>> = {
+    sticker: 'sticker',
+    image: 'photo',
+    gif: 'gif',
+    video: 'video',
+};
+
 /** One line describing a pinned message, with the attachment (if any) a thumbnail can be drawn from. */
 export interface PinnedPreview {
     kind: PinnedPreviewKind;
@@ -288,10 +296,14 @@ export function pinnedPreview(message: DecryptedMessage): PinnedPreview {
         return unreadable;
     }
     const text = message.text.replace(/\s+/g, ' ').trim();
-    if (text) {
-        return { kind: 'text', label: text, attachment: null };
-    }
     const first = message.attachments[0];
+    if (text) {
+        // A caption names the message, but a picture attached to it is still what a thumbnail should show.
+        const pictured = (first?.kind && PICTURE_KINDS[first.kind]) || null;
+        return pictured
+            ? { kind: pictured, label: text, attachment: first }
+            : { kind: 'text', label: text, attachment: null };
+    }
     switch (first?.kind) {
         case 'sticker':
             return { kind: 'sticker', label: 'Sticker', attachment: first };
@@ -310,6 +322,16 @@ export function pinnedPreview(message: DecryptedMessage): PinnedPreview {
     }
 }
 
+/** The viewer's local calendar day of a timestamp as YYYY-MM-DD, or null when it does not parse. */
+export function localDayKey(iso: string): string | null {
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) {
+        return null;
+    }
+    const pad = (value: number) => String(value).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
 /**
  * What the message list renders, in order.
  *
@@ -321,6 +343,12 @@ export type ConversationItem =
     | { kind: 'encryption-boundary' }
     /** Before the first message that was unread when the chat was opened; fixed for that visit. */
     | { kind: 'unread-divider' }
+    /**
+     * A calendar-day boundary: emitted before the first row of each local day, delivered or still
+     * pending. `day` is the viewer's local date (YYYY-MM-DD); `iso` is that first row's send time,
+     * for labelling.
+     */
+    | { kind: 'day'; day: string; iso: string }
     | { kind: 'message'; message: DecryptedMessage; key: string; live: boolean }
     | { kind: 'pending'; pending: PendingMessage; key: string; live: boolean };
 
@@ -743,7 +771,33 @@ export class ChatStoreService {
             }
         }
 
-        return items;
+        // Day boundaries last, once pending rows have their final slots: a message sent just after
+        // midnight is compared with whichever row really sits above it, delivered or not, in the
+        // viewer's local days (never UTC, which would put the boundary at the wrong hour).
+        const withDays: ConversationItem[] = [];
+        let currentDay: string | null = null;
+        for (const item of items) {
+            const iso =
+                item.kind === 'message'
+                    ? item.message.createdAt
+                    : item.kind === 'pending'
+                      ? item.pending.createdAt
+                      : null;
+            const day = iso === null ? null : localDayKey(iso);
+            if (iso !== null && day !== null && day !== currentDay) {
+                currentDay = day;
+                // The unread divider belongs to the first unread row, so the day it starts comes first.
+                const dayRow: ConversationItem = { kind: 'day', day, iso };
+                if (withDays.at(-1)?.kind === 'unread-divider') {
+                    withDays.splice(withDays.length - 1, 0, dayRow);
+                } else {
+                    withDays.push(dayRow);
+                }
+            }
+            withDays.push(item);
+        }
+
+        return withDays;
     });
 
     private rekeyTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1360,7 +1414,8 @@ export class ChatStoreService {
             await this.directory.resolveMissing(authorIdsOf(incoming));
 
             const current = this.messages();
-            const touches = current.length > 0 && incoming.length > 0 && incoming[incoming.length - 1].id >= current[0].id;
+            const touches =
+                current.length > 0 && incoming.length > 0 && incoming[incoming.length - 1].id >= current[0].id;
             if (touches) {
                 const known = new Set(current.map((m) => m.id));
                 const merged = [...current, ...incoming.filter((m) => !known.has(m.id))].sort((a, b) =>

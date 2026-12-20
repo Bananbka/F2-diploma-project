@@ -6,7 +6,12 @@ import { provideRouter } from '@angular/router';
 
 import { Chat } from '../../../core/models/chat.model';
 import { ChatPanelStoreService } from '../../../core/services/chat-panel-store.service';
-import { ChatStoreService, ConversationItem, PendingMessage } from '../../../core/services/chat-store.service';
+import {
+    ChatStoreService,
+    ConversationItem,
+    localDayKey,
+    PendingMessage,
+} from '../../../core/services/chat-store.service';
 import { RosterFailureCode } from '../../../core/services/crypto-errors';
 import { DirectoryService } from '../../../core/services/directory.service';
 import { DecryptedMessage } from '../../../core/services/message.service';
@@ -826,6 +831,48 @@ describe('ChatViewComponent', () => {
         });
     });
 
+    describe('media kinds without editable text', () => {
+        const att = (kind: string) =>
+            ({ url: 'k', name: 'n', size: 1, content_type: 'x/y', kind }) as DecryptedMessage['attachments'][number];
+        const labelsOf = (overrides: Partial<DecryptedMessage>) =>
+            fixture.componentInstance
+                .buildMessageMenu(buildMessage({ senderId: ME, ...overrides }))
+                .map((i) => i.label);
+
+        it('offers neither Copy text nor Edit on a sticker, even one that carries a caption', () => {
+            create();
+            for (const text of ['', 'фівцв']) {
+                const labels = labelsOf({ text, attachments: [att('sticker')] });
+                expect(labels).not.toContain('Copy text');
+                expect(labels).not.toContain('Edit');
+                expect(labels).toContain('Reply');
+                expect(labels).toContain('Select');
+            }
+        });
+
+        it('offers neither on a voice message', () => {
+            create();
+            const labels = labelsOf({ text: '', attachments: [att('audio')] });
+            expect(labels).not.toContain('Copy text');
+            expect(labels).not.toContain('Edit');
+        });
+
+        it('offers no Copy text for media without a caption, but keeps both for a captioned photo', () => {
+            create();
+            expect(labelsOf({ text: '', attachments: [att('image')] })).not.toContain('Copy text');
+            const captioned = labelsOf({ text: 'look', attachments: [att('image')] });
+            expect(captioned).toContain('Copy text');
+            expect(captioned).toContain('Edit');
+        });
+
+        it('startEdit refuses a sticker even if called directly', () => {
+            create();
+            const sticker = buildMessage({ senderId: ME, text: '', attachments: [att('sticker')] });
+            fixture.componentInstance.startEdit(sticker);
+            expect(fixture.componentInstance.editing()).toBeNull();
+        });
+    });
+
     describe('startEdit — the recording-cancel-on-edit-start guard', () => {
         it('cancels an in-progress recording before switching into edit mode', () => {
             create();
@@ -950,17 +997,99 @@ describe('ChatViewComponent', () => {
             const chip = fixture.nativeElement.querySelector('.day-chip') as HTMLElement;
             expect(chip.textContent?.trim()).toBe(dayLabel(day(1)));
             expect(chip.classList).toContain('is-visible');
+            // The UI kit's day chip: tracked-out caps in the brand face.
+            expect(getComputedStyle(chip).textTransform).toBe('uppercase');
 
             tick(DAY_CHIP_HIDE_MS);
             fixture.detectChanges();
             expect(chip.classList).not.toContain('is-visible');
         }));
 
+        it('is a button that scrolls to the first loaded row of the day it names, and not outside its bounds', () => {
+            const dayRow = (iso: string): ConversationItem => ({ kind: 'day', day: localDayKey(iso)!, iso });
+            store.conversation.set([dayRow(day(0)), msgItem('a', day(0)), dayRow(day(1)), msgItem('b', day(1))]);
+            const host = create();
+            const scroll = host.querySelector<HTMLElement>('.scroll')!;
+            const rect = (top: number, bottom: number) => ({ top, bottom }) as DOMRect;
+            const rows = Array.from(scroll.querySelectorAll<HTMLElement>('[id^="msg-"]'));
+            spyOn(scroll, 'getBoundingClientRect').and.returnValue(rect(100, 500));
+            rows[0].getBoundingClientRect = () => rect(0, 90);
+            rows[1].getBoundingClientRect = () => rect(120, 200);
+            Object.defineProperty(scroll, 'scrollHeight', { value: 2000, configurable: true });
+            Object.defineProperty(scroll, 'clientHeight', { value: 400, configurable: true });
+            Object.defineProperty(scroll, 'scrollTop', { value: 500, writable: true, configurable: true });
+            (fixture.componentInstance as unknown as { updateDayChip(el: HTMLElement): void }).updateDayChip(scroll);
+            fixture.detectChanges();
+
+            const chip = host.querySelector<HTMLButtonElement>('button.day-chip')!;
+            expect(chip.getAttribute('aria-label')).toBe('Jump to start of ' + dayLabel(day(1)));
+            expect(getComputedStyle(chip).pointerEvents).toBe('auto');
+            expect(getComputedStyle(host.querySelector('.day-dock') as HTMLElement).pointerEvents).toBe('none');
+
+            const target = host.querySelector(`.day-row[data-day="${localDayKey(day(1))}"]`) as HTMLElement;
+            expect(target).not.toBeNull();
+            const scrollerEl = host.querySelector('.scroll') as HTMLElement;
+            const spy = spyOn(scrollerEl as unknown as { scrollTo: (o: ScrollToOptions) => void }, 'scrollTo');
+            const intoView = spyOn(target, 'scrollIntoView');
+            chip.click();
+            const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            expect(spy).toHaveBeenCalledWith(jasmine.objectContaining({ behavior: reduced ? 'auto' : 'smooth' }));
+            expect(intoView).not.toHaveBeenCalled();
+        });
+
+        it('takes no pointer input while hidden', () => {
+            setup();
+            const chip = fixture.nativeElement.querySelector('.day-chip') as HTMLElement;
+            expect(getComputedStyle(chip).pointerEvents).toBe('none');
+            expect(chip.getAttribute('tabindex')).toBe('-1');
+        });
+
         it('stays hidden at the very bottom', () => {
             const scroll = setup();
             Object.defineProperty(scroll, 'scrollTop', { value: 1600, writable: true, configurable: true });
             (fixture.componentInstance as unknown as { updateDayChip(el: HTMLElement): void }).updateDayChip(scroll);
             expect(fixture.componentInstance.dayChipVisible()).toBeFalse();
+        });
+    });
+
+    describe('day boundary rows', () => {
+        const dayRow = (iso: string): ConversationItem => ({ kind: 'day', day: iso.slice(0, 10), iso });
+        const msg = (id: string, createdAt: string): ConversationItem => ({
+            kind: 'message',
+            message: buildMessage({ id, createdAt }),
+            key: id,
+            live: false,
+        });
+
+        it('renders a button that scrolls its row to the top, smooth unless motion is reduced', () => {
+            const iso = new Date(2026, 5, 2, 0, 44).toISOString();
+            store.conversation.set([dayRow(iso), msg('a', iso)]);
+            const host = create();
+            const button = host.querySelector<HTMLButtonElement>('.day-row button.day-row-label')!;
+            expect(button).not.toBeNull();
+            expect(button.getAttribute('aria-label')).toMatch(/^Jump to start of .+/);
+
+            const spy = spyOn(
+                host.querySelector('.scroll') as unknown as { scrollTo: (o: ScrollToOptions) => void },
+                'scrollTo'
+            );
+            button.click();
+            expect(spy).toHaveBeenCalledTimes(1);
+            const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            expect(spy).toHaveBeenCalledWith(jasmine.objectContaining({ behavior: reduced ? 'auto' : 'smooth' }));
+        });
+
+        it('uses instant scrolling when the user prefers reduced motion', () => {
+            const iso = new Date(2026, 5, 2, 0, 44).toISOString();
+            store.conversation.set([dayRow(iso), msg('a', iso)]);
+            const host = create();
+            spyOn(window, 'matchMedia').and.returnValue({ matches: true } as MediaQueryList);
+            const spy = spyOn(
+                host.querySelector('.scroll') as unknown as { scrollTo: (o: ScrollToOptions) => void },
+                'scrollTo'
+            );
+            host.querySelector<HTMLButtonElement>('.day-row-label')!.click();
+            expect(spy).toHaveBeenCalledWith(jasmine.objectContaining({ behavior: 'auto' }));
         });
     });
 

@@ -1147,3 +1147,44 @@
         overflow-wrap: anywhere;
     }
 }
+
+/* ── In-bubble stamp ──────────────────────────────────────────────────────────────────────────
+   Time, "edited", the broadcast mark and the delivery tick sit inside the bubble at its trailing edge,
+   as in the UI kit. They draw from the bubble's own palette, so they read on a custom bubble colour.
+   A bare sticker and a bare picture have no body to hold them; there the same items stay in .meta. */
+.stamp {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 0.25rem;
+    margin-top: 0.125rem;
+    color: var(--bubble-muted);
+    font-size: calc(0.6875rem * var(--chat-font-scale, 1));
+    line-height: 1.2;
+    white-space: nowrap;
+
+    .mark.is-sent {
+        color: var(--bubble-muted);
+    }
+
+    .mark.is-sent.is-read {
+        color: var(--bubble-accent);
+    }
+
+    .mark.is-ok {
+        color: var(--bubble-accent);
+    }
+
+    .mark.is-warn {
+        color: var(--bubble-warn);
+    }
+}
+
+:host([data-delivery='failed']) .stamp .mark.is-sent {
+    color: var(--danger);
+}
+
+.bubble.is-media-captioned .stamp {
+    margin-top: -0.375rem;
+    padding: 0 1rem 0.5rem;
+}
