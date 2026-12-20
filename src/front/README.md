@@ -12,6 +12,14 @@ ng serve
 
 Once the server is running, open your browser and navigate to `http://localhost:4200/`. The application will automatically reload whenever you modify any of the source files.
 
+## Dev server
+
+`npm start` serves on port 4300 (the gateway owns 4200) and proxies `/api`, `/ws` and `/objects` to the gateway on `http://localhost:4200` via `proxy.conf.json`, so the browser stays same-origin and no CORS is involved.
+
+- The compose stack must be up.
+- Open `http://localhost:4300`.
+- `http://localhost:4300` and `http://127.0.0.1:4300` must be listed in `ALLOWED_ORIGINS` in `src/api/.env`.
+
 ## Code scaffolding
 
 Angular CLI includes powerful code scaffolding tools. To generate a new component, run:

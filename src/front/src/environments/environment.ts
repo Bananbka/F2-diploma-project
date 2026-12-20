@@ -1,5 +1,6 @@
 export const environment = {
     production: false,
-    apiUrl: 'http://localhost:8000/',
-    wsUrl: 'ws://localhost:8000/ws',
+    // Same-origin paths, proxied to the gateway by proxy.conf.json, so the browser never goes cross-origin.
+    apiUrl: '/api/',
+    wsUrl: '/ws',
 };

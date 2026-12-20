@@ -93,7 +93,8 @@
               "buildTarget": "messenger:build:production"
             },
             "development": {
-              "buildTarget": "messenger:build:development"
+              "buildTarget": "messenger:build:development",
+              "proxyConfig": "proxy.conf.json"
             }
           },
           "defaultConfiguration": "development"

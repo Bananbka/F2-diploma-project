@@ -1,0 +1,5 @@
+{
+  "/api": { "target": "http://localhost:4200", "changeOrigin": true, "secure": false },
+  "/objects": { "target": "http://localhost:4200", "changeOrigin": true, "secure": false },
+  "/ws": { "target": "http://localhost:4200", "ws": true, "changeOrigin": true, "secure": false }
+}
