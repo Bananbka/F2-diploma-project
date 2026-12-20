@@ -65,17 +65,18 @@
  * Argon2id blocks the main thread for seconds, and anything the main thread has to drive stalls with
  * it. So everything that moves here is transform or opacity on its own layer, which the compositor
  * runs without the main thread: the fold is one-shot and ends fully formed (fill: both), so even if
- * frames are dropped the mark still arrives whole; the idle "breathing" is an opacity-only loop.
- * The success burst moves the *outer* .leaf wrappers with a transition, never touching the fold's
- * animation on the inner facets, so nothing restarts when unlock resolves.
+ * frames are dropped the mark still arrives whole; after it each facet sways on its own staggered, eased loop (transform only) and the whole mark floats slowly, so the screen never looks paused.
+ * Layers, outside in: .leaf (success exit, a transition), .sway (idle loop), .facet (one-shot fold).
+ * Each owns its own element, so no two animations fight over one transform, and the exit starts from
+ * whatever pose the loop is in; nothing restarts when unlock resolves.
  */
 .mark {
     position: relative;
     width: 80px;
     height: 80px;
     overflow: visible;
-    will-change: opacity;
-    animation: ul-breathe 2.4s ease-in-out 1.7s infinite alternate;
+    will-change: transform;
+    animation: ul-float 5.2s ease-in-out 1.2s infinite alternate;
 }
 
 .leaf {
@@ -147,12 +148,68 @@
     }
 }
 
-@keyframes ul-breathe {
-    from {
+/*
+ * Idle loop: the facets scatter outward and regather into the whole mark. Keyframes start and end at the
+ * resting pose, with ease-in-out between them, so the loop has no seam; it never drops below 0.78 scale
+ * or 0.65 opacity, so the mark is never blank. Each loop starts exactly when its facet's fold-in ends
+ * (delay = the fold's own delay + duration, both at rest, both with zero velocity there), so the
+ * handoff has no gap, overlap or snap.
+ */
+.sway {
+    position: absolute;
+    inset: 0;
+    display: block;
+    will-change: transform, opacity;
+    animation: ul-sway 3s ease-in-out infinite;
+}
+
+.sway-c {
+    --sx: -9px;
+    --sy: 11px;
+    --sr: -16deg;
+    animation-duration: 3s;
+    animation-delay: 0.66s; /* fold: 0s + 0.66s */
+}
+
+.sway-a {
+    --sx: 10px;
+    --sy: -11px;
+    --sr: 12deg;
+    animation-duration: 3.4s;
+    animation-delay: 1.14s; /* fold: 0.36s + 0.78s */
+}
+
+.sway-b {
+    --sx: -12px;
+    --sy: -6px;
+    --sr: 22deg;
+    animation-duration: 3.2s;
+    animation-delay: 1.56s; /* fold: 0.84s + 0.72s */
+}
+
+@keyframes ul-sway {
+    0%,
+    6% {
+        transform: translate(0, 0) rotate(0deg) scale(1);
         opacity: 1;
     }
+    50% {
+        transform: translate(var(--sx), var(--sy)) rotate(var(--sr)) scale(0.78);
+        opacity: 0.65;
+    }
+    94%,
+    100% {
+        transform: translate(0, 0) rotate(0deg) scale(1);
+        opacity: 1;
+    }
+}
+
+@keyframes ul-float {
+    from {
+        transform: translateY(-2px) rotate(-3deg);
+    }
     to {
-        opacity: 0.82;
+        transform: translateY(2px) rotate(3deg);
     }
 }
 
@@ -202,6 +259,7 @@
 /* Reduced motion: no fold, no breathing, no burst. The finished mark and the settled shards are shown as they are. */
 @media (prefers-reduced-motion: reduce) {
     .mark,
+    .sway,
     .facet {
         animation: none;
     }

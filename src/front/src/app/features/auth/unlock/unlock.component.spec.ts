@@ -83,6 +83,8 @@ describe('UnlockComponent', () => {
         fixture.detectChanges();
         expect(root.querySelector('[data-testid="stage"]')!.textContent).toContain('Argon2id');
         expect(root.querySelector('.mark .facet')).not.toBeNull();
+        // Each facet has its own idle-loop layer between the exit wrapper and the fold, so nothing shares a transform.
+        expect(root.querySelectorAll('.leaf > .sway > .facet').length).toBe(3);
         expect(root.querySelector('[role="progressbar"]')).toBeNull();
         expect(root.querySelector('[aria-live="polite"]')).not.toBeNull();
         release();
