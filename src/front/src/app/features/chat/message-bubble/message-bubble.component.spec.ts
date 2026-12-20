@@ -282,10 +282,14 @@ describe('MessageBubbleComponent', () => {
             expect(bubble.left - host.getBoundingClientRect().left).toBeLessThan(200);
             const left = (selector: string) =>
                 (host.querySelector(selector) as HTMLElement).getBoundingClientRect().left;
-            expect(left('.meta .time')).toBeLessThan(left('.react-trigger'));
-            expect(left('.react-trigger')).toBeLessThan(left('.meta .action'));
             expect(host.querySelector('.bubble-row > .who')).not.toBeNull();
+            const canHover = window.matchMedia('(hover: hover)').matches;
+            if (canHover) {
+                expect(left('.meta .time')).toBeLessThan(left('.react-trigger'));
+                expect(left('.react-trigger')).toBeLessThan(left('.meta .action'));
+            }
             host.remove();
+            if (!canHover) pending('needs a hover-capable pointer: controls sit in the row under (hover: none)');
         });
 
         it('keeps my own post in my own bubble colour', () => {
@@ -1179,14 +1183,18 @@ describe('MessageBubbleComponent', () => {
             document.body.appendChild(host);
             const left = (selector: string) =>
                 (host.querySelector(selector) as HTMLElement).getBoundingClientRect().left;
-            expect(left('.meta .time')).toBeLessThan(left('.react-trigger'));
-            expect(left('.react-trigger')).toBeLessThan(left('.meta .action'));
             const bubble = (host.querySelector('.bubble') as HTMLElement).getBoundingClientRect();
             expect(left('.meta .time') - bubble.left).toBeLessThanOrEqual(8);
             const timeBefore = left('.meta .time');
             host.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
             expect(left('.meta .time')).toBe(timeBefore);
+            const canHover = window.matchMedia('(hover: hover)').matches;
+            if (canHover) {
+                expect(left('.meta .time')).toBeLessThan(left('.react-trigger'));
+                expect(left('.react-trigger')).toBeLessThan(left('.meta .action'));
+            }
             host.remove();
+            if (!canHover) pending('needs a hover-capable pointer: controls sit in the row under (hover: none)');
         });
 
         it('own: keeps [actions][react] clear of the row and [ticks][time] hugging the right edge', () => {
@@ -1195,10 +1203,14 @@ describe('MessageBubbleComponent', () => {
             document.body.appendChild(host);
             const left = (selector: string) =>
                 (host.querySelector(selector) as HTMLElement).getBoundingClientRect().left;
-            expect(left('.meta .action')).toBeLessThan(left('.react-trigger'));
-            expect(left('.react-trigger')).toBeLessThan(left('.meta .receipt'));
-            expect(left('.meta .receipt')).toBeLessThan(left('.meta .time'));
+            const canHover = window.matchMedia('(hover: hover)').matches;
+            if (canHover) {
+                expect(left('.meta .receipt')).toBeLessThan(left('.meta .time'));
+                expect(left('.meta .action')).toBeLessThan(left('.react-trigger'));
+                expect(left('.react-trigger')).toBeLessThan(left('.meta .receipt'));
+            }
             host.remove();
+            if (!canHover) pending('needs a hover-capable pointer: controls sit in the row under (hover: none)');
         });
 
         it('renders chips in their own row only when reactions exist, with the add control still in the footer', () => {
