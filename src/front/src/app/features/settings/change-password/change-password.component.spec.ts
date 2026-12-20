@@ -1,6 +1,7 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
+import { WrongPasswordError } from '../../../core/services/crypto-errors';
 import { SessionService } from '../../../core/services/session.service';
 import { SettingsService } from '../settings.service';
 import { ChangePasswordComponent } from './change-password.component';
@@ -64,13 +65,27 @@ describe('ChangePasswordComponent (Security tab)', () => {
     });
 
     it('says so when the current password is wrong', async () => {
-        session.changePassword.and.rejectWith(new HttpErrorResponse({ status: 401 }));
+        session.changePassword.and.rejectWith(
+            new HttpErrorResponse({ status: 401, error: { error_code: 'INVALID_PASSWORD' } })
+        );
         fill('wrong-password-1', 'a-long-new-password', 'a-long-new-password');
         await component.submit();
         fixture.detectChanges();
 
-        expect(root.querySelector('[role="alert"]')?.textContent).toContain('not your current password');
+        expect(root.querySelector('.hint.is-error')?.textContent).toContain('not your current password');
         expect(component.phase()).toBe('input');
+    });
+
+    it('does not blame the password for an expired session (401 with another code)', async () => {
+        session.changePassword.and.rejectWith(
+            new HttpErrorResponse({ status: 401, error: { error_code: 'SESSION_EXPIRED' } })
+        );
+        fill('wrong-password-1', 'a-long-new-password', 'a-long-new-password');
+        await component.submit();
+        fixture.detectChanges();
+
+        expect(root.textContent).not.toContain('not your current password');
+        expect(root.textContent).toContain('Could not change the password');
     });
 
     it('counts typed passwords as unsaved changes for the settings dialog, until submitted', async () => {
@@ -83,6 +98,30 @@ describe('ChangePasswordComponent (Security tab)', () => {
         fill('old-password-123', 'a-long-new-password', 'a-long-new-password');
         await component.submit();
         component.reset();
+        expect(settings.hasUnsavedChanges()).toBeFalse();
+    });
+
+    it('shows a locally detected wrong current password inline on that field, not as the generic failure', async () => {
+        session.changePassword.and.rejectWith(new WrongPasswordError());
+        fill('wrong-password-1', 'a-long-new-password', 'a-long-new-password');
+        await component.submit();
+        fixture.detectChanges();
+
+        const hint = root.querySelector('#oldPassword')!.closest('.field')!.querySelector('.hint.is-error');
+        expect(hint?.textContent).toContain('That is not your current password.');
+        expect(root.textContent).not.toContain('Could not change the password');
+        expect(component.phase()).toBe('input');
+    });
+
+    it('is pristine after a successful change, so closing Settings does not ask to discard', async () => {
+        const settings = TestBed.inject(SettingsService);
+        fill('old-password-123', 'a-long-new-password', 'a-long-new-password');
+        component.form.markAsDirty();
+        await component.submit();
+
+        expect(component.phase()).toBe('done');
+        expect(component.form.dirty).toBeFalse();
+        expect(component.form.getRawValue().oldPassword).toBe('');
         expect(settings.hasUnsavedChanges()).toBeFalse();
     });
 });

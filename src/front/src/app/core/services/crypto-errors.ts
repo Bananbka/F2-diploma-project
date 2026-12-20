@@ -259,3 +259,15 @@ export function isEncryptionRefused(error: unknown): string | null {
 export function isEnableForbidden(error: unknown): boolean {
     return error instanceof HttpErrorResponse && error.status === 403 && errorCode(error) === 'ACCESS_DENIED';
 }
+
+/**
+ * The password supplied to open a local key bundle was wrong: the AES-GCM tag check failed. Distinct
+ * from every other failure of a re-wrap, so a caller can tell the user to retype the password rather
+ * than report a fault.
+ */
+export class WrongPasswordError extends Error {
+    constructor() {
+        super('That is not your current password.');
+        this.name = 'WrongPasswordError';
+    }
+}

@@ -13,7 +13,7 @@
         @case ('confirm') {
             <form
                 class="form"
-                (ngSubmit)="prepare()"
+                (submit)="$event.preventDefault(); prepare()"
             >
                 <span class="step">Step 1 of 3 · Confirm</span>
                 <h3

@@ -38,6 +38,7 @@ import {
     RetryLimitExceededError,
     RosterVerificationError,
     UnknownOwnDeviceError,
+    WrongPasswordError,
 } from './crypto-errors';
 import { KeyChangeStateService } from './key-change-state.service';
 import { KeyStoreService, SENDER_KEY_PUBLISH_POLICY } from './key-store.service';
@@ -319,6 +320,24 @@ describe('KeyStoreService', () => {
 
             expect(await service.unlock(USER, 'not the password')).toBeFalse();
             expect(service.isUnlocked()).toBeFalse();
+        });
+
+        it('rewrapBundleFor throws WrongPasswordError, not a generic failure, for a wrong current password', async () => {
+            await expectAsync(
+                service.rewrapBundleFor(row, 'not the password', 'a-new-password-12')
+            ).toBeRejectedWithError(WrongPasswordError);
+        });
+
+        it('rewrapBundleFor propagates a non-tag failure instead of calling it a wrong password', async () => {
+            const rejection = await service
+                .rewrapBundleFor({ ...row, kdf_params: { ...(row.kdf_params as object), salt: '!!' } as never }, 'x', 'a-new-password-12')
+                .then(
+                    () => null,
+                    (e: unknown) => e
+                );
+
+            expect(rejection).not.toBeNull();
+            expect(rejection).not.toBeInstanceOf(WrongPasswordError);
         });
     });
 

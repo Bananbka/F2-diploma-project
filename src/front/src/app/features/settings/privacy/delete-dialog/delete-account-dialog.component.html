@@ -11,7 +11,7 @@
 >
     <form
         class="form"
-        (ngSubmit)="confirm()"
+        (submit)="$event.preventDefault(); confirm()"
     >
         <h3
             id="delete-title"
@@ -21,7 +21,7 @@
         </h3>
 
         <div class="consequences">
-            <p class="lead">This is permanent and cannot be undone.</p>
+            <p class="lead"><span class="sr-only">Final: </span>This is permanent and cannot be undone.</p>
             <ul>
                 <li>Your name, email, phone, bio and avatar are erased.</li>
                 <li>Every device is revoked and you are signed out everywhere.</li>
