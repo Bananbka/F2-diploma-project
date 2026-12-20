@@ -1,7 +1,7 @@
 # UI states the client must handle
 
 End-to-end encryption creates states an ordinary messenger UI has no concept of. Collapsing them
-into "text" or "error" makes the interface **lie about the security guarantee** — which is worse
+into "text" or "error" makes the interface **lie about the security guarantee** – which is worse
 than showing nothing, because a user cannot tell a message they are not meant to read from one that
 failed to arrive intact.
 
@@ -12,15 +12,15 @@ below needs its own visual treatment.
 
 | Status | Meaning | Must NOT look like |
 |---|---|---|
-| `ok` | Decrypted and signature verified | — |
-| `no_key` | We hold no grant for this sender's chain **yet** | An error, and not a promise. Often transient — the sender has not wrapped their chain for us yet — but it can also be permanent (for example after this device's prekey was rotated twice, when the grant can no longer be opened). The wording is "Not readable on this device yet … if this does not resolve, the sender's key may no longer be available to this device"; it must not claim that it resolves on its own. |
+| `ok` | Decrypted and signature verified | – |
+| `no_key` | We hold no grant for this sender's chain **yet** | An error, and not a promise. Often transient – the sender has not wrapped their chain for us yet – but it can also be permanent (for example after this device's prekey was rotated twice, when the grant can no longer be opened). The wording is "Not readable on this device yet … if this does not resolve, the sender's key may no longer be available to this device"; it must not claim that it resolves on its own. |
 | `unverified` | Decrypted, but the signature did not verify | Ordinary text. The content may be forged. |
 | `failed` | Decryption failed outright | A blank message. Could be tampering, a consumed chain index, or a stale grant. |
 | `plaintext` | Legacy unencrypted message, or a channel post | An encrypted message. The lock affordance must be absent. |
 | `legacy` | Pre-migration RSA content | A loading state. It is **permanently** unreadable. |
 
 Messages also carry `senderVerified`. Show the verified indicator only when a signature was
-actually checked and passed — never as a default.
+actually checked and passed – never as a default.
 
 ### Bubble theme tokens
 
@@ -78,13 +78,13 @@ many messages could not be read.
 
 ## Conversation-level states
 
-- **History floor** — "Messages before you joined are unavailable." Permanent, not loading. The
+- **History floor** – "Messages before you joined are unavailable." Permanent, not loading. The
   server withholds pre-join ciphertext entirely so it cannot leak sender, timing, size or reply
   structure.
-- **Encryption boundary** — "Messages before this point were not encrypted." Group history from
+- **Encryption boundary** – "Messages before this point were not encrypted." Group history from
   before encryption was enabled stays plaintext forever; it is never retroactively sealed.
-- **Re-keying** — brief state after a member joins or leaves while the chat opens a new epoch.
-- **Send blocked** — the server rejected a send with `409 EPOCH_STALE` because the chat re-keyed
+- **Re-keying** – brief state after a member joins or leaves while the chat opens a new epoch.
+- **Send blocked** – the server rejected a send with `409 EPOCH_STALE` because the chat re-keyed
   mid-compose. The client re-encrypts from plaintext and retries automatically; surface it only if
   the retry also fails. The retry happens exactly once, under the same `client_message_id`, sealed
   for `details.current_epoch`; if it fails too the message stays in the list as "Send failed" with
@@ -98,7 +98,7 @@ many messages could not be read.
   in N s." Parsing lives in `core/http/rate-limit.ts`. On the socket, typing is throttled to one frame
   per chat per second, read receipts are debounced, `RATE_LIMITED` error frames are ignored, and close
   code 4429 reconnects after 30 s or more.
-- **Key not shared** (`RETRY_LIMIT_EXCEEDED`) — publishing our sender key failed three times
+- **Key not shared** (`RETRY_LIMIT_EXCEEDED`) – publishing our sender key failed three times
   (network, 5xx, `EPOCH_CLOSED`, `GRANT_SET_MISMATCH`; waits of 250 ms then 500 ms, roster re-read and
   re-verified each time). Nothing is suspicious, so this is a plain retryable "Not sent" row with its
   own wording, never the roster alarm. An exhausted `EPOCH_CLOSED` is treated like `EPOCH_STALE` and
@@ -107,8 +107,8 @@ many messages could not be read.
   `message_read` broadcast, and shown only on the current user's own sent messages. A private chat
   gets an ordinary single/double tick; a group gets a double tick once every other member has read
   up to that message; until then it stays a single tick, with the partial count available only as the
-  tick's tooltip ("Read by N of M") - no "N/M" number is drawn next to the time. `MessageDocument.is_read` — a
-  single boolean per message — is not the source for any of this: one member reading a group
+  tick's tooltip ("Read by N of M") - no "N/M" number is drawn next to the time. `MessageDocument.is_read` – a
+  single boolean per message – is not the source for any of this: one member reading a group
   message used to flip it for everyone, which is why this used to be sent-tick-only.
 - **Unread messages** (backlog 47) - a chat opened with `unread_count > 0` opens on its first unread
   message, never on the newest one, and opening marks **nothing** read. An "Unread messages" divider
@@ -164,7 +164,7 @@ many messages could not be read.
 
 These carry the most weight and should be the least like ordinary chrome.
 
-**Safety number** — 12 groups of 5 digits, plus a QR code. Two users compare it out of band. This
+**Safety number** – 12 groups of 5 digits, plus a QR code. Two users compare it out of band. This
 is the **only** defence against the server substituting a public key, so it must be reachable in
 one or two taps, not buried. It needs a distinct **key-changed** variant: when a peer's key
 changes, the number changes, and the user must be told loudly rather than silently re-trusting.
@@ -172,58 +172,58 @@ The number depends on both parties' keys, so confirmations are remembered per pa
 peer): another account of the user's own on the same browser starts unverified instead of raising a
 false key-changed alarm, and records from before this keying read as unverified, never as verified.
 
-**Roster verification failure** — the highest-severity state in the app. It should be
+**Roster verification failure** – the highest-severity state in the app. It should be
 unmistakable, block key distribution and sending, and read as "the server may be lying to you."
 The backend **cannot** enforce any of this; only the client can.
 
 It has **two distinct causes**, and they are not interchangeable:
 
-- *Binding signature invalid* — a roster entry's X25519 key is not vouched for by that device's own
+- *Binding signature invalid* – a roster entry's X25519 key is not vouched for by that device's own
   Ed25519 signing key, or a signed prekey arrives without a valid signature. This is the stronger
   signal: the signing key is what the peer pins out of band as a safety number, so a key that fails
   its binding is one nobody with the private half ever endorsed.
-- *Member set hash mismatch* — the roster disagrees with the commitment stored on the epoch. Cheaper
+- *Member set hash mismatch* – the roster disagrees with the commitment stored on the epoch. Cheaper
   and more circumstantial, since the server writes both, but it catches a device inserted or dropped
   after the epoch opened.
 
 Both must block. They are thrown as `RosterVerificationError` (binding failure, code
 `ROSTER_VERIFICATION_FAILED`) and its subclass `MemberSetMismatchError` (code `MEMBER_SET_MISMATCH`),
 and the chat banner words each differently. They are never retried. Both are classified by **type**, never by
-message text — an earlier prefix match silently stopped recognising the binding failure when it was
+message text – an earlier prefix match silently stopped recognising the binding failure when it was
 added, so sending continued and no banner appeared for the failure that matters most.
 
 The check runs in two places, and both must stay in step: `KeyStoreService.verifyRoster` before
 wrapping, and `chat-info`, which recomputes independently on the screen that shows the roster.
 
-**Removed from a chat, or the chat was deleted** — both arrive as `chat_deleted` on the socket,
+**Removed from a chat, or the chat was deleted** – both arrive as `chat_deleted` on the socket,
 because from this client's side the outcome is identical and there is nothing useful to
 distinguish. The chat must disappear from the list, and the conversation pane must navigate away
 rather than keep rendering against a chat that no longer exists. Nothing was sent at all before,
 so a removed member's client went on showing a conversation they could no longer read or post to
 until they happened to reload.
 
-**Owner cannot leave** — an owner has no Leave action available, because a chat with no owner has
+**Owner cannot leave** – an owner has no Leave action available, because a chat with no owner has
 nobody who can ever delete it or hand it on. Say so *before* the press, alongside the two ways
 out: transfer ownership, or delete the chat. A refusal after the fact tells the user nothing
 about what to do instead.
 
-**Destructive confirmations** — transferring ownership, deleting a chat, and revoking a device are
+**Destructive confirmations** – transferring ownership, deleting a chat, and revoking a device are
 each irreversible and each need a deliberate second step. Deleting a chat in particular must say
 "for everyone": in most messengers deleting a conversation removes only your own copy, so the
 scope is the thing a user is most likely to misjudge. Revoking a device must not promise more than
-it delivers — future messages become unreadable to it, but whatever it already received stays
+it delivers – future messages become unreadable to it, but whatever it already received stays
 readable, and no server can take that back.
 
-**Channel badge** — channels are signed but **not** encrypted, deliberately (see
+**Channel badge** – channels are signed but **not** encrypted, deliberately (see
 `docs/crypto-spec-v1.md` §6). If the UI shows the same lock as a private chat, it is claiming a
 guarantee that does not exist.
 
 ## Flow states
 
-- **Unlock** — after login the private bundle is decrypted with the user's password via Argon2id at
+- **Unlock** – after login the private bundle is decrypted with the user's password via Argon2id at
   64 MiB. That takes a noticeable moment on purpose; it is what protects the bundle if the database
   is ever disclosed. It needs a real progress state, not a flash of spinner.
-- **Password reset** — destroys the identity irrecoverably. All prior history becomes permanently
+- **Password reset** – destroys the identity irrecoverably. All prior history becomes permanently
   unreadable. The UI must say so plainly *before* the user proceeds, not after.
 - Ordinary states still apply: empty chat list, loading, offline/reconnecting, message
   sending/sent/failed.
@@ -292,7 +292,7 @@ Pinned-message bar, reply quotes and search results can point at a message older
 Long explanations do not sit in the interface any more: a surface keeps ONE short line and a **help tip** (a "?") that opens the longer text. The text lives in an in-app **help centre**, in English, on the same origin (no gateway or CSP change).
 
 - **Source of truth.** `src/front/src/app/core/help/`: `help-articles.ts` (the articles, as structured data: title, slug, summary, category and blocks of heading / paragraph / list / callout / link, rendered by Angular templates, never as HTML, so nothing is sanitised and an article cannot carry a script or an arbitrary link), `help-article.model.ts` (`HELP_SLUGS`, the only slugs that exist; a typo is a compile error) and `help-topics.ts` (`HELP_TOPICS`, the registry that maps each tip's key to its short text and target article). `docs/help/` points here.
-- **Help tip** (`shared/ui/help-tip`): `<app-help-tip key="devices" />`, or `topic`, `text` and `slug` given directly. A button labelled "Help: <topic>" that opens a `role="tooltip"` popover (`aria-describedby`, `aria-expanded`) on mouse hover, keyboard focus and click or tap. A click or tap pins it; a second one closes it. Escape (consumed, so the dialog behind it stays open), a press outside, scrolling and Tab moving focus away close it. The popover is in the browser's top layer, so a dialog's overflow cannot clip it, and is placed by script inside the viewport (flips above the button when there is no room, never wider than the viewport at 320 px). It holds at most two sentences and a "Learn more" button that opens the help centre on the article.
+- **Help tip** (`shared/ui/help-tip`): `<app-help-tip key="devices" />`, or `topic`, `text` and `slug` given directly. A button labelled "Help: &lt;topic&gt;" that opens a `role="tooltip"` popover (`aria-describedby`, `aria-expanded`) on mouse hover, keyboard focus and click or tap. A click or tap pins it; a second one closes it. Escape (consumed, so the dialog behind it stays open), a press outside, scrolling and Tab moving focus away close it. The popover is in the browser's top layer, so a dialog's overflow cannot clip it, and is placed by script inside the viewport (flips above the button when there is no room, never wider than the viewport at 320 px). It holds at most two sentences and a "Learn more" button that opens the help centre on the article.
 - **Help centre** (`features/help`, mounted once in the app root): `/help` and `/help/:slug` open it over the chat shell like the other deep-link dialogs (cancelled from inside the shell, redirected to `/chats` on a cold load, under `authGuard`); the tips open it directly through `HelpService`, so it also works over the unlock screen. Search box (title, summary and body, every word required), articles grouped by category, an article view with a Back button and a close button. An unknown slug shows the index and a toast. Full screen on a phone with the header kept in place (`phone-sheet(full)`). Reachable from the account menu ("Help"), the Settings header and every tip.
 - **What was shortened to one line plus a tip:** Security (the change-password note, devices and prekey, the pointer to safety numbers), Privacy & data, the profile avatar hint, the safety-number notice, the poll anonymity line, the channel notice, the encryption panel's channel and status lines, the join-invite channel tag, the "add member rotates keys" note in chat info, and the unlock hint about reset.
 - **What was deliberately NOT hidden:** every blocking or dangerous warning stays visible and keeps its full text: the key-changed banner and send block, the member-set and roster alarms (chat view, chat info, encryption panel), the safety-number alarms, the account deletion consequences list, the owner-cannot-leave note and the reset consequence on the unlock screen. Some of these gained a tip as an addition, never as a replacement.
