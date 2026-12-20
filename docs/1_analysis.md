@@ -165,17 +165,20 @@ Telegram є централізованою розподіленою систем
 - механізми прозорості ключів (Key Transparency, WhatsApp AKD, 2023) для захисту директорії відкритих ключів від підміни сервером;
 - переписування компонентів, що обробляють недовірені дані, на мови з безпечною роботою з пам’яттю (Rust: libsignal, медіабібліотека WhatsApp).
 
-### 1.4.2 Ключові актори та сутності
+### 1.4.2 Учасники предметної області та сутності
 
-Встановлено такі актори системи:
+Встановлено таких учасників предметної області:
 
 - **Користувач** – власник облікового запису, автентифікується паролем з підтвердженням email одноразовим кодом (OTP).
-- **Пристрій** – самостійний криптографічний актор. Кожен пристрій володіє власною парою ключів ідентичності (X25519 для узгодження, Ed25519 для підпису) і підписаним prekey; ключі належать пристрою, а не користувачу.
+- **Пристрій** – самостійний криптографічний учасник. Кожен пристрій володіє власною парою ключів ідентичності (X25519 для узгодження, Ed25519 для підпису) і підписаним prekey; ключі належать пристрою, а не користувачу.
 - **Власник і адміністратор чату** – ролі OWNER та ADMIN, що змінюють склад групи й публікують у каналах; роль MEMBER має право лише на обмін повідомленнями.
 - **Серверний контур** – API FastAPI, брокер Redis, фонові обробники Celery; виконує автентифікацію, маршрутизацію шифротекстів і координацію епох ключів.
+- **SMTP-сервер** – зовнішній поштовий сервіс, що доставляє листи з одноразовими кодами підтвердження.
 - **Порушник** – мережевий спостерігач, особа з доступом до дампу бази даних або скомпрометований оператор сервера.
 
-Актори оперують такими інформаційними сутностями: обліковий запис (`User`); пристрій із відкритими ключами та зашифрованим пакетом приватних ключів; чат типу PRIVATE, GROUP або CHANNEL зі списком учасників і ролей; епоха ключа (`chat_id`, `epoch`, `member_set_hash`, `reason`); розподіл ключа відправника (sender-key distribution) для пари (епоха, пристрій); грант – ланцюговий ключ, зашифрований на X25519-ключ пристрою-отримувача; конверт повідомлення (шифротекст AES-256-GCM, номер епохи, ідентифікатор ланцюжка `skid`, індекс, підпис Ed25519); зашифроване вкладення в об’єктному сховищі; запис журналу аудиту безпеки.
+Учасники предметної області ширші за перелік акторів системи. У специфікації вимог (SRS, 1.2) і на діаграмі прецедентів (підрозділ 2.6.1) актором є лише зовнішня сторона: Користувач, Власник / адміністратор чату, SMTP-сервер і Таймер. Пристрій є частиною клієнтського застосунку, серверний контур – самою системою, а порушник – елементом моделі загроз (підрозділ 2.4).
+
+Учасники оперують такими інформаційними сутностями: обліковий запис (`User`); пристрій із відкритими ключами та зашифрованим пакетом приватних ключів; чат типу PRIVATE, GROUP або CHANNEL зі списком учасників і ролей; епоха ключа (`chat_id`, `epoch`, `member_set_hash`, `reason`); розподіл ключа відправника (sender-key distribution) для пари (епоха, пристрій); грант – ланцюговий ключ, зашифрований на X25519-ключ пристрою-отримувача; конверт повідомлення (шифротекст AES-256-GCM, номер епохи, ідентифікатор ланцюжка `skid`, індекс, підпис Ed25519); зашифроване вкладення в об’єктному сховищі; запис журналу аудиту безпеки.
 
 ### 1.4.3 Процеси та Workflows (As-Is)
 
@@ -277,26 +280,26 @@ Telegram є централізованою розподіленою систем
 
 ### 1.5.2 Функціональні вимоги (Core Features)
 
-**Модуль users (автентифікація та сесії)**
+#### Модуль users (автентифікація та сесії)
 
 - **F1.** Реєструвати обліковий запис із підтвердженням email одноразовим кодом (TTL 15 хв, не більше 5 спроб) і видавати пару JWT (access 30 хв, refresh 7 днів) в HttpOnly-cookie з можливістю примусового відкликання сесії.
 
-**Модуль crypto (ідентичність і ключі)**
+#### Модуль crypto (ідентичність і ключі)
 
 - **F2.** Генерувати на клієнті ключі ідентичності пристрою (X25519, Ed25519) і підписаний prekey, публікувати відкриті частини та зберігати приватні лише як пакет, зашифрований AES-256-GCM під ключем Argon2id. Ротувати signed prekey з перевіркою підпису на сервері.
 - **F3.** Створювати епохи групового ключа й атомарно ротувати їх у таких випадках: видалення або додавання учасника, відкликання пристрою, а також за розкладом Celery beat (інтервал 30 днів, неактивні чати пропускаються). Гранти X25519 розсилаються учасникам, гранти закритих епох видаляються через 30 днів.
 
-**Модуль messages (обмін повідомленнями)**
+#### Модуль messages (обмін повідомленнями)
 
 - **F4.** Шифрувати й підписувати повідомлення на клієнті (sender-key ratchet, AES-256-GCM, Ed25519, AAD-прив’язка до чату й епохи) та відхиляти на сервері конверти з невідповідною епохою або недійсним підписом.
 - **F5.** Доставляти події (повідомлення, редагування, реакції, індикатор набору, присутність) через WebSocket і підтримувати персональну чергу доставки Redis Streams із підтвердженням, повторною доставкою та серверною дедуплікацією за `client_message_id`.
 
-**Модуль chats (керування чатами)**
+#### Модуль chats (керування чатами)
 
 - **F6.** Створювати особисті чати, групи (до 256 учасників) і канали, керувати ролями OWNER, ADMIN та MEMBER з перевіркою рангу, а також перевіряти склад групи на клієнті за `member_set_hash`.
 - **F7.** Підписувати публікації каналів Ed25519 і перевіряти підпис на сервері під час публікації.
 
-**Модуль files (вкладення)**
+#### Модуль files (вкладення)
 
 - **F8.** Шифрувати вкладення на клієнті (AES-256-GCM, до 50 МБ на файл), зберігати шифротекст у S3-сумісному сховищі RustFS і видавати вкладення пакетами до 50 об’єктів за один запит.
 
@@ -321,7 +324,7 @@ Telegram є централізованою розподіленою систем
 | NFR-11 | Надійність доставки | Гарантія доставки | At-least-once із серверною дедуплікацією; 0 втрачених повідомлень у тесті з розривом з’єднання на 5 хв; зберігання непідтверджених подій 30 днів | Інтеграційний тест розриву WebSocket |
 | NFR-12 | Інфраструктура | Контейнеризація і відмовостійкість | 9 контейнерів Docker Compose з `restart: always` і healthcheck; доступність ≥ 99,5 % на місяць | docker compose ps, моніторинг доступності |
 | NFR-13 | Резервне копіювання | Відновлення даних | Щоденні pg_dump і mongodump, Redis AOF; RPO ≤ 24 год, RTO ≤ 1 год | Регламентне відновлення на тестовому стенді |
-| NFR-14 | Якість коду | Тестове покриття | ≥ 329 інтеграційних тестів Pytest і специфікації Karma проходять у CI; покриття бекенду ≥ 80 % рядків | pytest --cov, GitHub Actions |
+| NFR-14 | Якість коду | Тестове покриття | ≥ 329 інтеграційних тестів Pytest і специфікації Karma проходять у CI; покриття коду серверної частини ≥ 80 % рядків | pytest --cov, GitHub Actions |
 
 ### 1.5.4 Постановка задачі
 
@@ -365,32 +368,32 @@ Telegram є централізованою розподіленою систем
 
 ## Список джерел до розділу 1
 
-1. Signal-Server. – URL: https://github.com/signalapp/Signal-Server
-2. The PQXDH Key Agreement Protocol. – URL: https://signal.org/docs/specifications/pqxdh/
-3. Triple Threat: Signal’s Ratchet Goes Post-Quantum. – URL: https://blog.quarkslab.com/triple-threat-signals-ratchet-goes-post-quantum.html
-4. Technology preview: Sealed sender for Signal. – URL: https://signal.org/blog/sealed-sender/
-5. Connell G. et al. Secret Key Recovery in a Global-Scale End-to-End Encryption System // USENIX OSDI 2024. – URL: https://www.usenix.org/conference/osdi24/presentation/connell
-6. How WhatsApp enables multi-device capability. – URL: https://engineering.fb.com/2021/07/14/security/whatsapp-multi-device/
-7. Deploying key transparency at WhatsApp. – URL: https://engineering.fb.com/2023/04/13/security/whatsapp-key-transparency/
-8. Rust at Scale: An Added Layer of Security for WhatsApp. – URL: https://engineering.fb.com/2026/01/27/security/rust-at-scale-security-whatsapp/
-9. Reed R. That’s ‘Billion’ with a ‘B’: Scaling to the Next Level at WhatsApp // Erlang Factory 2014. – URL: https://www.erlang-factory.com/sfbay2014/rick-reed
-10. Zhang Z. Scalability and Infrastructure of RPC in WhatsApp Using Erlang // Code BEAM 2024. – URL: https://elixirmerge.com/p/scalability-and-infrastructure-of-rpc-in-whatsapp-using-erlang
-11. MTProto Mobile Protocol. – URL: https://core.telegram.org/mtproto
-12. Working with Updates. – URL: https://core.telegram.org/api/updates
-13. End-to-End Encryption, Secret Chats. – URL: https://core.telegram.org/api/end-to-end
-14. Albrecht M. R., Mareková L., Paterson K. G., Stepanovs I. Four Attacks and a Proof for Telegram // IEEE S&P 2022. – URL: https://eprint.iacr.org/2023/469
-15. Marlinspike M., Perrin T. The X3DH Key Agreement Protocol. – URL: https://signal.org/docs/specifications/x3dh/
-16. Perrin T., Marlinspike M. The Double Ratchet Algorithm. – URL: https://signal.org/docs/specifications/doubleratchet/
-17. RFC 9420. The Messaging Layer Security (MLS) Protocol. – URL: https://www.rfc-editor.org/rfc/rfc9420
-18. RFC 5869. HMAC-based Extract-and-Expand Key Derivation Function (HKDF). – URL: https://www.rfc-editor.org/rfc/rfc5869
-19. RFC 7748. Elliptic Curves for Security. – URL: https://www.rfc-editor.org/rfc/rfc7748
-20. RFC 8032. Edwards-Curve Digital Signature Algorithm (EdDSA). – URL: https://www.rfc-editor.org/rfc/rfc8032
-21. RFC 9106. Argon2 Memory-Hard Function for Password Hashing and Proof-of-Work Applications. – URL: https://www.rfc-editor.org/rfc/rfc9106
-22. RFC 8446. The Transport Layer Security (TLS) Protocol Version 1.3. – URL: https://www.rfc-editor.org/rfc/rfc8446
-23. NIST SP 800-38D. Recommendation for Block Cipher Modes of Operation: Galois/Counter Mode (GCM) and GMAC. – URL: https://csrc.nist.gov/pubs/sp/800/38/d/final
-24. Регламент (ЄС) 2016/679 (General Data Protection Regulation). – URL: https://eur-lex.europa.eu/eli/reg/2016/679/oj
-25. Регламент (ЄС) 2022/1925 (Digital Markets Act). – URL: https://eur-lex.europa.eu/eli/reg/2022/1925/oj
-26. OWASP Application Security Verification Standard 5.0. – URL: https://owasp.org/www-project-application-security-verification-standard/
-27. GSMA RCS Universal Profile 3.0. – URL: https://www.gsma.com/solutions-and-impact/technologies/networks/rcs/
-28. iMessage with PQ3: The new state of the art in quantum-secure messaging at scale. – URL: https://security.apple.com/blog/imessage-pq3/
-29. Redis Streams. – URL: https://redis.io/docs/latest/develop/data-types/streams/
+1. Signal-Server. – URL: <https://github.com/signalapp/Signal-Server>
+2. The PQXDH Key Agreement Protocol. – URL: <https://signal.org/docs/specifications/pqxdh/>
+3. Triple Threat: Signal’s Ratchet Goes Post-Quantum. – URL: <https://blog.quarkslab.com/triple-threat-signals-ratchet-goes-post-quantum.html>
+4. Technology preview: Sealed sender for Signal. – URL: <https://signal.org/blog/sealed-sender/>
+5. Connell G. et al. Secret Key Recovery in a Global-Scale End-to-End Encryption System // USENIX OSDI 2024. – URL: <https://www.usenix.org/conference/osdi24/presentation/connell>
+6. How WhatsApp enables multi-device capability. – URL: <https://engineering.fb.com/2021/07/14/security/whatsapp-multi-device/>
+7. Deploying key transparency at WhatsApp. – URL: <https://engineering.fb.com/2023/04/13/security/whatsapp-key-transparency/>
+8. Rust at Scale: An Added Layer of Security for WhatsApp. – URL: <https://engineering.fb.com/2026/01/27/security/rust-at-scale-security-whatsapp/>
+9. Reed R. That’s ‘Billion’ with a ‘B’: Scaling to the Next Level at WhatsApp // Erlang Factory 2014. – URL: <https://www.erlang-factory.com/sfbay2014/rick-reed>
+10. Zhang Z. Scalability and Infrastructure of RPC in WhatsApp Using Erlang // Code BEAM 2024. – URL: <https://elixirmerge.com/p/scalability-and-infrastructure-of-rpc-in-whatsapp-using-erlang>
+11. MTProto Mobile Protocol. – URL: <https://core.telegram.org/mtproto>
+12. Working with Updates. – URL: <https://core.telegram.org/api/updates>
+13. End-to-End Encryption, Secret Chats. – URL: <https://core.telegram.org/api/end-to-end>
+14. Albrecht M. R., Mareková L., Paterson K. G., Stepanovs I. Four Attacks and a Proof for Telegram // IEEE S&P 2022. – URL: <https://eprint.iacr.org/2023/469>
+15. Marlinspike M., Perrin T. The X3DH Key Agreement Protocol. – URL: <https://signal.org/docs/specifications/x3dh/>
+16. Perrin T., Marlinspike M. The Double Ratchet Algorithm. – URL: <https://signal.org/docs/specifications/doubleratchet/>
+17. RFC 9420. The Messaging Layer Security (MLS) Protocol. – URL: <https://www.rfc-editor.org/rfc/rfc9420>
+18. RFC 5869. HMAC-based Extract-and-Expand Key Derivation Function (HKDF). – URL: <https://www.rfc-editor.org/rfc/rfc5869>
+19. RFC 7748. Elliptic Curves for Security. – URL: <https://www.rfc-editor.org/rfc/rfc7748>
+20. RFC 8032. Edwards-Curve Digital Signature Algorithm (EdDSA). – URL: <https://www.rfc-editor.org/rfc/rfc8032>
+21. RFC 9106. Argon2 Memory-Hard Function for Password Hashing and Proof-of-Work Applications. – URL: <https://www.rfc-editor.org/rfc/rfc9106>
+22. RFC 8446. The Transport Layer Security (TLS) Protocol Version 1.3. – URL: <https://www.rfc-editor.org/rfc/rfc8446>
+23. NIST SP 800-38D. Recommendation for Block Cipher Modes of Operation: Galois/Counter Mode (GCM) and GMAC. – URL: <https://csrc.nist.gov/pubs/sp/800/38/d/final>
+24. Регламент (ЄС) 2016/679 (General Data Protection Regulation). – URL: <https://eur-lex.europa.eu/eli/reg/2016/679/oj>
+25. Регламент (ЄС) 2022/1925 (Digital Markets Act). – URL: <https://eur-lex.europa.eu/eli/reg/2022/1925/oj>
+26. OWASP Application Security Verification Standard 5.0. – URL: <https://owasp.org/www-project-application-security-verification-standard/>
+27. GSMA RCS Universal Profile 3.0. – URL: <https://www.gsma.com/solutions-and-impact/technologies/networks/rcs/>
+28. iMessage with PQ3: The new state of the art in quantum-secure messaging at scale. – URL: <https://security.apple.com/blog/imessage-pq3/>
+29. Redis Streams. – URL: <https://redis.io/docs/latest/develop/data-types/streams/>
