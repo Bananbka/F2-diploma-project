@@ -1,11 +1,8 @@
 <div class="head">
     @if (withBrand()) {
-        <!-- The rail is hidden, so the brand and the account controls it carried live here. -->
-        <app-brand-mark
-            class="brand"
-            [size]="32"
-        />
-        <app-account-menu />
+        <!-- The rail is hidden, so the account entry point it carried lives here. The logo is not repeated:
+             the avatar is the control, and the brand is already on the unlock and auth screens. -->
+        <app-account-menu avatarSize="md" />
     }
     <div class="search">
         <lucide-icon [img]="searchIcon" />

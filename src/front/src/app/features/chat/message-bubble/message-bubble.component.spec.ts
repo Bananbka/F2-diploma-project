@@ -129,9 +129,23 @@ describe('MessageBubbleComponent', () => {
             expect(style.getPropertyValue('--bubble-muted').trim()).toBe('#eeeeee');
         });
 
-        it('draws time and ticks from --chat-meta-fg so they follow the chat background', () => {
+        it('draws the in-bubble time and ticks from the bubble palette so they follow a custom bubble colour', () => {
             const host = create(buildMessage());
+            const stamp = host.querySelector('.bubble .stamp') as HTMLElement;
+            expect(stamp).not.toBeNull();
+            const before = getComputedStyle(stamp).color;
+            host.style.setProperty('--bubble-other-fg-muted', '#123456');
+            expect(getComputedStyle(stamp).color).toBe('rgb(18, 52, 86)');
+            host.style.removeProperty('--bubble-other-fg-muted');
+            expect(getComputedStyle(stamp).color).toBe(before);
+        });
+
+        it('draws time and ticks from --chat-meta-fg where there is no bubble to hold them (a bare sticker)', () => {
+            const host = create(
+                buildMessage({ text: '', attachments: [buildAttachment({ kind: 'sticker', content_type: 'image/webp' })] })
+            );
             const meta = host.querySelector('.meta') as HTMLElement;
+            expect(host.querySelector('.stamp')).toBeNull();
             const before = getComputedStyle(meta).color;
             host.style.setProperty('--chat-meta-fg', '#123456');
             expect(getComputedStyle(meta).color).toBe('rgb(18, 52, 86)');
@@ -285,7 +299,7 @@ describe('MessageBubbleComponent', () => {
             expect(host.querySelector('.bubble-row > .who')).not.toBeNull();
             const canHover = window.matchMedia('(hover: hover)').matches;
             if (canHover) {
-                expect(left('.meta .time')).toBeLessThan(left('.react-trigger'));
+                expect(left('.stamp .time')).toBeLessThan(left('.react-trigger'));
                 expect(left('.react-trigger')).toBeLessThan(left('.meta .action'));
             }
             host.remove();
@@ -504,7 +518,7 @@ describe('MessageBubbleComponent', () => {
     });
 
     describe('voice message layout', () => {
-        it('centres the audio row: equal space above and below, at any font scale', () => {
+        it('keeps the audio row above the in-bubble time and its play button level with its duration, at any font scale', () => {
             for (const owner of [false, true]) {
                 (TestBed.inject(DirectoryService).isMe as jasmine.Spy).and.returnValue(owner);
                 for (const scale of ['1', '1.6']) {
@@ -520,9 +534,16 @@ describe('MessageBubbleComponent', () => {
                     const bubble = (host.querySelector('.bubble') as HTMLElement).getBoundingClientRect();
                     const play = (host.querySelector('.audio-play') as HTMLElement).getBoundingClientRect();
                     const time = (host.querySelector('.audio-time') as HTMLElement).getBoundingClientRect();
+                    // The time now sits inside the bubble, under the row, so the row is no longer centred
+                    // in the bubble; it must sit above the time line, inside the bubble's top padding, with
+                    // the same bottom padding as an ordinary bubble.
+                    const stamp = (host.querySelector('.stamp') as HTMLElement).getBoundingClientRect();
                     const above = play.top - bubble.top;
-                    const below = bubble.bottom - play.bottom;
-                    expect(Math.abs(above - below)).toBeLessThanOrEqual(1);
+                    const below = bubble.bottom - stamp.bottom;
+                    expect(above).toBeGreaterThan(0);
+                    expect(below).toBeGreaterThan(0);
+                    expect(above - below).toBeLessThanOrEqual(8);
+                    expect(play.bottom).toBeLessThanOrEqual(stamp.top + 1);
                     expect(Math.abs(time.top + time.height / 2 - (play.top + play.height / 2))).toBeLessThanOrEqual(1);
                     host.remove();
                 }
@@ -1144,15 +1165,19 @@ describe('MessageBubbleComponent', () => {
         function expectOneFooterRow(host: HTMLElement): void {
             const footer = footerOf(host);
             expect(footer.querySelector('.react-trigger')).not.toBeNull();
-            expect(footer.querySelector('.time')).not.toBeNull();
+            // The time exists exactly once: inside the bubble, or in the footer where there is no bubble body.
+            expect(host.querySelectorAll('.time').length).toBe(1);
             expect(footer.querySelector('button.action')).not.toBeNull();
             // With no reactions there is no separate chip row above it.
             expect(host.querySelector('.reactions')).toBeNull();
             expect(host.querySelectorAll('.react-trigger').length).toBe(1);
         }
 
-        it('puts add-reaction, actions and time in the same row for a text message', () => {
-            expectOneFooterRow(create(buildMessage()));
+        it('puts add-reaction and actions in the footer row and the time inside the bubble for a text message', () => {
+            const host = create(buildMessage());
+            expectOneFooterRow(host);
+            expect(host.querySelector('.bubble .stamp .time')).not.toBeNull();
+            expect(footerOf(host).querySelector('.time')).toBeNull();
         });
 
         it('does the same for a sticker, image, voice and file message', () => {
@@ -1168,12 +1193,13 @@ describe('MessageBubbleComponent', () => {
             }
         });
 
-        it('keeps the tick in the same row for our own message', () => {
+        it('keeps the tick beside the time, inside the bubble, for our own message', () => {
             (TestBed.inject(DirectoryService).isMe as jasmine.Spy).and.returnValue(true);
             const host = create(buildMessage({ senderId: 'me' }));
 
             const footer = footerOf(host);
-            expect(footer.querySelector('.receipt')).not.toBeNull();
+            expect(host.querySelector('.bubble .stamp .receipt')).not.toBeNull();
+            expect(footer.querySelector('.receipt')).toBeNull();
             expect(footer.querySelector('.react-trigger')).not.toBeNull();
         });
 
@@ -1247,27 +1273,30 @@ describe('MessageBubbleComponent', () => {
             });
         }
 
-        it('incoming: time at the left edge, hover controls past the far end, and the time does not move on hover', () => {
+        it('incoming: time at the trailing edge inside the bubble, hover controls past the far end, and the time does not move on hover', () => {
             (TestBed.inject(DirectoryService).isMe as jasmine.Spy).and.returnValue(false);
             const host = create(buildMessage());
             document.body.appendChild(host);
             const left = (selector: string) =>
                 (host.querySelector(selector) as HTMLElement).getBoundingClientRect().left;
             const bubble = (host.querySelector('.bubble') as HTMLElement).getBoundingClientRect();
-            expect(left('.meta .time') - bubble.left).toBeLessThanOrEqual(8);
-            const timeBefore = left('.meta .time');
+            const time = (host.querySelector('.stamp .time') as HTMLElement).getBoundingClientRect();
+            expect(time.left).toBeGreaterThanOrEqual(bubble.left);
+            expect(time.right).toBeLessThanOrEqual(bubble.right);
+            expect(bubble.right - time.right).toBeLessThanOrEqual(20);
+            const timeBefore = left('.stamp .time');
             host.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-            expect(left('.meta .time')).toBe(timeBefore);
+            expect(left('.stamp .time')).toBe(timeBefore);
             const canHover = window.matchMedia('(hover: hover)').matches;
             if (canHover) {
-                expect(left('.meta .time')).toBeLessThan(left('.react-trigger'));
+                expect(left('.stamp .time')).toBeLessThan(left('.react-trigger'));
                 expect(left('.react-trigger')).toBeLessThan(left('.meta .action'));
             }
             host.remove();
             if (!canHover) pending('needs a hover-capable pointer: controls sit in the row under (hover: none)');
         });
 
-        it('own: keeps [actions][react] clear of the row and [ticks][time] hugging the right edge', () => {
+        it('own: keeps [actions][react] clear of the bubble and [time][tick] hugging its right edge', () => {
             (TestBed.inject(DirectoryService).isMe as jasmine.Spy).and.returnValue(true);
             const host = create(buildMessage());
             document.body.appendChild(host);
@@ -1275,9 +1304,9 @@ describe('MessageBubbleComponent', () => {
                 (host.querySelector(selector) as HTMLElement).getBoundingClientRect().left;
             const canHover = window.matchMedia('(hover: hover)').matches;
             if (canHover) {
-                expect(left('.meta .receipt')).toBeLessThan(left('.meta .time'));
+                expect(left('.stamp .time')).toBeLessThan(left('.stamp .receipt'));
                 expect(left('.meta .action')).toBeLessThan(left('.react-trigger'));
-                expect(left('.react-trigger')).toBeLessThan(left('.meta .receipt'));
+                expect(left('.react-trigger')).toBeLessThan(left('.stamp .time'));
             }
             host.remove();
             if (!canHover) pending('needs a hover-capable pointer: controls sit in the row under (hover: none)');
@@ -1312,7 +1341,7 @@ describe('MessageBubbleComponent', () => {
             expect(getComputedStyle(pill).backgroundColor).toBe(before);
         });
 
-        it('renders the reaction chips inside the meta row, level with the time', () => {
+        it('renders the reaction chips inside the footer row, directly under the bubble', () => {
             const host = create(
                 buildMessage({ reactions: [{ emoji: '👍', user_id: 'u1', created_at: '2024-01-01T00:00:00Z' }] })
             );
@@ -1320,15 +1349,14 @@ describe('MessageBubbleComponent', () => {
             document.body.appendChild(host);
             const chips = host.querySelector('.reactions') as HTMLElement;
             expect(footerOf(host).contains(chips)).toBeTrue();
-            const time = host.querySelector('.meta .time') as HTMLElement;
+            const bubble = (host.querySelector('.bubble') as HTMLElement).getBoundingClientRect();
             const c = chips.getBoundingClientRect();
-            const t = time.getBoundingClientRect();
-            // Vertical centres within a few px: same line, not stacked beneath.
-            expect(Math.abs((c.top + c.bottom) / 2 - (t.top + t.bottom) / 2)).toBeLessThan(6);
+            // Below the bubble (the time is inside it now), not overlapping it.
+            expect(c.top).toBeGreaterThanOrEqual(bubble.bottom - 4);
             host.remove();
         });
 
-        it('outgoing: chips sit right against the tick and time, inside the bubble column', () => {
+        it('outgoing: chips hug the bubble\'s right edge, inside the bubble column', () => {
             (TestBed.inject(DirectoryService).isMe as jasmine.Spy).and.returnValue(true);
             const host = create(
                 buildMessage({
@@ -1338,10 +1366,9 @@ describe('MessageBubbleComponent', () => {
             );
             document.body.appendChild(host);
             const chips = (host.querySelector('.reactions') as HTMLElement).getBoundingClientRect();
-            const tick = (host.querySelector('.meta .receipt') as HTMLElement).getBoundingClientRect();
+            const bubble = (host.querySelector('.bubble') as HTMLElement).getBoundingClientRect();
             const stack = (host.querySelector('.stack') as HTMLElement).getBoundingClientRect();
-            expect(tick.left - chips.right).toBeGreaterThanOrEqual(0);
-            expect(tick.left - chips.right).toBeLessThanOrEqual(16);
+            expect(Math.abs(bubble.right - chips.right)).toBeLessThanOrEqual(8);
             // The row grows the column rather than floating outside it.
             expect(stack.left - chips.left).toBeLessThanOrEqual(1);
             host.remove();
@@ -1364,16 +1391,17 @@ describe('MessageBubbleComponent', () => {
             host.remove();
         });
 
-        it('incoming: chips follow the time within a short gap', () => {
+        it('incoming: chips start at the left edge of the column, under the bubble', () => {
             (TestBed.inject(DirectoryService).isMe as jasmine.Spy).and.returnValue(false);
             const host = create(
                 buildMessage({ reactions: [{ emoji: '👍', user_id: 'u1', created_at: '2024-01-01T00:00:00Z' }] })
             );
             document.body.appendChild(host);
             const chips = (host.querySelector('.reactions') as HTMLElement).getBoundingClientRect();
-            const time = (host.querySelector('.meta .time') as HTMLElement).getBoundingClientRect();
-            expect(chips.left - time.right).toBeGreaterThanOrEqual(0);
-            expect(chips.left - time.right).toBeLessThanOrEqual(16);
+            const stack = (host.querySelector('.stack') as HTMLElement).getBoundingClientRect();
+            const bubble = (host.querySelector('.bubble') as HTMLElement).getBoundingClientRect();
+            expect(chips.left).toBeGreaterThanOrEqual(stack.left - 1);
+            expect(chips.top).toBeGreaterThanOrEqual(bubble.bottom - 4);
             host.remove();
         });
 

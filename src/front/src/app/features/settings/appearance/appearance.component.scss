@@ -167,7 +167,12 @@ select {
     }
 }
 
+/* Same rules as the message bubble: time and tick inside the bubble, at its trailing edge, drawn from
+   the bubble's own palette; reactions sit below the bubble. */
 .b {
+    display: flex;
+    flex-direction: column;
+    --bubble-muted: var(--bubble-other-fg-muted, var(--muted-foreground));
     max-width: 80%;
     padding: 0.625rem 1rem;
     border: 1px solid var(--border);
@@ -186,12 +191,25 @@ select {
         border-color: transparent;
         border-bottom-right-radius: var(--mg-r-bubble-tail);
         color: var(--bubble-own-fg, var(--mg-on-bubble-out));
+        --bubble-muted: var(--bubble-own-fg-muted, var(--mg-on-bubble-out));
     }
 }
 
-.meta {
-    color: var(--chat-meta-fg, var(--muted-foreground));
+.stamp {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.25rem;
+    margin-top: 0.125rem;
+    color: var(--bubble-muted);
     font-size: calc(0.6875rem * var(--chat-font-scale, 1));
+    line-height: 1.2;
+    white-space: nowrap;
+}
+
+.tick {
+    width: 0.875rem;
+    height: 0.875rem;
 }
 
 .file-input {

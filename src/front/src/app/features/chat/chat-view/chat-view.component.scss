@@ -22,7 +22,7 @@
     height: 60px;
     padding: 0 1rem;
     background: var(--card);
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--border-subtle);
 }
 
 .back {
@@ -241,7 +241,7 @@
     display: flex;
     overflow: hidden;
     flex: 1;
-    align-items: baseline;
+    align-items: center;
     gap: 0.625rem;
     min-width: 0;
     padding: 0;
@@ -392,21 +392,40 @@
     position: absolute;
     top: 0.5rem;
     left: 50%;
-    padding: 0.25rem 0.75rem;
+    padding: 0.25rem 0.875rem;
     border: 1px solid var(--border);
-    border-radius: 999px;
-    background: var(--card);
-    color: var(--muted-foreground, var(--foreground));
-    font-size: 0.75rem;
+    border-radius: var(--mg-r-pill);
+    background: var(--surface);
+    color: var(--muted-foreground);
+    /* The UI kit's day chip: small brand-face caps, tracked out. It floats over messages, so it keeps a
+       neutral pill behind the label where the kit's in-flow chip has only the rules either side. */
+    font-family: var(--font-brand);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
     white-space: nowrap;
     box-shadow: 0 2px 8px rgb(0 0 0 / calc(0.35 * var(--mg-shadow-k, 1)));
+    cursor: pointer;
+    /* The dock ignores pointers so the pane scrolls under it; only the visible pill takes them. */
+    pointer-events: none;
+    visibility: hidden;
     opacity: 0;
     transform: translate(-50%, -0.25rem);
     transition:
         opacity 0.2s ease,
-        transform 0.2s ease;
+        transform 0.2s ease,
+        visibility 0s linear 0.2s;
+
+    &:focus-visible {
+        outline: 2px solid var(--link);
+        outline-offset: 2px;
+    }
 
     &.is-visible {
+        pointer-events: auto;
+        visibility: visible;
+        transition-delay: 0s;
         opacity: 1;
         transform: translate(-50%, 0);
     }
@@ -546,6 +565,49 @@
     lucide-icon {
         width: 0.875rem;
         height: 0.875rem;
+    }
+}
+
+/* The UI kit's day chip: small brand-face caps between rules, neutral and flat. */
+.day-row {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.5rem 1rem;
+    color: var(--chat-meta-fg, var(--muted-foreground));
+    font-family: var(--font-brand);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+
+    &::before,
+    &::after {
+        content: '';
+        flex: 1;
+        height: 1px;
+        background: var(--chat-chip-border, var(--border));
+    }
+}
+
+.day-row-label {
+    padding: 0.25rem 0.5rem;
+    background: transparent;
+    border: 0;
+    border-radius: var(--mg-r-pill);
+    color: inherit;
+    font: inherit;
+    letter-spacing: inherit;
+    text-transform: inherit;
+    cursor: pointer;
+
+    &:hover {
+        background: var(--hover);
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--link);
+        outline-offset: 2px;
     }
 }
 
@@ -791,7 +853,7 @@
     flex-shrink: 0;
     padding: 0.5rem 1rem;
     background: var(--surface);
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--border-subtle);
 
     > lucide-icon {
         flex-shrink: 0;

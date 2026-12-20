@@ -27,6 +27,13 @@ export class ChangePasswordComponent {
     readonly phase = signal<Phase>('input');
     readonly showPassword = signal(false);
     readonly error = signal<string | null>(null);
+    /**
+     * Set only by a genuine user edit. A password manager fills the Current password field without the
+     * user touching anything, and that must not count as unsaved work: Angular marks the control dirty
+     * either way, so dirtiness alone cannot tell the two apart.
+     */
+    private readonly userEdited = signal(false);
+    readonly username = computed(() => this.session.user()?.username ?? '');
 
     readonly form = this.fb.nonNullable.group({
         oldPassword: ['', Validators.required],
@@ -44,8 +51,20 @@ export class ChangePasswordComponent {
 
     constructor() {
         // Typed passwords are lost if the dialog closes; a re-seal in flight must not be walked away from.
-        const unregister = this.settings.registerDirtyCheck(() => this.phase() === 'rewrapping' || this.form.dirty);
+        const unregister = this.settings.registerDirtyCheck(
+            () => this.phase() === 'rewrapping' || (this.userEdited() && this.form.dirty)
+        );
         inject(DestroyRef).onDestroy(unregister);
+    }
+
+    /**
+     * Typing and pasting arrive as InputEvents carrying an `inputType`. Browser autofill dispatches a
+     * plain `input` Event (or an `insertReplacementText` one), so it is deliberately not counted.
+     */
+    onInput(event: Event): void {
+        if (event instanceof InputEvent && event.inputType && event.inputType !== 'insertReplacementText') {
+            this.userEdited.set(true);
+        }
     }
 
     messageFor(name: keyof typeof this.form.controls): string | null {
@@ -84,6 +103,7 @@ export class ChangePasswordComponent {
             // The typed passwords are spent: drop them, so they are not held in the form and the
             // done state does not count as unsaved changes when Settings is closed.
             this.form.reset();
+            this.userEdited.set(false);
             this.phase.set('done');
         } catch (error) {
             this.phase.set('input');
@@ -105,6 +125,7 @@ export class ChangePasswordComponent {
     /** Back to a blank form once the success message has been read. */
     reset(): void {
         this.form.reset();
+        this.userEdited.set(false);
         this.showPassword.set(false);
         this.error.set(null);
         this.phase.set('input');

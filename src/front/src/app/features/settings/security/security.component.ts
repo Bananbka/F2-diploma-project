@@ -4,13 +4,13 @@ import { HelpTipComponent } from '../../../shared/ui/help-tip/help-tip.component
 import { ChangePasswordComponent } from '../change-password/change-password.component';
 import { DevicesComponent } from '../devices/devices.component';
 
-/** The Security tab: password, devices and the prekey, plus a one-line pointer to safety numbers. */
+/** The Security tab: devices, then password (the order the UI kit shows), plus a one-line pointer to safety numbers. */
 @Component({
     selector: 'app-security',
     imports: [HelpTipComponent, ChangePasswordComponent, DevicesComponent],
     template: `
-        <app-change-password />
         <app-devices />
+        <app-change-password />
 
         <p class="note">
             Verify a contact's keys from the shield in a chat.
@@ -22,7 +22,7 @@ import { DevicesComponent } from '../devices/devices.component';
             display: block;
         }
 
-        app-devices {
+        app-change-password {
             display: block;
             margin-top: 1rem;
         }

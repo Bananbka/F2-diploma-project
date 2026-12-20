@@ -286,6 +286,25 @@ describe('ComposerComponent', () => {
             expect(trigger?.disabled).toBe(true);
         });
 
+        it('sendSticker() sends only the sticker and leaves the typed draft in the composer', () => {
+            create();
+            fixture.componentInstance.text.set('half-written thought');
+            const spy = jasmine.createSpy('submitted');
+            fixture.componentInstance.submitted.subscribe(spy);
+
+            const sent = fixture.componentInstance.sendSticker({
+                id: 's1',
+                pack_id: 'pack',
+                image_url: 'https://files.test/s.webp',
+                emoji: '🙂',
+            } as never);
+
+            expect(sent).toBeTrue();
+            expect(spy.calls.mostRecent().args[0].text).toBe('');
+            expect(spy.calls.mostRecent().args[0].attachments[0].kind).toBe('sticker');
+            expect(fixture.componentInstance.text()).toBe('half-written thought');
+        });
+
         it('sendSticker() is a no-op while editing, even if called directly (defense in depth behind the disabled button)', () => {
             create();
             fixture.componentRef.setInput('editing', true);

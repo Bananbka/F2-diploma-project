@@ -11,6 +11,7 @@ import { ChatKeys, ChatRoster, MessageAttachment, MessageResponse, RosterEntry }
 import { ChatApiService } from './chat-api.service';
 import {
     ChatStoreService,
+    ConversationItem,
     FORWARD_KEY_CHANGED_NOTICE,
     FORWARD_MEMBERSHIP_NOTICE,
     pinnedPreview,
@@ -58,6 +59,9 @@ function decrypted(id: string, status: DecryptStatus): DecryptedMessage {
         isPinned: false,
     };
 }
+
+/** The conversation without its calendar-day boundaries, which most specs are not about. */
+let rows: () => ConversationItem[];
 
 function chat(overrides: Partial<Chat> = {}): Chat {
     return {
@@ -189,6 +193,69 @@ describe('ChatStoreService', () => {
         });
 
         store = TestBed.inject(ChatStoreService);
+        rows = () => store.conversation().filter((item) => item.kind !== 'day');
+    });
+
+    describe('day boundaries', () => {
+        const at = (id: string, iso: string): DecryptedMessage => ({ ...decrypted(id, 'ok'), createdAt: iso });
+        const days = () =>
+            store
+                .conversation()
+                .map((item) =>
+                    item.kind === 'day'
+                        ? 'day'
+                        : item.kind === 'message'
+                          ? item.message.id
+                          : '~' + (item as { pending: { text: string } }).pending.text
+                );
+        // Local noon-ish timestamps built from local components, so the spec holds in any time zone.
+        const local = (d: number, h: number, m: number) => new Date(2026, 5, d, h, m).toISOString();
+
+        beforeEach(() => {
+            store.chats.set([chat()]);
+            store.activeChatId.set(CHAT);
+        });
+
+        it('puts a day boundary before the first row of each local day', () => {
+            store.messages.set([at('a', local(1, 10, 0)), at('b', local(1, 11, 0)), at('c', local(2, 9, 0))]);
+            expect(days()).toEqual(['day', 'a', 'b', 'day', 'c']);
+        });
+
+        it('separates 21:37 from 00:44 across local midnight, for a delivered message', () => {
+            store.messages.set([at('a', local(1, 21, 37)), at('b', local(2, 0, 44))]);
+            expect(days()).toEqual(['day', 'a', 'day', 'b']);
+        });
+
+        it('puts the day boundary before the unread divider when the first unread row starts a day', () => {
+            store.messages.set([at('a', local(1, 10, 0)), at('b', local(1, 11, 0)), at('c', local(2, 9, 0))]);
+            store.unreadAnchorId.set('c');
+            const shape = store
+                .conversation()
+                .map((item) => (item.kind === 'message' ? item.message.id : item.kind));
+            expect(shape).toEqual(['day', 'a', 'b', 'day', 'unread-divider', 'c']);
+        });
+
+        it('does so for a message that is pending and then confirmed, keeping the boundary throughout', () => {
+            store.messages.set([at('a', local(1, 21, 37))]);
+            store.pending.set([
+                {
+                    localId: 'local-1',
+                    text: 'new',
+                    createdAt: local(2, 0, 44),
+                    afterId: 'a',
+                    seq: 0,
+                    status: 'sending',
+                    rekeyFailure: false,
+                    clientMessageId: 'c1',
+                },
+            ]);
+            expect(days()).toEqual(['day', 'a', 'day', '~new']);
+
+            // Accepted: the delivered row replaces the pending one.
+            store.pending.set([]);
+            store.messages.set([at('a', local(1, 21, 37)), at('b', local(2, 0, 44))]);
+            expect(days()).toEqual(['day', 'a', 'day', 'b']);
+        });
     });
 
     describe('conversation', () => {
@@ -201,7 +268,7 @@ describe('ChatStoreService', () => {
             store.activeChatId.set(CHAT);
             store.messages.set([decrypted('a', 'plaintext'), decrypted('b', 'plaintext'), decrypted('c', 'ok')]);
 
-            const kinds = store.conversation().map((item) => item.kind);
+            const kinds = rows().map((item) => item.kind);
             expect(kinds).toEqual(['message', 'message', 'encryption-boundary', 'message']);
         });
 
@@ -210,7 +277,7 @@ describe('ChatStoreService', () => {
             store.activeChatId.set(CHAT);
             store.messages.set([decrypted('a', 'ok'), decrypted('b', 'ok')]);
 
-            expect(store.conversation().some((item) => item.kind === 'encryption-boundary')).toBeFalse();
+            expect(rows().some((item) => item.kind === 'encryption-boundary')).toBeFalse();
         });
 
         /** A channel is signed rather than encrypted throughout, so there is no boundary to mark. */
@@ -219,7 +286,7 @@ describe('ChatStoreService', () => {
             store.activeChatId.set(CHAT);
             store.messages.set([decrypted('a', 'plaintext'), decrypted('b', 'ok')]);
 
-            expect(store.conversation().some((item) => item.kind === 'encryption-boundary')).toBeFalse();
+            expect(rows().some((item) => item.kind === 'encryption-boundary')).toBeFalse();
         });
 
         describe('live arrival', () => {
@@ -229,15 +296,14 @@ describe('ChatStoreService', () => {
                 store.activeChatId.set(CHAT);
             });
 
-            const liveOf = (id: string) =>
-                store.conversation().find((item) => item.kind === 'message' && item.message.id === id);
+            const liveOf = (id: string) => rows().find((item) => item.kind === 'message' && item.message.id === id);
 
             it('does not mark history, however it arrives', () => {
                 store.messages.set([decrypted('a', 'ok'), decrypted('b', 'ok')]);
                 // Prepending an older page and merging a reconnect re-fetch both only touch `messages`.
                 store.messages.update((list) => [decrypted('0', 'ok'), ...list]);
 
-                const live = store.conversation().map((item) => 'live' in item && item.live);
+                const live = rows().map((item) => 'live' in item && item.live);
                 expect(live).toEqual([false, false, false]);
             });
 
@@ -280,7 +346,7 @@ describe('ChatStoreService', () => {
                 const sending = store.send('hi');
                 await Promise.resolve();
                 await Promise.resolve();
-                const pendingItem = store.conversation().at(-1)!;
+                const pendingItem = rows().at(-1)!;
                 expect(pendingItem.kind).toBe('pending');
                 const key = (pendingItem as { key: string }).key;
                 expect((pendingItem as { live: boolean }).live).toBeTrue();
@@ -288,11 +354,11 @@ describe('ChatStoreService', () => {
                 release();
                 await sending;
 
-                const delivered = store.conversation().at(-1)!;
+                const delivered = rows().at(-1)!;
                 expect(delivered.kind).toBe('message');
                 expect((delivered as { key: string }).key).toBe(key);
                 expect((delivered as { live: boolean }).live).toBeTrue();
-                expect(store.conversation().length).toBe(1);
+                expect(rows().length).toBe(1);
             });
         });
 
@@ -309,7 +375,7 @@ describe('ChatStoreService', () => {
 
             /** A compact picture of the list: message ids, and `~text` for an unsent row. */
             const shape = () =>
-                store.conversation().map((item) => {
+                rows().map((item) => {
                     if (item.kind === 'message') {
                         return item.message.id;
                     }
@@ -359,19 +425,19 @@ describe('ChatStoreService', () => {
                 messages.sendText.and.rejectWith(new Error('offline'));
                 await store.send('lost');
                 const [failed] = store.pending();
-                const key = (store.conversation().at(-1) as { key: string }).key;
+                const key = (rows().at(-1) as { key: string }).key;
 
                 messages.sendText.and.rejectWith(new Error('still offline'));
                 await store.retry(failed.localId);
 
                 expect(shape()).toEqual(['a', '~lost']);
                 expect(store.pending()[0].createdAt).toBe(failed.createdAt);
-                expect((store.conversation().at(-1) as { key: string }).key).toBe(key);
+                expect((rows().at(-1) as { key: string }).key).toBe(key);
 
                 accept('b');
                 await store.retry(failed.localId);
                 expect(shape()).toEqual(['a', 'b']);
-                expect((store.conversation().at(-1) as { key: string }).key).toBe(key);
+                expect((rows().at(-1) as { key: string }).key).toBe(key);
             });
 
             it('retry goes to the end when something newer has arrived since', async () => {
@@ -525,7 +591,7 @@ describe('ChatStoreService', () => {
                 const sending = store.send('hi');
                 await Promise.resolve();
                 await Promise.resolve();
-                const row = store.conversation().at(-1) as { kind: string; key: string };
+                const row = rows().at(-1) as { kind: string; key: string };
                 expect(row.kind).toBe('pending');
 
                 // The echo wins the race.
@@ -539,7 +605,7 @@ describe('ChatStoreService', () => {
                     client_message_id: store.pending()[0].clientMessageId,
                 });
 
-                let items = store.conversation();
+                let items = rows();
                 expect(items.length).withContext('the row is swapped, not duplicated').toBe(1);
                 expect(items[0].kind).toBe('message');
                 expect((items[0] as { key: string }).key).toBe(row.key);
@@ -547,7 +613,7 @@ describe('ChatStoreService', () => {
                 release();
                 await sending;
 
-                items = store.conversation();
+                items = rows();
                 expect(items.length).toBe(1);
                 expect((items[0] as { key: string }).key).toBe(row.key);
                 expect(store.pending().length).toBe(0);
@@ -568,10 +634,10 @@ describe('ChatStoreService', () => {
             store.messages.set([decrypted('a', 'ok')]);
 
             store.hasMoreHistory.set(true);
-            expect(store.conversation().some((item) => item.kind === 'history-floor')).toBeFalse();
+            expect(rows().some((item) => item.kind === 'history-floor')).toBeFalse();
 
             store.hasMoreHistory.set(false);
-            expect(store.conversation()[0].kind).toBe('history-floor');
+            expect(rows()[0].kind).toBe('history-floor');
         });
     });
 
@@ -1851,7 +1917,7 @@ describe('ChatStoreService', () => {
             raw: list.map((m) => messageResponse({ _id: m.id, sender_id: m.senderId })),
             messages: list,
         });
-        const shape = () => store.conversation().map((item) => (item.kind === 'message' ? item.message.id : item.kind));
+        const shape = () => rows().map((item) => (item.kind === 'message' ? item.message.id : item.kind));
         const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
         async function open(unread: number, lastRead: string | null): Promise<void> {
@@ -3523,6 +3589,15 @@ describe('pinnedPreview', () => {
     it('shows one line of text, whitespace collapsed', () => {
         const message = { ...decrypted('a', 'ok'), text: 'one\n  two' };
         expect(pinnedPreview(message)).toEqual({ kind: 'text', label: 'one two', attachment: null });
+    });
+
+    it('keeps the picture of a captioned photo, sticker or video for the thumbnail', () => {
+        const base = { ...decrypted('a', 'ok'), text: '1234' };
+        const photo = pinnedPreview({ ...base, attachments: [att('image')] });
+        expect(photo).toEqual(jasmine.objectContaining({ kind: 'photo', label: '1234' }));
+        expect(photo.attachment).not.toBeNull();
+        expect(pinnedPreview({ ...base, attachments: [att('video')] }).kind).toBe('video');
+        expect(pinnedPreview({ ...base, attachments: [att('file')] }).kind).toBe('text');
     });
 
     it('describes attachment-only messages instead of returning an empty label', () => {

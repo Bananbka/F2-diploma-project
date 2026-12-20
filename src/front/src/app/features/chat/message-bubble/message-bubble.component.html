@@ -1,3 +1,31 @@
+<ng-template #stampItems>
+    @if (message().isEdited) {
+        <span class="edited">edited</span>
+    }
+
+    @if (showBroadcastMark()) {
+        <span
+            class="mark is-warn"
+            title="Signed, not encrypted"
+        >
+            <lucide-icon [img]="shieldOffIcon" />
+        </span>
+    }
+
+    <span class="time">{{ time() }}</span>
+
+    @if (isOwn()) {
+        <span class="receipt">
+            <lucide-icon
+                [img]="deliveryIcon()"
+                class="mark is-sent"
+                [class.is-read]="isFullyRead()"
+                [title]="deliveryTitle()"
+            />
+        </span>
+    }
+</ng-template>
+
 @if (selecting()) {
     <span
         class="pick"
@@ -415,6 +443,13 @@
                     </ul>
                 }
 
+                @if (stampInBubble()) {
+                    <!-- Inside the bubble, at its trailing edge, as in the UI kit. -->
+                    <div class="stamp">
+                        <ng-container *ngTemplateOutlet="stampItems" />
+                    </div>
+                }
+
                 @if (mediaLayout() === 'only') {
                     <!-- The picture is the bubble, so the time sits on it in a small dark pill that reads over any image. -->
                     <span class="media-time">
@@ -440,30 +475,8 @@
     }
 
     <div class="meta">
-        <span class="time">{{ time() }}</span>
-
-        @if (message().isEdited) {
-            <span class="edited">edited</span>
-        }
-
-        @if (showBroadcastMark()) {
-            <span
-                class="mark is-warn"
-                title="Signed, not encrypted"
-            >
-                <lucide-icon [img]="shieldOffIcon" />
-            </span>
-        }
-
-        @if (isOwn()) {
-            <span class="receipt">
-                <lucide-icon
-                    [img]="deliveryIcon()"
-                    class="mark is-sent"
-                    [class.is-read]="isFullyRead()"
-                    [title]="deliveryTitle()"
-                />
-            </span>
+        @if (!stampInBubble()) {
+            <ng-container *ngTemplateOutlet="stampItems" />
         }
 
         <!-- Actions live in the right-click menu rather than here. Hover buttons on every row compete

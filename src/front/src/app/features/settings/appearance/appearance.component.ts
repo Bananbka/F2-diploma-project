@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
-import { LucideAngularModule, LucideIconData, Monitor, Moon, Sun } from 'lucide-angular';
+import { Check, LucideAngularModule, LucideIconData, Monitor, Moon, Sun } from 'lucide-angular';
 
 import {
     AppearanceFontFamily,
@@ -64,6 +64,9 @@ export class AppearanceComponent {
     private readonly images = inject(BackgroundImageService);
     private readonly imageColor = signal<string | null>(null);
     readonly previewStyle = computed(() => appearanceVars(this.value(), this.imageColor(), this.theme.backdrop()));
+
+    /** The sent tick on the sample own message, as in a real bubble. */
+    readonly tickIcon = Check;
 
     readonly themeOptions: readonly { value: ThemeMode; label: string; icon: LucideIconData }[] = [
         { value: 'dark', label: 'Dark', icon: Moon },

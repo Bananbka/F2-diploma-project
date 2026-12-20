@@ -7,7 +7,7 @@
     width: 100%;
     height: 100%;
     background: var(--card);
-    border-right: 1px solid var(--border);
+    border-right: 1px solid var(--border-subtle);
 }
 
 /* A host display rule outranks the UA's [hidden] rule, so without this the sidebar stays laid out and pushes the Contacts view out of the column. */
@@ -26,16 +26,12 @@
     /* One size for the search field and the + button, so they cannot drift apart. 2.25rem = 36px. */
     --head-control: 2.25rem;
     padding: 0 12px;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--border-subtle);
 
     /* Touch: the search field and + become one comfortable finger-sized row. */
     @media (pointer: coarse) {
         --head-control: 2.9375rem;
     }
-}
-
-.brand {
-    flex-shrink: 0;
 }
 
 .search {
@@ -44,7 +40,9 @@
 
 .new {
     position: relative;
+    display: flex;
     flex-shrink: 0;
+    align-items: center;
 }
 
 .new-trigger {

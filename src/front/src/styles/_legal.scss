@@ -1,7 +1,8 @@
 /*
  * Content styles shared by the Privacy Notice and the Terms of Use. Component styles are scoped, and
  * the shell projects each page's content, so the pages include this themselves (`@use 'legal'`).
- * Open layout: hairline dividers instead of boxes, headings as small brand-font labels.
+ * Laid out as in the UI kit's legal pages: section headings in the UI face, neutral surface cards with a
+ * hairline border for the data rows, and one two-sided surface box for "can / cannot see".
  */
 @mixin content {
     .stack {
@@ -39,13 +40,19 @@
         scroll-margin-top: 1.5rem;
     }
 
-    h2,
+    h2 {
+        margin: 0;
+        color: var(--foreground);
+        font-size: 1.3333rem;
+        font-weight: 600;
+    }
+
+    h2.eyebrow,
     .eyebrow {
         margin: 0;
         color: var(--muted-foreground);
-        font-family: var(--font-brand);
-        font-size: 0.7333rem;
-        font-weight: 500;
+        font-size: 0.8rem;
+        font-weight: 600;
         letter-spacing: 0.08em;
         text-transform: uppercase;
     }
@@ -60,9 +67,11 @@
     .card {
         display: flex;
         flex-direction: column;
-        gap: 0.35rem;
-        padding: 0.9rem 0;
-        border-top: 1px solid var(--border);
+        gap: 0.5rem;
+        padding: 1.0667rem 1.2rem;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-2xl);
     }
 
     .card-title {
@@ -89,7 +98,7 @@
     .grid {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
-        column-gap: 2.5rem;
+        gap: 0.8rem;
 
         @media (width < 40rem) {
             grid-template-columns: minmax(0, 1fr);
@@ -102,11 +111,13 @@
 
     .compare {
         display: flex;
-        gap: 2.5rem;
+        gap: 0;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-2xl);
 
         @media (width < 40rem) {
             flex-direction: column;
-            gap: 2rem;
         }
     }
 
@@ -115,15 +126,48 @@
         flex: 1;
         flex-direction: column;
         gap: 0.75rem;
-        padding-top: 0.9rem;
-        border-top: 1px solid var(--border);
+        padding: 1.4667rem 1.6rem;
     }
 
     .compare-divider {
-        display: none;
+        flex: none;
+        width: 1px;
+        background: var(--border);
+
+        @media (width < 40rem) {
+            width: auto;
+            height: 1px;
+        }
     }
 
-    .dots,
+    .dots {
+        display: flex;
+        flex-direction: column;
+        gap: 0.6rem;
+        margin: 0;
+        padding: 0;
+        color: var(--foreground);
+        font-size: 0.9333rem;
+        line-height: 1.5;
+        list-style: none;
+
+        li {
+            display: flex;
+            align-items: baseline;
+            gap: 0.6rem;
+        }
+
+        li::before {
+            content: '';
+            flex: none;
+            width: 5px;
+            height: 5px;
+            border-radius: 50%;
+            background: var(--placeholder);
+            transform: translateY(-2px);
+        }
+    }
+
     .plain-list {
         display: flex;
         flex-direction: column;

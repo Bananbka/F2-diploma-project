@@ -1,4 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
+import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { WrongPasswordError } from '../../../core/services/crypto-errors';
@@ -14,6 +15,7 @@ describe('ChangePasswordComponent (Security tab)', () => {
 
     beforeEach(() => {
         session = jasmine.createSpyObj<SessionService>('SessionService', ['changePassword']);
+        (session as unknown as { user: unknown }).user = signal({ username: 'ada' });
         session.changePassword.and.resolveTo();
         TestBed.configureTestingModule({
             imports: [ChangePasswordComponent],
@@ -27,6 +29,20 @@ describe('ChangePasswordComponent (Security tab)', () => {
 
     function fill(oldPassword: string, newPassword: string, confirm: string): void {
         component.form.setValue({ oldPassword, newPassword, confirm });
+    }
+
+    /** What a keystroke does: the DOM value changes and an InputEvent with an inputType is dispatched. */
+    function typeInto(id: string, value: string): void {
+        const input = root.querySelector<HTMLInputElement>('#' + id)!;
+        input.value = value;
+        input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: value }));
+    }
+
+    /** What a password manager does: it sets the value and fires a bare `input` Event. */
+    function autofill(id: string, value: string): void {
+        const input = root.querySelector<HTMLInputElement>('#' + id)!;
+        input.value = value;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
     }
 
     it('has no page header of its own any more', () => {
@@ -92,7 +108,7 @@ describe('ChangePasswordComponent (Security tab)', () => {
         const settings = TestBed.inject(SettingsService);
         expect(settings.hasUnsavedChanges()).toBeFalse();
 
-        component.form.controls.oldPassword.markAsDirty();
+        typeInto('newPassword', 'x');
         expect(settings.hasUnsavedChanges()).toBeTrue();
 
         fill('old-password-123', 'a-long-new-password', 'a-long-new-password');
@@ -111,6 +127,27 @@ describe('ChangePasswordComponent (Security tab)', () => {
         expect(hint?.textContent).toContain('That is not your current password.');
         expect(root.textContent).not.toContain('Could not change the password');
         expect(component.phase()).toBe('input');
+    });
+
+    it('does not ask to discard when only the browser autofilled the current password', () => {
+        const settings = TestBed.inject(SettingsService);
+        autofill('oldPassword', 'saved-password-123');
+        expect(component.form.controls.oldPassword.value).toBe('saved-password-123');
+        expect(component.form.dirty).toBeTrue();
+        expect(settings.hasUnsavedChanges()).toBeFalse();
+    });
+
+    it('still asks once the user types, even after an autofill', () => {
+        const settings = TestBed.inject(SettingsService);
+        autofill('oldPassword', 'saved-password-123');
+        typeInto('newPassword', 'a-long-new-password');
+        expect(settings.hasUnsavedChanges()).toBeTrue();
+    });
+
+    it('names the account to the password manager with a hidden, read-only username', () => {
+        const user = root.querySelector<HTMLInputElement>('input[autocomplete="username"]')!;
+        expect(user.value).toBe('ada');
+        expect(user.readOnly).toBeTrue();
     });
 
     it('is pristine after a successful change, so closing Settings does not ask to discard', async () => {

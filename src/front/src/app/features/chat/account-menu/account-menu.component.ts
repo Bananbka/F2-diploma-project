@@ -1,11 +1,20 @@
 import { DOCUMENT } from '@angular/common';
-import { ChangeDetectionStrategy, Component, effect, ElementRef, inject, signal, viewChild } from '@angular/core';
+import {
+    ChangeDetectionStrategy,
+    Component,
+    effect,
+    ElementRef,
+    inject,
+    input,
+    signal,
+    viewChild,
+} from '@angular/core';
 import { Router } from '@angular/router';
 import { CircleHelp, KeyRound, LogOut, LucideAngularModule, Settings, User } from 'lucide-angular';
 
 import { HelpService } from '../../../core/help/help.service';
 import { SessionService } from '../../../core/services/session.service';
-import { AvatarComponent } from '../../../shared/ui/avatar/avatar.component';
+import { AvatarComponent, AvatarSize } from '../../../shared/ui/avatar/avatar.component';
 import { DismissOnEscapeDirective } from '../../../shared/ui/dismiss/dismiss-on-escape.directive';
 import { SettingsService, SettingsTab } from '../../settings/settings.service';
 
@@ -22,6 +31,8 @@ import { SettingsService, SettingsTab } from '../../settings/settings.service';
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class AccountMenuComponent {
+    /** The header beside the search field asks for `md`, the same 40px as its controls. */
+    readonly avatarSize = input<AvatarSize>('sm');
     private readonly session = inject(SessionService);
     private readonly router = inject(Router);
     private readonly settings = inject(SettingsService);

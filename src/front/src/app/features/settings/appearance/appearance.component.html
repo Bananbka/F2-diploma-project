@@ -46,8 +46,10 @@
             [version]="value().background_image_version"
         />
         <div class="msg">
-            <div class="b other">Hey, are we still on for tonight?</div>
-            <span class="meta">12:41</span>
+            <div class="b other">
+                <span class="text">Hey, are we still on for tonight?</span>
+                <span class="stamp"><span class="time">12:41</span></span>
+            </div>
             <div class="reactions">
                 <app-reaction-chip
                     emoji="❤️"
@@ -58,8 +60,16 @@
             </div>
         </div>
         <div class="msg mine">
-            <div class="b own">Yes! See you at eight.</div>
-            <span class="meta">12:42</span>
+            <div class="b own">
+                <span class="text">Yes! See you at eight.</span>
+                <span class="stamp">
+                    <span class="time">12:42</span>
+                    <lucide-icon
+                        class="tick"
+                        [img]="tickIcon"
+                    />
+                </span>
+            </div>
             <div class="reactions">
                 <app-reaction-chip
                     emoji="👍"

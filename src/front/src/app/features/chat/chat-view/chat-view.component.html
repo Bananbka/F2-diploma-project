@@ -309,10 +309,6 @@
                 class="pinned-bar"
                 role="status"
             >
-                <app-pinned-thumb
-                    [preview]="previewOf(pinned.id)"
-                    [chatId]="pinned.chatId"
-                />
                 <button
                     type="button"
                     class="pinned-bar-text"
@@ -320,6 +316,12 @@
                     (click)="jumpToPinned(pinned.id)"
                 >
                     <span class="pinned-bar-label">Pinned{{ pinnedMessages().length > 1 ? " messages" : "" }}</span>
+                    <!-- After the label, before the caption: "PINNED", the picture, then what it says. -->
+                    <app-pinned-thumb
+                        class="pinned-bar-thumb"
+                        [preview]="previewOf(pinned.id)"
+                        [chatId]="pinned.chatId"
+                    />
                     <span
                         class="pinned-bar-body"
                         [class.is-unreadable]="previewOf(pinned.id).kind === 'unreadable'"
@@ -373,17 +375,24 @@
         (scroll)="onScroll()"
         (mousedown)="onListPointerDown($event)"
     >
-        <!-- Floating day chip: a zero-height sticky row, so it rides the top edge of the list. The
-             in-flow rows already carry the same information for assistive tech. -->
-        <div
-            class="day-dock"
-            aria-hidden="true"
-        >
-            <span
+        <!-- Floating day chip: a zero-height sticky row, so it rides the top edge of the list. It is a
+             mouse/touch convenience; the in-list day buttons are the keyboard and assistive-tech path, which
+             is why it leaves the tab order while hidden. -->
+        <div class="day-dock">
+            <button
+                type="button"
                 class="day-chip"
                 [class.is-visible]="dayChipVisible()"
-                >{{ dayChipLabel() }}</span
+                [attr.aria-label]="dayChipLabel() ? 'Jump to start of ' + dayChipLabel() : null"
+                [attr.tabindex]="dayChipVisible() ? 0 : -1"
+                (click)="jumpToChipDay()"
+                (pointerenter)="holdDayChip(true)"
+                (pointerleave)="holdDayChip(false)"
+                (focus)="holdDayChip(true)"
+                (blur)="holdDayChip(false)"
             >
+                {{ dayChipLabel() }}
+            </button>
         </div>
 
         @if (loading() && conversation().length === 0) {
@@ -485,6 +494,23 @@
                 }
             } @else {
                 @switch (item.kind) {
+                    @case ('day') {
+                        <!-- A calendar-day boundary between rows, as in the UI kit: the label is relative to
+                             now, the boundary itself to the viewer's local midnight. -->
+                        <div
+                            class="day-row"
+                            [attr.data-day]="item.day"
+                        >
+                            <button
+                                type="button"
+                                class="day-row-label"
+                                [attr.aria-label]="'Jump to start of ' + dayRowLabel(item.iso)"
+                                (click)="jumpToDay($event)"
+                            >
+                                {{ dayRowLabel(item.iso) }}
+                            </button>
+                        </div>
+                    }
                     @case ('history-floor') {
                         <!-- Permanent, not loading. The server withholds pre-join ciphertext entirely so
                      that sender, timing, size and reply structure cannot leak. -->
