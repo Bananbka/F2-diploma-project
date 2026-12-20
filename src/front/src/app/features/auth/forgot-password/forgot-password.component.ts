@@ -2,14 +2,15 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { AbstractControl, FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
-import { ArrowLeft, KeyRound, LucideAngularModule, ShieldAlert } from 'lucide-angular';
+import { ArrowLeft, LucideAngularModule, ShieldAlert } from 'lucide-angular';
 
 import { SessionService } from '../../../core/services/session.service';
 import { applyServerErrors, errorTextFor } from '../../../shared/forms/server-errors';
+import { BrandMarkComponent } from '../../../shared/ui/brand-mark/brand-mark.component';
 
 @Component({
     selector: 'app-forgot-password',
-    imports: [ReactiveFormsModule, RouterLink, LucideAngularModule],
+    imports: [BrandMarkComponent, ReactiveFormsModule, RouterLink, LucideAngularModule],
     templateUrl: './forgot-password.component.html',
     styleUrl: './forgot-password.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -29,7 +30,6 @@ export class ForgotPasswordComponent {
     });
 
     readonly arrowLeftIcon = ArrowLeft;
-    readonly keyIcon = KeyRound;
     readonly shieldAlertIcon = ShieldAlert;
 
     messageFor(name: keyof typeof this.form.controls): string | null {

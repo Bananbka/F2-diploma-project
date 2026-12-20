@@ -1,0 +1,28 @@
+{
+  "scenario": "payload",
+  "variant": "text-100B",
+  "label": "",
+  "users": 6,
+  "duration_s": 6,
+  "spawn_rate": 6,
+  "shape": "none",
+  "limits": "off",
+  "workers": 1,
+  "api_workers": 1,
+  "env": {
+    "BENCH_TEXT_SIZE": "100"
+  },
+  "topology": null,
+  "started_at": 1796501087.5297134,
+  "finished_at": 1796501095.4744036,
+  "wall_seconds": 7.9,
+  "slo_p95_ms": 200.0,
+  "slo_error_ratio": 0.01,
+  "locust_exit_code": 0,
+  "api_error_lines": 0,
+  "machine": {
+    "platform": "fixture",
+    "cpu_logical": 12
+  },
+  "fixture": true
+}

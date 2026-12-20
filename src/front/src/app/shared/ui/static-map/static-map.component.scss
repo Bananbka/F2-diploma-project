@@ -1,0 +1,96 @@
+:host {
+    display: block;
+    /* Same dim as the interactive map. */
+    --map-tile-filter: var(--mg-map-filter);
+    --static-map-height: 8.75rem;
+}
+
+/* Fixed height: the frame is the same size loading, loaded or failed, so a message never changes height. */
+.frame {
+    position: relative;
+    width: 100%;
+    height: var(--static-map-height);
+    overflow: hidden;
+    background: var(--surface);
+    border-radius: var(--radius-lg);
+}
+
+.grid {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    display: grid;
+    grid-template-columns: repeat(3, 256px);
+    grid-template-rows: repeat(3, 256px);
+    width: 768px;
+    height: 768px;
+    filter: var(--map-tile-filter);
+    pointer-events: none;
+}
+
+.tile {
+    display: block;
+    width: 256px;
+    height: 256px;
+    user-select: none;
+}
+
+/* The tip of the pin sits on the centre of the frame, which is where the point is. */
+.marker {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    fill: var(--primary);
+    filter: drop-shadow(0 2px 3px rgb(0 0 0 / calc(50% * var(--mg-shadow-k, 1))));
+    stroke: var(--background);
+    stroke-width: 1.5;
+    transform: translate(-50%, -100%);
+    pointer-events: none;
+
+    circle {
+        fill: var(--primary-foreground);
+        stroke: none;
+    }
+}
+
+.loading {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    display: block;
+    background: var(--surface);
+}
+
+.failed {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    align-items: center;
+    justify-content: center;
+    background: var(--surface);
+    color: var(--muted-foreground);
+    font-size: 0.75rem;
+
+    lucide-icon {
+        width: 1.5rem;
+        height: 1.5rem;
+    }
+}
+
+.attribution {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    z-index: 3;
+    max-width: 100%;
+    padding: 0.0625rem 0.3125rem;
+    background: color-mix(in srgb, var(--background) 85%, transparent);
+    border-top-left-radius: var(--radius-sm);
+    color: var(--foreground);
+    font-size: 0.625rem;
+    line-height: 1.4;
+    pointer-events: none;
+}

@@ -1,0 +1,26 @@
+{
+  "scenario": "ramp",
+  "variant": "step5-max20",
+  "label": "",
+  "users": 20,
+  "duration_s": 0,
+  "spawn_rate": 20,
+  "shape": "step",
+  "limits": "off",
+  "workers": 1,
+  "api_workers": 1,
+  "env": {},
+  "topology": null,
+  "started_at": 1796501032.6178277,
+  "finished_at": 1796501055.4998393,
+  "wall_seconds": 22.9,
+  "slo_p95_ms": 200.0,
+  "slo_error_ratio": 0.01,
+  "locust_exit_code": 0,
+  "api_error_lines": 0,
+  "machine": {
+    "platform": "fixture",
+    "cpu_logical": 12
+  },
+  "fixture": true
+}

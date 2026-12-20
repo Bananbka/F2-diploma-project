@@ -10,6 +10,16 @@
     height: var(--avatar-size);
 }
 
+/* Scales size and monogram together; the variable is unset outside the chat shell, so this is 1. */
+:host(.scaled) {
+    width: calc(var(--avatar-size) * var(--chat-font-scale, 1));
+    height: calc(var(--avatar-size) * var(--chat-font-scale, 1));
+}
+
+:host(.scaled) .monogram {
+    font-size: calc(var(--avatar-font) * var(--chat-font-scale, 1));
+}
+
 :host(.xs) {
     --avatar-size: 1.5rem;
     --avatar-font: 0.625rem;
@@ -34,7 +44,38 @@
     object-fit: cover;
 }
 
-.monogram {
+/* An opaque disc behind a photo, with a hairline ring over it so the edge never vanishes. */
+.frame {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    background: var(--muted);
+    overflow: hidden;
+
+    .face {
+        position: absolute;
+        inset: 0;
+    }
+
+    &::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        border-radius: 50%;
+        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 14%, transparent);
+        pointer-events: none;
+    }
+}
+
+.underlay {
+    position: absolute;
+    inset: 0;
+}
+
+.monogram,
+.underlay {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -45,9 +86,14 @@
     user-select: none;
 }
 
+.is-deleted {
+    background: var(--muted);
+    color: var(--muted-foreground);
+}
+
 .hash {
-    width: 0.875rem;
-    height: 0.875rem;
+    width: calc(var(--avatar-size) * 0.45);
+    height: calc(var(--avatar-size) * 0.45);
     opacity: 0.9;
 }
 

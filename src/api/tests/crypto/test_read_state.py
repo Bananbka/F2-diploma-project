@@ -13,6 +13,7 @@ import uuid
 import httpx
 import websockets
 
+from tests.crypto.sealing import send_sealed
 from tests.crypto.test_epoch_api import _group_with
 from tests.crypto.test_identity_api import _register_user
 
@@ -27,10 +28,8 @@ async def _private_chat(client, peer_id) -> uuid.UUID:
 
 
 async def _send(client: httpx.AsyncClient, chat_id: uuid.UUID, text: str) -> str:
-    r = await client.post(
-        "/messages/", json={"chat_id": str(chat_id), "encrypted_content": text}
-    )
-    assert r.status_code == 200, r.text
+    r = await send_sealed(client, chat_id, text)
+    assert r.status_code == 201, r.text
     return r.json()["data"]["_id"]
 
 
@@ -42,7 +41,10 @@ async def _mark_read(client: httpx.AsyncClient, chat_id: uuid.UUID, message_id: 
     """Mark read over the WebSocket, the same path the client uses, and wait for the ack-less
     round trip to land server-side before returning."""
     async with websockets.connect(
-        WS_BASE, additional_headers={"Cookie": _cookie_header(client)}
+        WS_BASE, additional_headers={
+                "Cookie": _cookie_header(client),
+                "Origin": "http://localhost:4200",
+            }
     ) as socket:
         await socket.send(
             f'{{"event_type":"message_read","chat_id":"{chat_id}",'
@@ -132,10 +134,16 @@ async def test_message_read_broadcast_reaches_other_participants():
         msg_id = await _send(bob, chat_id, "read me")
 
         async with websockets.connect(
-            WS_BASE, additional_headers={"Cookie": _cookie_header(alice)}
+            WS_BASE, additional_headers={
+                "Cookie": _cookie_header(alice),
+                "Origin": "http://localhost:4200",
+            }
         ) as alice_socket:
             async with websockets.connect(
-                WS_BASE, additional_headers={"Cookie": _cookie_header(bob)}
+                WS_BASE, additional_headers={
+                "Cookie": _cookie_header(bob),
+                "Origin": "http://localhost:4200",
+            }
             ) as bob_socket:
                 await alice_socket.send(
                     f'{{"event_type":"message_read","chat_id":"{chat_id}",'
@@ -193,8 +201,7 @@ async def test_one_members_read_does_not_advance_another_members_state():
 
 async def test_garbage_read_id_is_rejected_without_touching_postgres():
     """A non-ObjectId `last_read_message_id` must be rejected before it ever reaches Postgres —
-    not committed and then only caught later by `mark_messages_as_read`'s own validation, which
-    runs too late to undo the write."""
+    not committed and then only caught later, which would be too late to undo the write."""
     alice, alice_id = await _register_user()
     bob, bob_id = await _register_user()
 
@@ -206,7 +213,10 @@ async def test_garbage_read_id_is_rejected_without_touching_postgres():
         assert state_before[str(bob_id)] is None
 
         async with websockets.connect(
-            WS_BASE, additional_headers={"Cookie": _cookie_header(bob)}
+            WS_BASE, additional_headers={
+                "Cookie": _cookie_header(bob),
+                "Origin": "http://localhost:4200",
+            }
         ) as socket:
             await socket.send(
                 f'{{"event_type":"message_read","chat_id":"{chat_id}",'

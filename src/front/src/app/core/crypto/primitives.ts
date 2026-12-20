@@ -19,6 +19,8 @@ export const DS_MESSAGE_KEY = encoder.encode('NS-v1-msgkey');
 export const DS_CHAIN = encoder.encode('NS-v1-chain');
 export const DS_GRANT = encoder.encode('NS-v1-grant');
 export const DS_SENDER_KEY = encoder.encode('NS-v1-skdm');
+export const DS_SKIPPED_KEY = encoder.encode('NS-v1-skipped-key');
+export const DS_SKIPPED = encoder.encode('NS-v1-skipped');
 export const DS_MEMBER_SET = encoder.encode('NS-v1-memberset-v2');
 export const DS_CHANNEL_POST = encoder.encode('NS-v1-post');
 export const DS_FINGERPRINT = encoder.encode('NS-v1-fingerprint');
@@ -93,17 +95,4 @@ export function utf8(value: string): Uint8Array {
 
 export function fromUtf8(raw: Uint8Array): string {
     return new TextDecoder().decode(raw);
-}
-
-/** Constant-time comparison, for anything derived from secret material. */
-export function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
-    if (a.length !== b.length) {
-        return false;
-    }
-
-    let diff = 0;
-    for (let i = 0; i < a.length; i++) {
-        diff |= a[i] ^ b[i];
-    }
-    return diff === 0;
 }

@@ -1,11 +1,13 @@
 ﻿import datetime
 import enum
+import re
 import uuid
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
 from app.core.config import settings
+from app.core.timeutil import UtcDatetime
 
 
 class Attachment(BaseModel):
@@ -24,7 +26,7 @@ class Attachment(BaseModel):
     layer now also derives the sticker exemption from the URL itself rather than trusting `kind`,
     but this keeps the two fields from being able to lie to each other in the first place.
     """
-    url: str
+    url: str = Field(..., max_length=512)
     name: str = Field(..., max_length=255)
     size: int = Field(..., ge=0)
     content_type: str = Field(..., max_length=255)
@@ -110,7 +112,8 @@ class MessageEnvelope(BaseModel):
     skid: uuid.UUID                     # sender_key_id
     idx: int = Field(..., ge=0)         # chain index
     n: str = Field(..., max_length=32)  # nonce, b64u
-    ct: str                             # ciphertext || GCM tag, b64u
+    # ciphertext || GCM tag, b64u. ~190 KB of plaintext; attachments travel as separate blobs.
+    ct: str = Field(..., max_length=256_000)
     sig: str = Field(..., max_length=128)  # Ed25519, b64u
 
 
@@ -137,27 +140,68 @@ class Reaction(BaseModel):
     """
     user_id: uuid.UUID
     emoji: str
-    created_at: datetime.datetime
+    created_at: UtcDatetime
+
+
+# Longest sequence the validator accepts, in code points. The longest RGI emoji (a two-person ZWJ
+# sequence with a skin tone on each side, e.g. "kiss: woman, man, medium skin tone") is 10; the
+# previous cap of 8 rejected those outright.
+MAX_EMOJI_CODEPOINTS = 10
+
+# Approximates Unicode's `Extended_Pictographic` property, which the stdlib `unicodedata` module
+# does not expose. Regional indicators (U+1F1E6-1F1FF) and the skin-tone modifiers (U+1F3FB-1F3FF)
+# are carved out of the supplementary range on purpose: they are only valid in the specific
+# positions the grammar below gives them, never as a base of their own.
+_PICTOGRAPH = (
+    "[©®‼⁉™ℹ↔-↪⌚-⏿Ⓜ▪-◾"
+    "☀-➿⤴⤵⬅-⭕〰〽㊗㊙"
+    "\U0001F000-\U0001F1E5\U0001F200-\U0001F3FA\U0001F400-\U0001FAFF]"
+)
+_EMOJI_ELEMENT = (
+    "(?:"
+    # A pictograph, optionally forced to emoji presentation (VS16), optionally skin-toned,
+    # optionally followed by a tag sequence (the subdivision flags: England, Scotland, Wales).
+    + _PICTOGRAPH
+    + "️?[\U0001F3FB-\U0001F3FF]?(?:[\U000E0020-\U000E007E]{1,6}\U000E007F)?"
+    # A keycap: digit, # or *, optional VS16, then the combining enclosing keycap.
+    + "|[0-9#*]️?⃣"
+    # A flag: exactly two regional indicators.
+    + "|[\U0001F1E6-\U0001F1FF]{2}"
+    + ")"
+)
+# One emoji: a single element, or up to four joined by ZWJ (a family is four).
+_EMOJI_RE = re.compile(_EMOJI_ELEMENT + "(?:‍" + _EMOJI_ELEMENT + "){0,3}")
 
 
 def validate_emoji(v: str) -> str:
-    """Basic emoji sanity check, not a full grapheme-cluster validator.
+    """Accept exactly one emoji sequence and nothing else.
 
-    Rejects the empty string and anything ASCII-only (plain text such as "lol" or ":)"), which
-    catches the obvious misuse without trying to enumerate every valid emoji code point — Unicode
-    keycap sequences, skin-tone modifiers and ZWJ sequences all contain at least one non-ASCII
-    code point, so the heuristic does not reject them.
+    The earlier check only required one non-ASCII code point, so any short string in any script —
+    or arbitrary combinations of private-use and combining characters — counted as a distinct
+    "emoji". Combined with there being no cap on reactions, that let one member mint tens of
+    thousands of distinct reactions on a message.
+
+    This is a structural check against the shape of an emoji sequence (pictograph with optional
+    variation selector / skin tone / tag sequence, keycap, flag, and ZWJ joins of those), not a
+    lookup against the RGI list: shipping and updating that table for every Unicode release is not
+    worth it when the per-message caps in `messages_service.toggle_reaction` are what actually
+    bound the document. It accepts every entry the client's picker can send, and a few
+    well-formed-but-unassigned sequences that simply render as a missing glyph.
     """
     v = v.strip()
     if not v:
         raise ValueError("emoji must not be empty")
-    if v.isascii():
-        raise ValueError("emoji must be an actual emoji, not plain text")
+    if len(v) > MAX_EMOJI_CODEPOINTS or not _EMOJI_RE.fullmatch(v):
+        raise ValueError("emoji must be a single emoji")
     return v
 
 
 class ReactionRequest(BaseModel):
-    emoji: str = Field(..., min_length=1, max_length=8)
+    model_config = ConfigDict(extra="forbid")
+
+    # The Field bound is in code points and deliberately looser than MAX_EMOJI_CODEPOINTS so
+    # surrounding whitespace does not turn an otherwise valid emoji into a length error.
+    emoji: str = Field(..., min_length=1, max_length=MAX_EMOJI_CODEPOINTS + 6)
 
     @field_validator("emoji")
     @classmethod
@@ -178,7 +222,7 @@ class ForwardOrigin(BaseModel):
     only they could do.
     """
     user_id: uuid.UUID
-    created_at: datetime.datetime
+    created_at: UtcDatetime
 
 
 class MessageDocument(BaseModel):
@@ -196,21 +240,26 @@ class MessageDocument(BaseModel):
 
     attachments: list[Attachment] | None = None
 
+    # Idempotency key chosen by the sender, unique per (chat, sender); see `ux_chat_sender_client_msg`.
+    client_message_id: uuid.UUID | None = None
+
     reactions: list[Reaction] = Field(default_factory=list)
 
-    # DEPRECATED: a single shared boolean, so one member reading a group message marks it read for
-    # every other member too. Kept (and still written by `mark_messages_as_read`) only for
-    # backward compatibility with any client still reading it; per-user read state is now the
-    # `last_read_message_id` on each `ChatParticipant`, exposed via `GET /chats/{id}/read-state`
-    # and `chat_services.get_chat_read_state`. Do not add new logic that treats this as
-    # authoritative.
-    is_read: bool = False
+    # Read state is not stored on the message: it is the per-user `last_read_message_id` on each
+    # `ChatParticipant` (see `GET /chats/{id}/read-state`). Old documents may still carry an
+    # `is_read` key; it is ignored on load.
     is_pinned: bool = False
-    pinned_at: datetime.datetime | None = None
+    pinned_at: UtcDatetime | None = None
     pinned_by: uuid.UUID | None = None
     is_edited: bool = False
+    edited_at: UtcDatetime | None = None
 
-    created_at: datetime.datetime
+    # Poll control message (vote / close). The payload stays sealed; only the fact that this is a
+    # control message and which poll it belongs to are visible to the server. See crypto-spec-v1.
+    is_control: bool = False
+    poll_message_id: str | None = None
+
+    created_at: UtcDatetime
 
 
 class MessageResponse(BaseModel):
@@ -225,19 +274,21 @@ class MessageResponse(BaseModel):
 
     reply_to_message_id: str | None = None
     forwarded_from: ForwardOrigin | None = None
-    created_at: datetime.datetime
+    created_at: UtcDatetime
 
     attachments: list[Attachment] | None = None
+    client_message_id: uuid.UUID | None = None
 
     reactions: list[Reaction] = Field(default_factory=list)
 
-    # DEPRECATED: see the identical note on `MessageDocument.is_read`. Retained for API
-    # compatibility; not the source of truth for read state any more.
-    is_read: bool = False
     is_pinned: bool = False
-    pinned_at: datetime.datetime | None = None
+    pinned_at: UtcDatetime | None = None
     pinned_by: uuid.UUID | None = None
     is_edited: bool = False
+    edited_at: UtcDatetime | None = None
+
+    is_control: bool = False
+    poll_message_id: str | None = None
 
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 
@@ -252,20 +303,50 @@ class MessageResponse(BaseModel):
 class MessageCreateRequest(BaseModel):
     """Send a message.
 
-    Supply exactly one content form: `envelope` for an encrypted chat, `channel_post` for a
-    broadcast channel, or `encrypted_content` for a legacy unencrypted chat.
-    """
-    chat_id: uuid.UUID
+    Supply exactly one content form: `envelope` for a private or group chat, `channel_post` for a
+    broadcast channel. `encrypted_content` is still accepted by the schema but always refused by
+    the service with ENVELOPE_REQUIRED: the server no longer writes legacy plaintext documents, and
+    keeping the field lets an old client get that explicit refusal rather than a bare 422. A chat
+    must have had `POST /crypto/chats/{id}/enable` called before its first envelope is accepted.
 
-    encrypted_content: str | None = None
+    `client_message_id` makes a send idempotent: repeating the same (chat, sender, id) returns the
+    already-stored message instead of creating a second one.
+    """
+    model_config = ConfigDict(extra="forbid")
+
+    chat_id: uuid.UUID
+    client_message_id: uuid.UUID | None = None
+
+    encrypted_content: str | None = Field(None, max_length=64_000)
     envelope: MessageEnvelope | None = None
     channel_post: ChannelPost | None = None
 
-    reply_to_message_id: str | None = None
+    reply_to_message_id: str | None = Field(None, max_length=24)
     # Client-supplied and unverifiable — see ForwardOrigin. Stored as given so the receiving client
     # can attribute the copy; the server has no way to confirm it and does not pretend to.
     forwarded_from: ForwardOrigin | None = None
-    attachments: list[Attachment] | None = None
+    attachments: list[Attachment] | None = Field(default=None, max_length=10)
+
+    # Poll control message (vote / close): sealed like any other message, but flagged so the server
+    # can keep it out of unread counts, previews and the history listing. `poll_message_id` is
+    # required exactly when `is_control` is true.
+    is_control: bool = False
+    poll_message_id: str | None = Field(None, max_length=24)
+
+    @model_validator(mode="after")
+    def check_control_fields(self):
+        if self.is_control:
+            if self.poll_message_id is None:
+                raise ValueError("'poll_message_id' is required when 'is_control' is true")
+            if not re.fullmatch(r"[0-9a-f]{24}", self.poll_message_id):
+                raise ValueError("'poll_message_id' must be a 24-character hex ObjectId")
+            if self.reply_to_message_id or self.forwarded_from or self.attachments:
+                raise ValueError(
+                    "a control message cannot carry a reply, a forward or attachments"
+                )
+        elif self.poll_message_id is not None:
+            raise ValueError("'poll_message_id' is only allowed when 'is_control' is true")
+        return self
 
     @model_validator(mode="after")
     def check_exactly_one_content(self):
@@ -291,7 +372,9 @@ class MessageUpdateRequest(BaseModel):
     requires a greater index only when the edit reuses the *same* chain, and accepts any index from a
     new one. Sealing from a fresh chain is the normal case for a client that has reloaded.
     """
-    encrypted_content: str | None = None
+    model_config = ConfigDict(extra="forbid")
+
+    encrypted_content: str | None = Field(None, max_length=64_000)
     envelope: MessageEnvelope | None = None
 
     # Omitted (field absent from the request body) means "leave the existing attachments alone".
@@ -300,7 +383,7 @@ class MessageUpdateRequest(BaseModel):
     # `PATCH /profile/me` there is no NOT-NULL column an empty list would violate. `update_message`
     # distinguishes "omitted" from "explicitly supplied" via `"attachments" in
     # message_in.model_fields_set`, not by this field's default alone.
-    attachments: list[Attachment] | None = None
+    attachments: list[Attachment] | None = Field(default=None, max_length=10)
 
     @model_validator(mode="after")
     def check_exactly_one_content(self):

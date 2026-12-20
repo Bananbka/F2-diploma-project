@@ -1,0 +1,51 @@
+<div
+    class="map-frame"
+    [class.is-failed]="failed()"
+>
+    <div
+        #map
+        class="map"
+        [attr.inert]="failed() ? '' : null"
+    ></div>
+
+    @if (!ready() && !failed()) {
+        <app-skeleton-region
+            class="map-skeleton"
+            label="Loading map…"
+        >
+            <app-skeleton
+                shape="rect"
+                width="100%"
+                height="100%"
+            />
+        </app-skeleton-region>
+    }
+
+    @if (failed()) {
+        <div
+            class="map-fallback"
+            role="status"
+        >
+            <lucide-icon
+                class="fallback-pin"
+                [img]="pinIcon"
+            />
+            <p class="fallback-title">Map unavailable</p>
+            <p class="fallback-hint">The map tiles could not be loaded.</p>
+            @if (coordinates(); as coords) {
+                <p class="fallback-coords">{{ coords }}</p>
+            }
+            @if (externalUrl(); as url) {
+                <a
+                    class="fallback-link"
+                    [href]="url"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                >
+                    Open in Google Maps
+                    <lucide-icon [img]="externalIcon" />
+                </a>
+            }
+        </div>
+    }
+</div>

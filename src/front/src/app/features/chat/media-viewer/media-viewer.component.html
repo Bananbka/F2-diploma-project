@@ -1,0 +1,109 @@
+@if (item(); as current) {
+    <div
+        #dialog
+        class="viewer"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Image viewer"
+        tabindex="-1"
+        (appDismissOnEscape)="close()"
+        (keydown)="onKeydown($event)"
+    >
+        <p class="caption">{{ current.sender }} &middot; {{ current.time }}</p>
+
+        <div
+            class="stage"
+            [class.is-zoomed]="zoom() > 1"
+            [class.is-swiping]="swiping()"
+            (click)="onStageClick($event)"
+            (wheel)="onWheel($event)"
+            (pointerdown)="startPan($event)"
+            (pointermove)="pan($event)"
+            (pointerup)="release($event)"
+            (pointercancel)="release($event)"
+            (lostpointercapture)="endDrag()"
+        >
+            <img
+                class="picture"
+                [class.has-alpha]="alpha()"
+                [src]="current.objectUrl"
+                [alt]="current.name"
+                [style.transform]="transform()"
+                draggable="false"
+                (dblclick)="onDoubleClick()"
+            />
+        </div>
+
+        <div class="bar">
+            <div class="group start">
+                <button
+                    type="button"
+                    class="tool zoom-tool"
+                    aria-label="Zoom out"
+                    [disabled]="zoom() <= 1"
+                    (click)="zoomOut()"
+                >
+                    <lucide-icon [img]="minusIcon" />
+                </button>
+                <button
+                    type="button"
+                    class="tool zoom-tool"
+                    aria-label="Zoom in"
+                    [disabled]="zoom() >= 5"
+                    (click)="zoomIn()"
+                >
+                    <lucide-icon [img]="plusIcon" />
+                </button>
+                <a
+                    class="tool"
+                    aria-label="Download"
+                    title="Download"
+                    [href]="current.objectUrl"
+                    [attr.download]="current.name"
+                >
+                    <lucide-icon [img]="downloadIcon" />
+                </a>
+            </div>
+
+            <div class="group middle">
+                @if (count() > 1) {
+                    <button
+                        type="button"
+                        class="tool prev"
+                        aria-label="Previous image"
+                        [disabled]="!hasPrev()"
+                        (click)="prev()"
+                    >
+                        <lucide-icon [img]="prevIcon" />
+                    </button>
+                    <span
+                        class="counter"
+                        aria-live="polite"
+                    >
+                        {{ position() }} / {{ count() }}
+                    </span>
+                    <button
+                        type="button"
+                        class="tool next"
+                        aria-label="Next image"
+                        [disabled]="!hasNext()"
+                        (click)="next()"
+                    >
+                        <lucide-icon [img]="nextIcon" />
+                    </button>
+                }
+            </div>
+
+            <div class="group end">
+                <button
+                    type="button"
+                    class="tool"
+                    aria-label="Close"
+                    (click)="close()"
+                >
+                    <lucide-icon [img]="closeIcon" />
+                </button>
+            </div>
+        </div>
+    </div>
+}

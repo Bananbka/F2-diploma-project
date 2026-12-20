@@ -1,0 +1,51 @@
+@if (place(); as shared) {
+    <div
+        class="backdrop"
+        (click)="view.close()"
+    ></div>
+    <div
+        class="dialog"
+        role="dialog"
+        aria-modal="true"
+        [attr.aria-label]="shared.label || 'Shared location'"
+        (appDismissOnEscape)="view.close()"
+    >
+        <div class="head">
+            <h2>{{ shared.label || 'Location' }}</h2>
+            <button
+                type="button"
+                class="close"
+                aria-label="Close"
+                (click)="view.close()"
+            >
+                <lucide-icon [img]="closeIcon" />
+            </button>
+        </div>
+
+        <!-- Deferred so the map component, and with it Leaflet's stylesheet, stays out of the initial bundle. -->
+        @defer (on immediate) {
+            <app-map-view
+                class="map"
+                [point]="point()"
+                [label]="shared.label"
+            />
+        } @placeholder {
+            <div class="map-placeholder"></div>
+        }
+
+        <p class="coords">{{ coordinates() }}</p>
+
+        @if (externalUrl(); as url) {
+            <a
+                class="open"
+                [href]="url"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Opens Google Maps in a new tab. The coordinates are sent to Google when you follow it."
+            >
+                Open in Google Maps
+                <lucide-icon [img]="externalIcon" />
+            </a>
+        }
+    </div>
+}

@@ -12,8 +12,8 @@ export interface ChatParticipant {
 /**
  * One participant's read high-water mark for a chat, from `GET /chats/{id}/read-state`.
  *
- * Deliberately per-user rather than a chat-level value: `MessageDocument.is_read` is one shared
- * boolean per message, so one member reading a group message used to mark it read for everyone.
+ * Deliberately per-user rather than a per-message flag: a single shared boolean per message would
+ * mean one member reading a group message marked it read for everyone.
  * `last_read_message_id` is a canonical (lowercase, 24-hex-char) Mongo ObjectId string, or `null`
  * if this participant has never marked anything read — safe to compare directly against a
  * message's own `_id` with plain string `>=`.
@@ -49,6 +49,33 @@ export interface Chat {
      */
     muted_until: string | null;
     is_muted: boolean;
+    /**
+     * Per-user list arrangement, from the caller's own participant row; never visible to other
+     * members. `pinned_at` doubles as pin order (newest pin first). `marked_unread` is a manual
+     * "come back to this" flag that does not move the read position. Optional so a response from a
+     * server that predates them reads as "not pinned, not flagged".
+     */
+    /**
+     * The caller's role in this chat, from the chat list itself (the list carries no roster).
+     * Absent or null means unknown, and callers must not guess a role from that.
+     */
+    my_role?: ParticipantRole | null;
+    is_pinned?: boolean;
+    pinned_at?: string | null;
+    /**
+     * Order key inside the caller's pinned block: 0-based, `null` when unpinned. Positions can have
+     * gaps (a pinned chat that was left), so the list is sorted by it and never indexed with it.
+     */
+    pin_position?: number | null;
+    /** Archived for the caller only. Archived chats are still listed; the client groups them. */
+    is_archived?: boolean;
+    marked_unread?: boolean;
+    /**
+     * Private chats only: the other party deleted their account. The history stays readable and
+     * verifiable, but the server refuses new messages (409 `PEER_DELETED`), so the chat is
+     * read-only. Absent means false.
+     */
+    peer_is_deleted?: boolean;
 }
 
 export interface UserProfile {
@@ -59,8 +86,9 @@ export interface UserProfile {
     phone_number: string;
     public_key: string;
     bio: string | null;
-    avatar: string | null;
+    avatar_url: string | null;
     is_active: boolean;
+    is_deleted?: boolean;
 }
 
 export interface UserSearchResult {
@@ -68,6 +96,11 @@ export interface UserSearchResult {
     full_name: string;
     username: string;
     avatar_url: string | null;
+    /**
+     * The account was deleted. The server already substitutes a neutral name and no avatar; this
+     * flag is what the UI keys its "Deleted user" treatment on, so it never has to guess from text.
+     */
+    is_deleted?: boolean;
 }
 
 export interface Contact {

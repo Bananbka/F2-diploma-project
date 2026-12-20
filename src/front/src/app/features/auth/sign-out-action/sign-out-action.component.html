@@ -1,0 +1,17 @@
+@if (user(); as account) {
+    <p class="who">
+        Signed in as
+        <strong>{{ account.full_name }}</strong>
+        <span class="username">&#64;{{ account.username }}</span>
+    </p>
+}
+
+<button
+    type="button"
+    class="sign-out"
+    [disabled]="busy()"
+    (click)="signOut()"
+>
+    <lucide-icon [img]="logOutIcon" />
+    {{ user() ? 'Not you? Sign out' : 'Sign out' }}
+</button>

@@ -1,0 +1,26 @@
+{
+  "scenario": "delivery",
+  "variant": "u20",
+  "label": "",
+  "users": 20,
+  "duration_s": 8,
+  "spawn_rate": 20,
+  "shape": "none",
+  "limits": "off",
+  "workers": 1,
+  "api_workers": 1,
+  "env": {},
+  "topology": null,
+  "started_at": 1796501002.3623571,
+  "finished_at": 1796501012.362589,
+  "wall_seconds": 10.0,
+  "slo_p95_ms": 200.0,
+  "slo_error_ratio": 0.01,
+  "locust_exit_code": 0,
+  "api_error_lines": 0,
+  "machine": {
+    "platform": "fixture",
+    "cpu_logical": 12
+  },
+  "fixture": true
+}

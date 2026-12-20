@@ -1,0 +1,28 @@
+:host {
+    position: relative;
+    display: inline-flex;
+}
+
+.trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    padding: 0;
+    background: none;
+    border: none;
+    border-radius: 0.375rem;
+    color: var(--muted-foreground);
+    cursor: pointer;
+
+    &:hover,
+    &[aria-expanded='true'] {
+        color: var(--foreground);
+    }
+
+    lucide-icon {
+        width: 1rem;
+        height: 1rem;
+    }
+}

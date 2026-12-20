@@ -8,6 +8,11 @@ import { InviteLinkPreview } from '../../../core/models/chat.model';
 import { ChatApiService } from '../../../core/services/chat-api.service';
 import { ChatStoreService } from '../../../core/services/chat-store.service';
 import { AvatarComponent } from '../../../shared/ui/avatar/avatar.component';
+import { BrandLogoComponent } from '../../../shared/ui/brand-logo/brand-logo.component';
+import { HelpTipComponent } from '../../../shared/ui/help-tip/help-tip.component';
+import { SkeletonComponent } from '../../../shared/ui/skeleton/skeleton.component';
+import { SkeletonRegionComponent } from '../../../shared/ui/skeleton/skeleton-region.component';
+import { avatarKindFor } from '../../../shared/utils/display';
 
 /**
  * The `/join/:token` deep link a chat-info "Copy link" button constructs, and what a clicked
@@ -17,7 +22,7 @@ import { AvatarComponent } from '../../../shared/ui/avatar/avatar.component';
  */
 @Component({
     selector: 'app-join-invite',
-    imports: [LucideAngularModule, AvatarComponent],
+    imports: [HelpTipComponent, SkeletonComponent, SkeletonRegionComponent, LucideAngularModule, AvatarComponent, BrandLogoComponent],
     templateUrl: './join-invite.component.html',
     styleUrl: './join-invite.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -32,6 +37,7 @@ export class JoinInviteComponent {
     readonly loading = signal(true);
     readonly joining = signal(false);
     readonly error = signal<string | null>(null);
+    readonly avatarKindFor = avatarKindFor;
     readonly preview = signal<InviteLinkPreview | null>(null);
 
     /**

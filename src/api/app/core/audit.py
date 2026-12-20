@@ -21,11 +21,15 @@ because the audit collection is unreachable is worse than losing one audit recor
 """
 
 import enum
+import hashlib
+import hmac
 import uuid
 from datetime import datetime, timezone
 
 from loguru import logger
 from motor.motor_asyncio import AsyncIOMotorDatabase
+
+from app.core.config import settings
 
 COLLECTION = "security_audit"
 
@@ -49,6 +53,8 @@ class AuditEvent(str, enum.Enum):
     PASSWORD_CHANGED = "password_changed"
     PASSWORD_RESET = "password_reset"
     EMAIL_VERIFIED = "email_verified"
+    ACCOUNT_DELETED = "account_deleted"
+    PASSWORD_REAUTH_FAILED = "password_reauth_failed"
     RATE_LIMITED = "rate_limited"
 
     # Key lifecycle. The ones that matter most: a key change is what a successful server-side
@@ -68,6 +74,19 @@ class AuditEvent(str, enum.Enum):
     INVITE_LINK_CREATED = "invite_link_created"
     INVITE_LINK_REVOKED = "invite_link_revoked"
     INVITE_LINK_JOINED = "invite_link_joined"
+
+
+def username_digest(username: str) -> str:
+    """Keyed digest of an attempted username, for a failed sign-in that matched no account.
+
+    The field receives whatever someone typed, which can be an email address or a password, so it
+    is never stored as is. Equal attempts still group together, and without the key the digest
+    cannot be reversed by trying a dictionary.
+    """
+    key = hmac.new(
+        settings.SECRET_KEY.encode("utf-8"), b"audit-username-v1", hashlib.sha256
+    ).digest()
+    return hmac.new(key, username.lower().encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 async def record(

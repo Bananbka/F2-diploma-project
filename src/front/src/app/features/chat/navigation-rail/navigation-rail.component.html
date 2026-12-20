@@ -1,42 +1,97 @@
 <app-brand-mark
     class="mark"
-    [showName]="false"
+    [size]="32"
 />
 
 <nav
     class="tabs"
-    aria-label="Chat sections"
+    aria-label="Chat views"
 >
-    @for (tab of tabs; track tab.id) {
+    @for (item of systemItems(); track item.key) {
         <button
             type="button"
             class="rail-button"
-            [class.is-active]="filter() === tab.id"
-            [attr.aria-current]="filter() === tab.id ? 'page' : null"
-            [title]="tab.label"
-            (click)="filterChange.emit(tab.id)"
+            [class.is-active]="view() === item.key && !contactsActive()"
+            [attr.aria-current]="view() === item.key && !contactsActive() ? 'page' : null"
+            [attr.aria-label]="labelFor(item)"
+            [title]="item.label"
+            [appContextMenu]="defaultViewMenu({ id: item.viewId! })"
+            (click)="select(item.key)"
         >
-            <lucide-icon [img]="tab.icon" />
-            <span class="sr-only">{{ tab.label }}</span>
+            <lucide-icon [img]="item.icon!" />
+            @if (item.unread > 0) {
+                <span
+                    class="badge"
+                    aria-hidden="true"
+                    >{{ badgeText(item.unread) }}</span
+                >
+            }
         </button>
     }
-</nav>
 
-<div class="foot">
-    <!-- One tap from anywhere: the safety number is the only defence against a substituted key, so
-         burying it would undermine the guarantee it exists to protect. -->
+    @if (!contactsHidden()) {
+        <button
+            type="button"
+            class="rail-button"
+            [class.is-active]="contactsActive()"
+            [attr.aria-current]="contactsActive() ? 'page' : null"
+            aria-label="Contacts"
+            title="Contacts"
+            [appContextMenu]="defaultViewMenu(contactsView)"
+            (click)="contactsRequested.emit()"
+        >
+            <lucide-icon [img]="contactsIcon" />
+        </button>
+    }
+
+    @for (item of folderItems(); track item.key) {
+        <button
+            type="button"
+            class="rail-button"
+            [class.is-active]="view() === item.key && !contactsActive()"
+            [attr.aria-current]="view() === item.key && !contactsActive() ? 'page' : null"
+            [attr.aria-label]="'Folder ' + labelFor(item)"
+            [title]="item.label"
+            [appContextMenu]="folderMenu(item.folder!)"
+            (click)="select(item.key)"
+        >
+            <lucide-icon [img]="item.icon!" />
+            @if (item.unread > 0) {
+                <span
+                    class="badge"
+                    aria-hidden="true"
+                    >{{ badgeText(item.unread) }}</span
+                >
+            }
+        </button>
+    }
+
     <button
         type="button"
         class="rail-button"
-        title="Safety number"
-        (click)="securityRequested.emit()"
+        aria-label="New folder"
+        title="New folder"
+        (click)="openFolderDialog()"
     >
-        <lucide-icon [img]="shieldIcon" />
-        <span class="sr-only">Safety number</span>
+        <lucide-icon [img]="plusIcon" />
+    </button>
+</nav>
+
+<div class="foot">
+    <button
+        type="button"
+        class="rail-button"
+        title="Settings"
+        data-settings-trigger
+        (click)="openSettings('profile', $event, true)"
+    >
+        <lucide-icon [img]="settingsIcon" />
+        <span class="sr-only">Settings</span>
     </button>
 
     <div class="account">
         <button
+            #accountTrigger
             type="button"
             class="account-trigger"
             [attr.aria-expanded]="menuOpen()"
@@ -46,7 +101,7 @@
                 size="sm"
                 [name]="user()?.full_name ?? 'You'"
                 [seed]="user()?.id ?? ''"
-                [imageUrl]="user()?.avatar ?? null"
+                [imageUrl]="user()?.avatar_url ?? null"
             />
             <span class="sr-only">Account</span>
         </button>
@@ -64,7 +119,7 @@
                     type="button"
                     role="menuitem"
                     class="menu-item"
-                    (click)="goTo(['/settings/profile'])"
+                    (click)="openSettings('profile', accountTrigger)"
                 >
                     <lucide-icon [img]="userIcon" />
                     Edit profile
@@ -73,7 +128,7 @@
                     type="button"
                     role="menuitem"
                     class="menu-item"
-                    (click)="goTo(['/settings/password'])"
+                    (click)="openSettings('security', accountTrigger)"
                 >
                     <lucide-icon [img]="keyIcon" />
                     Change password

@@ -7,9 +7,10 @@
         Back
     </a>
 
-    <span class="badge">
-        <lucide-icon [img]="shieldIcon" />
-    </span>
+    <app-brand-mark
+        class="brand"
+        [size]="48"
+    />
 
     <h1>Verify your email</h1>
     <p class="subtitle">
@@ -70,4 +71,6 @@
     >
         {{ submitting() ? 'Verifying…' : 'Verify' }}
     </button>
+
+    <app-sign-out-action />
 </div>

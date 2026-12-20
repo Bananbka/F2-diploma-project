@@ -17,8 +17,10 @@ import {
     Check,
     CheckCheck,
     Clock,
+    Download,
     Film,
     Forward,
+    Layers,
     Lock,
     LucideAngularModule,
     LucideIconData,
@@ -40,24 +42,60 @@ import {
 
 import { decryptAttachment } from '../../../core/crypto/attachment-crypto';
 import { MessageAttachment } from '../../../core/models/crypto.model';
+import { UnsupportedReason } from '../../../core/models/message-payload';
 import { AttachmentBatchService } from '../../../core/services/attachment-batch.service';
-import { ChatApiService } from '../../../core/services/chat-api.service';
-import { MessageReadReceipt } from '../../../core/services/chat-store.service';
+import { MessageReadReceipt, readablePreviewText } from '../../../core/services/chat-store.service';
 import { DirectoryService } from '../../../core/services/directory.service';
-import { DecryptedMessage, DecryptStatus } from '../../../core/services/message.service';
+import { contentOf, DecryptedMessage, DecryptStatus } from '../../../core/services/message.service';
 import { VisibleOnceDirective } from '../../../shared/directives/visible-once.directive';
 import { TwemojiPipe } from '../../../shared/emoji/twemoji.pipe';
 import { AvatarComponent } from '../../../shared/ui/avatar/avatar.component';
+import { ContextMenuEntry, MenuSource } from '../../../shared/ui/context-menu/context-menu.model';
+import { LongPressDirective, LongPressEvent } from '../../../shared/ui/long-press/long-press.directive';
+import { SkeletonComponent } from '../../../shared/ui/skeleton/skeleton.component';
+import { SkeletonRegionComponent } from '../../../shared/ui/skeleton/skeleton-region.component';
 import { messageTime } from '../../../shared/utils/display';
+import { resolveImageType, typeMayBeTransparent } from '../../../shared/utils/image-meta';
+import { PublicObjectUrlPipe } from '../../../shared/utils/public-object-url';
+import { safeFileName } from '../../../shared/utils/safe-file-name';
+import { LocationCardComponent } from '../location-card/location-card.component';
+import { MediaViewerService } from '../media-viewer/media-viewer.service';
+import { PollCardComponent } from '../poll-card/poll-card.component';
+import { ReactionChipComponent } from '../reaction-chip/reaction-chip.component';
+import { ReactionPickerComponent } from '../reaction-picker/reaction-picker.component';
 
 /** Where a media attachment is in its own, separate (lazier) decrypt lifecycle. */
 type MediaStatus = 'idle' | 'decrypting' | 'ready' | 'error';
 
 interface MediaEntry {
     status: MediaStatus;
+    /** What the decrypted bytes really are (sniffed), which beats the declared type of an encrypted upload. */
+    mime?: string;
     /** `URL.createObjectURL` on the decrypted plaintext — revoked on removal/destroy. */
     objectUrl?: string;
 }
+
+/** A file attachment's on-demand decrypt-and-download, which has no lasting result to keep. */
+interface DownloadEntry {
+    status: 'decrypting' | 'error';
+    /** Shown to the user verbatim when `status` is `error`. */
+    error?: string;
+}
+
+/** How long a download's blob URL outlives the click that used it, so the browser can finish reading it. */
+const DOWNLOAD_URL_TTL_MS = 30_000;
+
+/**
+ * Why a file in a message we could not open is not offered, per status. The key for every
+ * attachment travels inside the sealed message, so no opened message means no key.
+ */
+const UNAVAILABLE_NOTES: Partial<Record<DecryptStatus, string>> = {
+    no_key: 'The file can be decrypted once this message can be. Its key is inside the message.',
+    unverified: 'Not offered: the message’s signature did not verify, so this file may not be what the sender sent.',
+    failed: 'This message could not be decrypted, so the key for this file is unavailable and it cannot be opened.',
+    legacy: 'This message uses the pre-migration scheme. Its file cannot be decrypted.',
+};
+const UNAVAILABLE_FALLBACK = 'This file cannot be decrypted because the message it belongs to could not be opened.';
 
 /**
  * The curated quick-react set. Not exhaustive — a full emoji keyboard is out of scope — but this
@@ -65,7 +103,20 @@ interface MediaEntry {
  * plus a text input for anything else. The server accepts any non-ASCII emoji
  * (`validate_emoji`), so "other" is not artificially restricted to this set.
  */
-export const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
+/** Long press and `contextmenu` can both fire for one touch; the first to open the menu wins. */
+const MENU_DEDUPE_MS = 700;
+
+/** A request for the message's actions menu, from a right-click, the Menu key, a long press or the overflow button. */
+export interface MessageMenuRequest {
+    message: DecryptedMessage;
+    x: number;
+    y: number;
+    source?: MenuSource;
+    /** Where focus returns when the menu closes. */
+    trigger?: HTMLElement;
+    /** Entries for whatever was under the pointer (a sticker), shown above the message actions. */
+    extra?: ContextMenuEntry[];
+}
 
 /** One emoji, grouped, for rendering as a pill. */
 export interface ReactionGroup {
@@ -116,12 +167,21 @@ const SETTLING_VIEW: StatusView = {
     icon: null,
 };
 
+/** Why a sealed payload is shown as unsupported - never as text, and never silently dropped. */
+const UNSUPPORTED_DETAILS: Record<UnsupportedReason, string> = {
+    unknown_type: 'This message is of a type this version of the app does not understand.',
+    newer_version: 'This message uses a newer format than this version of the app understands.',
+    malformed: 'This message claims to be a structured message but its contents are not valid.',
+    misplaced: 'This message was filed in a way that does not match its contents, so it is not shown.',
+};
+
 const STATUS_VIEWS: Record<DecryptStatus, StatusView> = {
     ok: { placeholder: null, detail: null, tone: 'normal', icon: null },
     plaintext: { placeholder: null, detail: null, tone: 'normal', icon: null },
     no_key: {
-        placeholder: 'Waiting for this sender’s key',
-        detail: 'They have not wrapped their chain for your device yet. This usually resolves on its own.',
+        placeholder: 'Not readable on this device yet',
+        detail:
+            'This device does not hold the sender’s key for this message. If this does not resolve, that key may no longer be available to this device.',
         tone: 'pending',
         icon: Lock,
     },
@@ -147,11 +207,24 @@ const STATUS_VIEWS: Record<DecryptStatus, StatusView> = {
 
 @Component({
     selector: 'app-message-bubble',
-    imports: [LucideAngularModule, AvatarComponent, VisibleOnceDirective, TwemojiPipe],
+    imports: [SkeletonComponent, SkeletonRegionComponent, 
+        LucideAngularModule,
+        AvatarComponent,
+        VisibleOnceDirective,
+        TwemojiPipe,
+        PublicObjectUrlPipe,
+        PollCardComponent,
+        LocationCardComponent,
+        ReactionPickerComponent,
+        ReactionChipComponent,
+    ],
     templateUrl: './message-bubble.component.html',
     styleUrl: './message-bubble.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,
+    // The touch way into the same menu: iOS Safari raises no `contextmenu` on a press-and-hold at all.
+    hostDirectives: [{ directive: LongPressDirective, outputs: ['longPress'] }],
     host: {
+        '(longPress)': 'onLongPress($event)',
         '(contextmenu)': 'onContextMenu($event)',
         '(dblclick)': 'onDoubleClick($event)',
         '(click)': 'onClick()',
@@ -160,6 +233,10 @@ const STATUS_VIEWS: Record<DecryptStatus, StatusView> = {
         // Addressable so a reply quote can scroll to the message it quotes.
         '[attr.id]': '"msg-" + message().id',
         '[class.is-outgoing]': 'isOwn()',
+        // Broadcast feeds (channels) put every post on the left, mine included.
+        '[class.is-broadcast]': 'broadcast()',
+        '[class.is-media-only]': 'mediaLayout() === "only"',
+        '[class.is-leading]': '!isOwn() || broadcast()',
         '[attr.data-delivery]': 'delivery()',
         // An attribute rather than a `[class]` string: a class-map binding competes with the
         // `[class.is-outgoing]` binding for the same property, and the tone styles need both to be
@@ -169,7 +246,7 @@ const STATUS_VIEWS: Record<DecryptStatus, StatusView> = {
 })
 export class MessageBubbleComponent {
     private readonly directory = inject(DirectoryService);
-    private readonly chatApi = inject(ChatApiService);
+    private readonly viewer = inject(MediaViewerService);
     private readonly attachmentBatch = inject(AttachmentBatchService);
     private readonly destroyRef = inject(DestroyRef);
     private readonly elementRef = inject<ElementRef<HTMLElement>>(ElementRef);
@@ -177,6 +254,8 @@ export class MessageBubbleComponent {
     readonly message = input.required<DecryptedMessage>();
     /** Groups and channels label each sender; a two-party chat does not need to. */
     readonly showSender = input(true);
+    /** A channel: every post is left-aligned like an incoming message, whoever wrote it. */
+    readonly broadcast = input(false);
     readonly canDelete = input(false);
     /**
      * Where an outgoing message is in its journey.
@@ -200,7 +279,7 @@ export class MessageBubbleComponent {
     readonly editRequested = output<DecryptedMessage>();
     readonly replyRequested = output<DecryptedMessage>();
     /** Right-click, the Menu key, or the overflow button — all ask for the same menu. */
-    readonly menuRequested = output<{ message: DecryptedMessage; x: number; y: number }>();
+    readonly menuRequested = output<MessageMenuRequest>();
     /** Tapping a quote asks to be taken to the message it quotes. */
     readonly jumpRequested = output<string>();
     readonly selectionToggled = output<string>();
@@ -209,6 +288,8 @@ export class MessageBubbleComponent {
      * we already hold and a fresh pick from the tray both go through the same event.
      */
     readonly reactionToggled = output<string>();
+    /** A sticker was activated — asks the chat to show the pack that sticker belongs to. */
+    readonly stickerPackRequested = output<string>();
 
     /** True while a bulk selection is in progress anywhere in the conversation. */
     readonly selecting = input(false);
@@ -223,7 +304,36 @@ export class MessageBubbleComponent {
      * An edit re-seals the content under a fresh chain index, which means composing new ciphertext —
      * impossible for a message we could not open, and meaningless for a channel post or a legacy one.
      */
-    readonly canEdit = computed(() => this.isOwn() && this.message().status === 'ok');
+    /** A post with neither text nor anything to show must say so rather than render an empty bubble. */
+    readonly isEmptyPost = computed(
+        () =>
+            this.contentKind() === 'text' &&
+            this.message().text === '' &&
+            this.message().attachments.length === 0 &&
+            this.message().status !== 'no_key' &&
+            // Our own send in flight carries its content from the start; never flash "nothing here".
+            this.delivery() !== 'sending'
+    );
+
+    readonly canEdit = computed(() => this.isOwn() && this.message().status === 'ok' && this.contentKind() === 'text');
+
+    /** What the sealed payload is. A message we could not open has no payload, so it reads as text. */
+    readonly contentKind = computed(() => contentOf(this.message()).kind);
+
+    readonly locationContent = computed(() => {
+        const content = contentOf(this.message());
+        return content.kind === 'location' ? content.location : null;
+    });
+
+    readonly unsupportedDetail = computed(() => {
+        const content = contentOf(this.message());
+        return content.kind === 'unsupported' ? UNSUPPORTED_DETAILS[content.reason] : null;
+    });
+
+    /** One line for a quote of another message: typed content and attachment-only messages included. */
+    quotePreview(quoted: DecryptedMessage): string {
+        return readablePreviewText(quoted) ?? 'Unreadable message';
+    }
 
     /** True while a freshly seen `no_key` is still within its grace period. */
     private readonly settling = signal(false);
@@ -253,6 +363,57 @@ export class MessageBubbleComponent {
         return status === 'ok' || status === 'plaintext';
     });
 
+    /**
+     * How a message made only of pictures or video is drawn: `only` (no caption) makes the media the
+     * bubble itself, with the time overlaid; `captioned` puts the media edge to edge on top, with the
+     * bubble colour kept for the caption strip. Anything else keeps the ordinary padded bubble.
+     */
+    readonly mediaLayout = computed<'none' | 'only' | 'captioned'>(() => {
+        const message = this.message();
+        if (!this.canRenderMedia() || this.isStickerOnly() || this.contentKind() !== 'text') {
+            return 'none';
+        }
+        const files = message.attachments;
+        if (!files.length || !files.every((f) => f.kind === 'image' || f.kind === 'video' || f.kind === 'gif')) {
+            return 'none';
+        }
+        return message.text?.trim() ? 'captioned' : 'only';
+    });
+
+    /** Reserve the media's box before it loads, when the sender told us its size. */
+    aspectOf(file: { url: string; width?: number | null; height?: number | null }): string | null {
+        if (file.width && file.height) {
+            return `${file.width} / ${file.height}`;
+        }
+        return this.naturalRatios().get(file.url) ?? null;
+    }
+
+    /** Ratios read from the decoded picture, for attachments whose sender gave no size. */
+    private readonly naturalRatios = signal<ReadonlyMap<string, string>>(new Map());
+
+    onImageLoad(file: { url: string }, event: Event): void {
+        const img = event.target as HTMLImageElement;
+        if (img.naturalWidth && img.naturalHeight && !this.naturalRatios().has(file.url)) {
+            this.naturalRatios.update((all) =>
+                new Map(all).set(file.url, `${img.naturalWidth} / ${img.naturalHeight}`)
+            );
+        }
+    }
+
+    /** PNG, WebP and GIF can have transparent pixels, which show on a white backing rather than the bubble. */
+    hasAlpha(file: { url: string; name: string; content_type: string }): boolean {
+        const entry = this.mediaState().get(file.url);
+        return typeMayBeTransparent(entry?.mime ?? resolveImageType(file.content_type, file.name));
+    }
+
+    openMedia(file: MessageAttachment, event?: Event): void {
+        if (this.selecting() || this.mediaStatus(file.url) !== 'ready') {
+            return;
+        }
+        event?.stopPropagation();
+        this.viewer.open(this.message().chatId, file.url);
+    }
+
     /** A sticker is a bare image with no bubble chrome — only when it is the *entire* message. */
     readonly isStickerOnly = computed(() => {
         const message = this.message();
@@ -263,6 +424,14 @@ export class MessageBubbleComponent {
             message.attachments[0].kind === 'sticker'
         );
     });
+
+    /**
+     * A sticker opens its pack only on a message we opened and the server accepted. A pending or
+     * failed send has no accepted sticker to look up, and a bulk selection turns clicks into picks.
+     */
+    readonly canOpenStickerPack = computed(
+        () => this.canRenderMedia() && this.delivery() === 'sent' && !this.selecting()
+    );
 
     /** Per-attachment decrypt state, keyed by url. A `Map` so one re-render covers every tile. */
     readonly mediaState = signal<Map<string, MediaEntry>>(new Map());
@@ -282,9 +451,10 @@ export class MessageBubbleComponent {
         effect(() => {
             const message = this.message();
             const canRender = this.canRenderMedia();
+            const accepted = this.delivery() === 'sent';
 
             untracked(() => {
-                if (!canRender) {
+                if (!canRender || !accepted) {
                     return;
                 }
                 for (const file of message.attachments) {
@@ -292,10 +462,20 @@ export class MessageBubbleComponent {
                         void this.ensureDecrypted(file);
                     }
                 }
+                // Tiles that scrolled into view while the send was in flight asked to decrypt and were
+                // told to wait; the server will serve them now.
+                for (const file of message.attachments) {
+                    if (this.deferredDecrypts.delete(file.url)) {
+                        void this.ensureDecrypted(file);
+                    }
+                }
             });
         });
 
-        this.destroyRef.onDestroy(() => this.revokeMediaUrls());
+        this.destroyRef.onDestroy(() => {
+            this.revokeMediaUrls();
+            this.revokeDownloadUrls();
+        });
 
         // Only the first sighting of a no_key gets the grace period. A message still unreadable after
         // the retries have run stays escalated rather than flickering back to a calm state.
@@ -314,6 +494,32 @@ export class MessageBubbleComponent {
                 }
             });
         });
+
+        // Everything this bubble has decrypted is available to the viewer, so stepping through a chat's
+        // pictures never decrypts again; the entries go when this bubble (and its blob URLs) does.
+        const registered = new Set<string>();
+        effect(() => {
+            const message = this.message();
+            const sender = this.sender().name;
+            const time = this.time();
+            for (const file of message.attachments) {
+                const objectUrl = this.mediaState().get(file.url)?.objectUrl;
+                if (objectUrl && (file.kind === 'image' || file.kind === 'gif')) {
+                    registered.add(file.url);
+                    this.viewer.register(message.chatId, {
+                        key: file.url,
+                        messageId: message.id,
+                        objectUrl,
+                        name: safeFileName(file.name),
+                        contentType: this.mediaState().get(file.url)?.mime ?? file.content_type,
+                        kind: file.kind,
+                        sender,
+                        time,
+                    });
+                }
+            }
+        });
+        this.destroyRef.onDestroy(() => registered.forEach((key) => this.viewer.unregister(key)));
 
         this.destroyRef.onDestroy(() => {
             if (timer) {
@@ -347,12 +553,6 @@ export class MessageBubbleComponent {
         return (
             this.delivery() === 'sent' && receipt !== null && receipt.total > 0 && receipt.readCount >= receipt.total
         );
-    });
-
-    /** A group chat, not yet fully read: worth a compact "N/M" next to the tick. */
-    readonly showReadCount = computed(() => {
-        const receipt = this.readReceipt();
-        return this.delivery() === 'sent' && receipt !== null && receipt.total > 1 && receipt.readCount < receipt.total;
     });
 
     readonly deliveryTitle = computed(() => {
@@ -393,17 +593,25 @@ export class MessageBubbleComponent {
     readonly replyIcon = Reply;
     readonly editIcon = Pencil;
     readonly paperclipIcon = Paperclip;
+    readonly downloadIcon = Download;
+    readonly lockIcon = Lock;
     readonly moreIcon = MoreVertical;
     readonly forwardIcon = Forward;
     readonly smileIcon = Smile;
     readonly smilePlusIcon = SmilePlus;
     readonly pinIcon = Pin;
 
-    readonly quickReactions = QUICK_REACTIONS;
-
     /** Open while picking a reaction from the tray. */
     readonly pickerOpen = signal(false);
-    readonly customEmoji = signal('');
+    /** Emoji I have already reacted with on this message. */
+    readonly myReactions = computed(() =>
+        this.reactionGroups()
+            .filter((g) => g.mine)
+            .map((g) => g.emoji)
+    );
+
+    /** Every emoji on the message, for the picker's distinct-reaction cap. */
+    readonly presentReactions = computed(() => this.reactionGroups().map((g) => g.emoji));
 
     /** Reactions on this message, grouped by emoji so the bubble renders one pill per emoji. */
     readonly reactionGroups = computed<ReactionGroup[]>(() => {
@@ -429,7 +637,14 @@ export class MessageBubbleComponent {
         if (!origin) {
             return '';
         }
-        return this.directory.isMe(origin.user_id) ? 'you' : this.directory.lookup(origin.user_id).name;
+        if (this.directory.isMe(origin.user_id)) {
+            return 'you';
+        }
+        // The id is the forwarder's unverifiable claim. Naming it from what this client knows about
+        // that id is a label, not a provenance check; an id nobody here can name reads as a neutral
+        // "a member" rather than a raw "Member 3874a129".
+        const author = this.directory.lookup(origin.user_id);
+        return author.resolved ? author.name : 'a member';
     });
 
     /**
@@ -440,8 +655,75 @@ export class MessageBubbleComponent {
      * and Shift+F10 raise this same event, so the keyboard path comes free.
      */
     onContextMenu(event: MouseEvent): void {
+        // Links and selected text keep the browser's menu (copy, open link, save as): those are
+        // the useful actions there, and none of them is something this menu could do.
+        if (event.defaultPrevented || this.wantsNativeMenu(event.target)) {
+            return;
+        }
         event.preventDefault();
-        this.menuRequested.emit({ message: this.message(), x: event.clientX, y: event.clientY });
+        // Android raises `contextmenu` for the press the long-press handler already answered.
+        if (Date.now() - this.lastMenuAt < MENU_DEDUPE_MS) {
+            return;
+        }
+
+        // The Menu key and Shift+F10 raise this event with no pointer position.
+        const fromKeyboard = event.clientX === 0 && event.clientY === 0 && event.detail === 0;
+        const rect = this.elementRef.nativeElement.getBoundingClientRect();
+        this.openMenu(
+            fromKeyboard ? rect.left + Math.min(rect.width / 2, 120) : event.clientX,
+            fromKeyboard ? rect.top + Math.min(rect.height / 2, 24) : event.clientY,
+            fromKeyboard ? 'keyboard' : (event as PointerEvent).pointerType === 'touch' ? 'touch' : 'mouse',
+            event.target
+        );
+    }
+
+    /** A finger held on the message: the same menu as right-click, anchored under the finger. */
+    onLongPress(event: LongPressEvent): void {
+        if (this.wantsNativeMenu(event.target) || Date.now() - this.lastMenuAt < MENU_DEDUPE_MS) {
+            return;
+        }
+        this.openMenu(event.x, event.y, 'touch', event.target);
+    }
+
+    private lastMenuAt = -Infinity;
+
+    private openMenu(x: number, y: number, source: MenuSource, target: EventTarget | null): void {
+        this.lastMenuAt = Date.now();
+        const sticker = (target as Element | null)?.closest?.<HTMLElement>('[data-sticker-url]');
+        const stickerUrl = sticker?.dataset['stickerUrl'];
+
+        this.menuRequested.emit({
+            message: this.message(),
+            x,
+            y,
+            source,
+            trigger: this.elementRef.nativeElement,
+            extra: stickerUrl && this.canOpenStickerPack() ? this.stickerEntries(stickerUrl) : undefined,
+        });
+    }
+
+    private wantsNativeMenu(target: EventTarget | null): boolean {
+        if (!(target instanceof Element)) {
+            return false;
+        }
+        if (target.closest('a[href]')) {
+            return true;
+        }
+        const selection = window.getSelection();
+        return (
+            !!selection &&
+            !selection.isCollapsed &&
+            selection.toString().length > 0 &&
+            selection.containsNode(target, true)
+        );
+    }
+
+    /** What a sticker adds to the message menu: a way to see the pack it came from. */
+    private stickerEntries(url: string): ContextMenuEntry[] {
+        return [
+            { icon: Layers, label: 'View Sticker Set', action: () => this.stickerPackRequested.emit(url) },
+            { separator: true },
+        ];
     }
 
     /**
@@ -461,6 +743,16 @@ export class MessageBubbleComponent {
         this.replyRequested.emit(this.message());
     }
 
+    openStickerPack(event: Event, file: MessageAttachment): void {
+        // Space would scroll the conversation; the click must not reach the bubble's own handlers.
+        event.preventDefault();
+        event.stopPropagation();
+        if (!this.canOpenStickerPack()) {
+            return;
+        }
+        this.stickerPackRequested.emit(file.url);
+    }
+
     /** While a selection is in progress a plain click picks messages rather than doing nothing. */
     onClick(): void {
         if (this.selecting()) {
@@ -471,12 +763,156 @@ export class MessageBubbleComponent {
     /** Touch and trackpad users who have no right button still need a way in. */
     openMenuFromButton(event: MouseEvent): void {
         event.stopPropagation();
-        const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-        this.menuRequested.emit({ message: this.message(), x: rect.left, y: rect.bottom + 4 });
+        const button = event.currentTarget as HTMLElement;
+        const rect = button.getBoundingClientRect();
+        this.menuRequested.emit({
+            message: this.message(),
+            x: rect.left,
+            y: rect.bottom + 4,
+            source: event.detail === 0 ? 'keyboard' : 'mouse',
+            trigger: button,
+        });
     }
 
-    downloadUrl(file: MessageAttachment): string {
-        return this.chatApi.attachmentUrl(this.message().chatId, file.url);
+    /** Per-file download state, keyed by url. Absent means idle (or the last download succeeded). */
+    readonly downloads = signal<ReadonlyMap<string, DownloadEntry>>(new Map());
+    /** Blob URLs handed to the browser for a download and not yet revoked, with their revoke timers. */
+    private readonly pendingDownloadUrls = new Map<string, ReturnType<typeof setTimeout>>();
+
+    /** Why a file in this (unopened) message is shown but not offered. */
+    readonly unavailableNote = computed(() => UNAVAILABLE_NOTES[this.message().status] ?? UNAVAILABLE_FALLBACK);
+
+    /** An opened message that still carries no key for a file: the sender never sealed one. */
+    readonly noKeyNote =
+        'No decryption key for this file was sealed into the message, so it cannot be opened. ' +
+        'The server holds only ciphertext.';
+
+    downloadStatus(url: string): DownloadEntry['status'] | 'idle' {
+        return this.downloads().get(url)?.status ?? 'idle';
+    }
+
+    downloadError(url: string): string | null {
+        const entry = this.downloads().get(url);
+        return entry?.status === 'error' ? (entry.error ?? 'Could not download this file.') : null;
+    }
+
+    /**
+     * Fetch, decrypt and save one file attachment.
+     *
+     * The server stores only `nonce || ciphertext`, so linking straight to it would hand the user
+     * a file nobody can open. Instead this goes through the same batch fetch + `decryptAttachment`
+     * path images and voice notes use, wraps the plaintext in a blob URL, and clicks a detached
+     * `<a download>` for it. Never cached: a file is fetched again on each click, so its plaintext
+     * does not outlive the download.
+     */
+    async downloadFile(file: MessageAttachment, event?: Event): Promise<void> {
+        // During a bulk selection a click picks the message; let it reach the host's handler.
+        if (this.selecting()) {
+            return;
+        }
+        event?.stopPropagation();
+
+        if (this.downloadStatus(file.url) === 'decrypting') {
+            return;
+        }
+        // The template never offers the button in these cases; refuse defensively all the same.
+        if (!this.canRenderMedia()) {
+            this.setDownload(file.url, { status: 'error', error: this.unavailableNote() });
+            return;
+        }
+        if (!file.decryptionKey) {
+            this.setDownload(file.url, { status: 'error', error: this.noKeyNote });
+            return;
+        }
+
+        this.setDownload(file.url, { status: 'decrypting' });
+
+        let ciphertext: ArrayBuffer;
+        try {
+            ciphertext = await this.attachmentBatch.fetch(this.message().chatId, file.url);
+        } catch {
+            this.setDownload(file.url, {
+                status: 'error',
+                error: 'Could not fetch this file from the server. Try again.',
+            });
+            return;
+        }
+
+        let plaintext: Uint8Array;
+        try {
+            plaintext = await decryptAttachment(new Uint8Array(ciphertext), file.decryptionKey);
+        } catch {
+            this.setDownload(file.url, {
+                status: 'error',
+                error: 'This file could not be decrypted. It may have been altered, or its key does not match.',
+            });
+            return;
+        }
+
+        try {
+            this.saveBlob(plaintext, safeFileName(file.name));
+            this.setDownload(file.url, null);
+        } catch {
+            this.setDownload(file.url, { status: 'error', error: 'The browser refused to save this file.' });
+        }
+    }
+
+    /**
+     * Hand decrypted bytes to the browser as a download.
+     *
+     * Always `application/octet-stream`, whatever the sender declared: a blob URL inherits this
+     * page's origin, so a blob typed `text/html` would be same-origin markup if it were ever
+     * navigated to rather than downloaded. The file name keeps its extension for the OS.
+     */
+    /** The attachment's name with anything that could misrepresent it removed; see `safeFileName`. */
+    fileName(file: MessageAttachment): string {
+        return safeFileName(file.name);
+    }
+
+    private saveBlob(plaintext: Uint8Array, name: string): void {
+        const objectUrl = URL.createObjectURL(
+            new Blob([plaintext as BufferSource], { type: 'application/octet-stream' })
+        );
+        const link = document.createElement('a');
+        link.href = objectUrl;
+        link.download = name || 'attachment';
+        link.rel = 'noopener';
+        link.style.display = 'none';
+        document.body.appendChild(link);
+        try {
+            link.click();
+        } finally {
+            link.remove();
+            // Revoking synchronously can cancel the download in some browsers before it has read
+            // the blob, so the URL is kept briefly — and revoked on destroy if that comes first.
+            this.pendingDownloadUrls.set(
+                objectUrl,
+                setTimeout(() => {
+                    URL.revokeObjectURL(objectUrl);
+                    this.pendingDownloadUrls.delete(objectUrl);
+                }, DOWNLOAD_URL_TTL_MS)
+            );
+        }
+    }
+
+    private setDownload(url: string, entry: DownloadEntry | null): void {
+        this.downloads.update((current) => {
+            const next = new Map(current);
+            if (entry) {
+                next.set(url, entry);
+            } else {
+                next.delete(url);
+            }
+            return next;
+        });
+    }
+
+    private revokeDownloadUrls(): void {
+        for (const [objectUrl, timer] of this.pendingDownloadUrls) {
+            clearTimeout(timer);
+            URL.revokeObjectURL(objectUrl);
+        }
+        this.pendingDownloadUrls.clear();
     }
 
     readableSize(bytes: number): string {
@@ -550,6 +986,16 @@ export class MessageBubbleComponent {
      * signal change, never re-issues the request.
      */
     private async ensureDecrypted(file: MessageAttachment): Promise<void> {
+        // A message still being sent (or one that failed) references an object the server has not yet
+        // tied to any message, and the server only serves an attachment to a chat member through a
+        // message that references it - so the fetch is refused, and that refusal used to be recorded
+        // as a decrypt error that outlived the acceptance (same url, same DOM node). Wait instead:
+        // nothing is attempted, so nothing can be wrongly reported, and the effect above runs it once
+        // the message is accepted.
+        if (this.delivery() !== 'sent') {
+            this.deferredDecrypts.add(file.url);
+            return;
+        }
         if (this.mediaState().has(file.url)) {
             return;
         }
@@ -562,13 +1008,28 @@ export class MessageBubbleComponent {
 
             const ciphertext = await this.attachmentBatch.fetch(this.message().chatId, file.url);
             const plaintext = await decryptAttachment(new Uint8Array(ciphertext), file.decryptionKey);
-            const blob = new Blob([plaintext as BufferSource], { type: file.content_type });
+            const mime = resolveImageType(file.content_type, file.name, plaintext) ?? undefined;
+            const blob = new Blob([plaintext as BufferSource], { type: mime ?? file.content_type });
             const objectUrl = URL.createObjectURL(blob);
 
-            this.mediaState.update((current) => new Map(current).set(file.url, { status: 'ready', objectUrl }));
+            this.mediaState.update((current) => new Map(current).set(file.url, { status: 'ready', objectUrl, mime }));
         } catch {
             this.mediaState.update((current) => new Map(current).set(file.url, { status: 'error' }));
         }
+    }
+
+    /** Urls whose decrypt was requested before the server accepted the message. */
+    private readonly deferredDecrypts = new Set<string>();
+
+    /** Try again after a decrypt error (a dropped connection reads the same as a bad key until retried). */
+    retryMedia(file: MessageAttachment, event?: Event): void {
+        event?.stopPropagation();
+        this.mediaState.update((current) => {
+            const next = new Map(current);
+            next.delete(file.url);
+            return next;
+        });
+        void this.ensureDecrypted(file);
     }
 
     private revokeMediaUrls(): void {
@@ -591,12 +1052,10 @@ export class MessageBubbleComponent {
     togglePicker(event: MouseEvent): void {
         event.stopPropagation();
         this.pickerOpen.update((open) => !open);
-        this.customEmoji.set('');
     }
 
     closePicker(): void {
         this.pickerOpen.set(false);
-        this.customEmoji.set('');
     }
 
     /** Clicking a pill toggles it: pick it again to remove your own, or add it if it is not yours. */
@@ -607,19 +1066,5 @@ export class MessageBubbleComponent {
     pickReaction(emoji: string): void {
         this.reactionToggled.emit(emoji);
         this.closePicker();
-    }
-
-    submitCustomEmoji(): void {
-        const emoji = this.customEmoji().trim();
-        // Mirrors the server's own check (`validate_emoji`): reject plain text so the request is
-        // not sent only to be rejected, without trying to fully validate Unicode grapheme clusters.
-        if (emoji && !this.isAscii(emoji)) {
-            this.reactionToggled.emit(emoji);
-        }
-        this.closePicker();
-    }
-
-    private isAscii(value: string): boolean {
-        return /^[\x00-\x7F]*$/.test(value);
     }
 }

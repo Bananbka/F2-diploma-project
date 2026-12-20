@@ -1,0 +1,199 @@
+/* Leaflet's own stylesheet. The component is unencapsulated (Leaflet builds its DOM outside Angular's
+   templates, so scoped selectors would never match), and as a lazily rendered component its styles
+   only reach the page once a map is first shown. Layer-control and default-marker images are not
+   used (the marker is an inline SVG), so nothing is fetched from anywhere but this origin. */
+@use 'leaflet/dist/leaflet.css';
+
+.map-frame {
+    /* Subtle dim for the light OSM tiles on the dark UI: readable, without the glare of a white
+       rectangle in a dark dialog. Overridable per placement. */
+    --map-tile-filter: var(--mg-map-filter);
+
+    position: relative;
+    width: 100%;
+    height: var(--map-height, 16rem);
+    overflow: hidden;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+}
+
+.map-frame .map {
+    position: absolute;
+    inset: 0;
+    background: var(--surface);
+    /* Leaflet sets its own `touch-action`; this keeps one-finger drags on the map from scrolling the sheet. */
+    touch-action: none;
+    font: inherit;
+
+    &:focus-visible {
+        outline: 2px solid var(--link);
+        outline-offset: -2px;
+    }
+}
+
+.map-frame .leaflet-tile-pane {
+    filter: var(--map-tile-filter);
+}
+
+.map-frame .map-skeleton {
+    position: absolute;
+    inset: 0;
+    z-index: 800;
+    display: block;
+    pointer-events: none;
+}
+
+/* The pin: an inline SVG in a divIcon, drawn from the theme's accent, so no image file is needed. */
+.map-frame .map-pin {
+    background: none;
+    border: none;
+
+    svg {
+        display: block;
+        fill: var(--primary);
+        filter: drop-shadow(0 2px 3px rgb(0 0 0 / calc(50% * var(--mg-shadow-k, 1))));
+        stroke: var(--background);
+        stroke-width: 1.5;
+    }
+
+    circle {
+        fill: var(--primary-foreground);
+        stroke: none;
+    }
+
+    &:focus-visible svg {
+        stroke: var(--primary-foreground);
+        stroke-width: 2.5;
+    }
+}
+
+.map-frame .leaflet-marker-draggable {
+    cursor: grab;
+}
+
+/* Controls and the attribution in the app's own colours, at a contrast that passes on any tile. */
+.map-frame .leaflet-bar {
+    border: 1px solid var(--border);
+    box-shadow: 0 2px 8px rgb(0 0 0 / calc(40% * var(--mg-shadow-k, 1)));
+
+    a,
+    a:hover {
+        width: 2rem;
+        height: 2rem;
+        background-color: var(--surface-raised);
+        border-bottom-color: var(--border);
+        color: var(--foreground);
+        line-height: 2rem;
+
+        &.leaflet-disabled {
+            background-color: var(--surface);
+            color: var(--muted-foreground);
+        }
+
+        &:focus-visible {
+            outline: 2px solid var(--link);
+            outline-offset: -2px;
+        }
+    }
+
+    @media (pointer: coarse) {
+        a,
+        a:hover {
+            width: var(--tap-target);
+            height: var(--tap-target);
+            font-size: 1.5rem;
+            line-height: var(--tap-target);
+        }
+    }
+}
+
+.map-frame .leaflet-control-attribution {
+    padding: 0.125rem 0.375rem;
+    background: color-mix(in srgb, var(--background) 85%, transparent);
+    color: var(--foreground);
+    font-size: 0.6875rem;
+
+    a {
+        color: var(--link);
+        text-decoration: underline;
+    }
+}
+
+/* Covers the map rather than replacing it: the map keeps its size (so it can recover if a tile arrives
+   later) and is `inert` meanwhile, so nothing underneath can be focused or tapped. */
+.map-frame .map-fallback {
+    position: absolute;
+    inset: 0;
+    z-index: 1100;
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+    overflow: auto;
+    text-align: center;
+
+    p {
+        margin: 0;
+    }
+
+    .fallback-pin {
+        width: 1.75rem;
+        height: 1.75rem;
+        color: var(--muted-foreground);
+    }
+
+    .fallback-title {
+        font-size: 0.875rem;
+        font-weight: 600;
+    }
+
+    .fallback-hint {
+        color: var(--muted-foreground);
+        font-size: 0.75rem;
+    }
+
+    .fallback-coords {
+        margin-top: 0.25rem;
+        font-family: var(--font-mono);
+        font-size: 0.8125rem;
+    }
+
+    .fallback-link {
+        display: inline-flex;
+        gap: 0.25rem;
+        align-items: center;
+        min-height: 1.75rem;
+        margin-top: 0.25rem;
+        color: var(--link);
+        font-size: 0.8125rem;
+        font-weight: 600;
+        text-decoration: underline;
+        text-underline-offset: 2px;
+
+        &:focus-visible {
+            outline: 2px solid var(--link);
+            outline-offset: 2px;
+        }
+
+        lucide-icon {
+            width: 0.75rem;
+            height: 0.75rem;
+        }
+
+        @media (pointer: coarse) {
+            min-height: var(--tap-target);
+        }
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .map-frame .leaflet-zoom-anim .leaflet-zoom-animated,
+    .map-frame .leaflet-fade-anim .leaflet-tile,
+    .map-frame .leaflet-fade-anim .leaflet-popup {
+        transition: none;
+    }
+}

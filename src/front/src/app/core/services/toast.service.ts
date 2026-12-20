@@ -1,9 +1,16 @@
 import { Injectable, signal } from '@angular/core';
 
+/** A single button on a toast ("Undo"). The toast is dismissed when it is pressed. */
+export interface ToastAction {
+    label: string;
+    run: () => void;
+}
+
 export interface Toast {
     id: number;
     message: string;
     tone: 'error' | 'info';
+    action?: ToastAction;
 }
 
 const DISMISS_AFTER_MS = 6000;
@@ -28,17 +35,24 @@ export class ToastService {
         this.push(message, 'error');
     }
 
-    info(message: string): void {
-        this.push(message, 'info');
+    info(message: string, action?: ToastAction): void {
+        this.push(message, 'info', action);
     }
 
     dismiss(id: number): void {
         this.toasts.update((list) => list.filter((toast) => toast.id !== id));
     }
 
-    private push(message: string, tone: Toast['tone']): void {
+    /** Run a toast's action once and take the toast away. */
+    act(id: number): void {
+        const toast = this.toasts().find((t) => t.id === id);
+        this.dismiss(id);
+        toast?.action?.run();
+    }
+
+    private push(message: string, tone: Toast['tone'], action?: ToastAction): void {
         const id = this.nextId++;
-        this.toasts.update((list) => [...list, { id, message, tone }]);
+        this.toasts.update((list) => [...list, { id, message, tone, action }]);
         setTimeout(() => this.dismiss(id), DISMISS_AFTER_MS);
     }
 }

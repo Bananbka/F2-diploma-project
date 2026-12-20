@@ -1,11 +1,14 @@
 import { inject, Injectable, signal } from '@angular/core';
+import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 
 import { UserProfile } from '../models/chat.model';
+import { AppearanceStore } from './appearance-store.service';
 import { AuthApiService, RegisterRequest, RewrappedIdentity } from './auth-api.service';
 import { CryptoApiService } from './crypto-api.service';
 import { KeyStoreService, UnlockStageReporter } from './key-store.service';
 import { MessageService } from './message.service';
+import { ProfileApiService } from './profile-api.service';
 import { WebSocketService } from './websocket.service';
 
 /**
@@ -15,6 +18,35 @@ import { WebSocketService } from './websocket.service';
  * honest than minting an RSA pair nothing will ever use.
  */
 const LEGACY_KEY_PLACEHOLDER = 'legacy-rsa-unused-v1';
+
+/**
+ * "A session probably exists in this browser." Not a credential and not trusted for anything: the
+ * httpOnly cookies remain the only authority, and a wrong hint costs one failed probe. Its only job
+ * is to let a signed-out visitor skip `GET /profile/me` and `POST /auth/refresh`, which could only
+ * ever answer 401 and showed in the console as failures.
+ */
+export const SESSION_HINT_KEY = 'mg.session-hint.v1';
+
+function readHint(): boolean {
+    try {
+        return localStorage.getItem(SESSION_HINT_KEY) === '1';
+    } catch {
+        // Storage blocked: probe as before rather than assume there is no session.
+        return true;
+    }
+}
+
+function writeHint(present: boolean): void {
+    try {
+        if (present) {
+            localStorage.setItem(SESSION_HINT_KEY, '1');
+        } else {
+            localStorage.removeItem(SESSION_HINT_KEY);
+        }
+    } catch {
+        // Nothing to do; the hint is an optimisation.
+    }
+}
 
 export interface RegisterInput {
     fullName: string;
@@ -47,6 +79,12 @@ export class SessionService {
     private readonly keyStore = inject(KeyStoreService);
     private readonly messages = inject(MessageService);
     private readonly ws = inject(WebSocketService);
+    private readonly appearance = inject(AppearanceStore);
+    private readonly profileApi = inject(ProfileApiService);
+    private readonly router = inject(Router);
+
+    private socketEndBound = false;
+    private lastSocketRefresh = 0;
 
     readonly user = signal<UserProfile | null>(null);
     /** False until the initial `me()` probe settles, so guards do not redirect on a cold reload. */
@@ -63,11 +101,26 @@ export class SessionService {
     async restore(): Promise<void> {
         try {
             this.user.set(await firstValueFrom(this.authApi.me()));
+            writeHint(true);
         } catch {
             this.user.set(null);
+            writeHint(false);
         } finally {
             this.isRestored.set(true);
         }
+    }
+
+    /**
+     * The app-start probe: `restore`, unless nothing suggests a session exists. A visitor who never
+     * signed in here (or signed out) is a guest without asking the server, so no 401 is provoked.
+     */
+    async bootstrap(): Promise<void> {
+        if (readHint()) {
+            await this.restore();
+            return;
+        }
+        this.user.set(null);
+        this.isRestored.set(true);
     }
 
     async register(input: RegisterInput): Promise<void> {
@@ -82,6 +135,8 @@ export class SessionService {
         };
 
         await firstValueFrom(this.authApi.register(payload));
+        // Registration set the cookies; the verify screen reloads against them.
+        writeHint(true);
     }
 
     /**
@@ -90,6 +145,7 @@ export class SessionService {
      */
     async verifyEmail(email: string, otp: string): Promise<void> {
         this.user.set(await firstValueFrom(this.authApi.verifyEmail(email, otp)));
+        writeHint(true);
     }
 
     async resendVerificationEmail(): Promise<void> {
@@ -98,6 +154,7 @@ export class SessionService {
 
     async login(username: string, password: string): Promise<void> {
         this.user.set(await firstValueFrom(this.authApi.login({ username, password })));
+        writeHint(true);
     }
 
     /**
@@ -119,6 +176,7 @@ export class SessionService {
         if (identities.length === 0) {
             await onStage?.('deriving');
             await this.keyStore.createAndPublishIdentity(user.id, password);
+            this.bindSocketEnd();
             this.ws.connect();
             return 'provisioned';
         }
@@ -128,8 +186,45 @@ export class SessionService {
             return 'wrong-password';
         }
 
+        this.bindSocketEnd();
         this.ws.connect();
         return 'unlocked';
+    }
+
+    /** React to the server ending the socket's session (close code 4401). Bound once. */
+    private bindSocketEnd(): void {
+        if (this.socketEndBound) {
+            return;
+        }
+        this.socketEndBound = true;
+        this.ws.sessionEnded.subscribe(() => void this.onSocketSessionEnded());
+    }
+
+    /**
+     * The same outcomes as an HTTP 401: try one token refresh and reconnect; if that fails, or the
+     * socket is refused again straight after a refresh, the session is over. Never reconnect
+     * blindly, which would loop forever against a revoked session.
+     */
+    private async onSocketSessionEnded(): Promise<void> {
+        const now = Date.now();
+        if (now - this.lastSocketRefresh > 10_000) {
+            this.lastSocketRefresh = now;
+            try {
+                await firstValueFrom(this.authApi.refresh());
+                this.ws.connect();
+                return;
+            } catch {
+                // fall through to ending the session
+            }
+        }
+
+        this.ws.disconnect();
+        await this.keyStore.lock();
+        this.messages.forgetOpened();
+        this.appearance.clear();
+        this.user.set(null);
+        writeHint(false);
+        void this.router.navigate(['/login']);
     }
 
     /** Request a reset OTP. The account is matched on username **and** email together. */
@@ -160,9 +255,11 @@ export class SessionService {
         );
 
         this.ws.disconnect();
-        this.keyStore.lock();
+        await this.keyStore.lock();
         this.messages.forgetOpened();
+        this.appearance.clear();
         this.user.set(null);
+        writeHint(false);
     }
 
     /**
@@ -183,9 +280,13 @@ export class SessionService {
 
         const identities = await firstValueFrom(this.cryptoApi.getOwnIdentities());
         const rewrapped: RewrappedIdentity[] = [];
+        let thisDevice: Awaited<ReturnType<KeyStoreService['rewrapBundleFor']>> | null = null;
 
         for (const published of identities) {
             const bundle = await this.keyStore.rewrapBundleFor(published, oldPassword, newPassword);
+            if (published.device_id === identity.deviceId) {
+                thisDevice = bundle;
+            }
             rewrapped.push({
                 device_id: published.device_id,
                 encrypted_private_bundle: bundle.encryptedPrivateBundle,
@@ -200,6 +301,36 @@ export class SessionService {
                 rewrapped_identities: rewrapped,
             })
         );
+
+        // Only after the server accepted it: until then the old KEK is still the right one.
+        if (thisDevice) {
+            await this.keyStore.completePasswordChange(thisDevice);
+        }
+    }
+
+    /**
+     * Permanently delete the account, then drop every trace of it from this tab.
+     *
+     * Local state is cleared only after the server confirms: a wrong password (401) or a rate limit
+     * (429) leaves the account fully intact and the user still signed in, so tearing the keys down
+     * early would strand a live account. Once it succeeds the unwrapped keys, retained plaintext and
+     * socket go, exactly as on logout, plus the device id — the server keeps the deleted account's
+     * public keys under it.
+     *
+     * `TrustStoreService` is deliberately left alone. It holds public fingerprints of *other* people,
+     * keyed by the (own id, peer id) pair, so it is no part of this account's data; and forgetting a confirmed
+     * number costs the only defence against a later key substitution.
+     */
+    async deleteAccount(password: string): Promise<void> {
+        await firstValueFrom(this.profileApi.deleteAccount(password));
+
+        this.ws.disconnect();
+        await this.keyStore.lock();
+        this.keyStore.forgetDeviceId();
+        this.messages.forgetOpened();
+        this.appearance.clear();
+        this.user.set(null);
+        writeHint(false);
     }
 
     async logout(): Promise<void> {
@@ -210,9 +341,11 @@ export class SessionService {
             // in memory after the user asked to leave is the worse outcome. Retained plaintext goes
             // too — it would otherwise outlive the keys that produced it.
             this.ws.disconnect();
-            this.keyStore.lock();
+            await this.keyStore.lock();
             this.messages.forgetOpened();
+            this.appearance.clear();
             this.user.set(null);
+            writeHint(false);
         }
     }
 }

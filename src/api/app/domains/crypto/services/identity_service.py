@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import AppException
 from app.domains.crypto.models import UserDevice, UserIdentityKey
+from app.domains.users.models import User
 from app.domains.crypto.reference.identity import (
     safety_number,
     user_fingerprint_material,
@@ -157,25 +158,15 @@ async def publish_identity(
     return key
 
 
-async def rotate_prekey(
+async def load_key_for_prekey_rotation(
     db: AsyncSession,
     user_id: uuid.UUID,
     data: PrekeyRotateRequest,
 ) -> UserIdentityKey:
-    """Rotate the medium-term prekey. Does not supersede the identity key or bump the version.
+    """Validate a prekey rotation request and return the device's active key. Writes nothing.
 
-    Does not void *ingested* grants, and gives a grant published just before rotation but not yet
-    ingested exactly one further rotation cycle to still be opened, via the `prev_prekey_private`
-    grace-window key the client carries in the re-sealed bundle. A grant that survives two
-    rotations un-ingested is not guaranteed openable — see crypto-spec-v1.md §2.1.1/§2.1.2. The
-    server never opens the bundle, so none of this is enforced or even visible here; it is purely
-    a client-side property of what it chooses to keep in the re-sealed private bundle it submits.
-
-    This also swaps in the re-sealed private bundle the client submits alongside the new public
-    prekey, atomically with the public-key update. Writing the two separately is exactly the bug
-    that disabled this endpoint the first time: a public prekey rotated with no private half
-    anywhere (or with the bundle still holding the previous one) makes every grant addressed to
-    this device unopenable, because grants are wrapped to the prekey once one is present.
+    Split from `rotate_prekey` so the router can reject bad requests before they consume a
+    rate-limit slot, and can recognise an unchanged prekey as a no-op.
     """
     key = await get_active_key_for_device(db, data.device_id)
 
@@ -187,7 +178,7 @@ async def rotate_prekey(
     # Grants prefer the signed prekey over the identity key as the ECDH recipient, so an unchecked
     # prekey would let anyone able to reach this endpoint swap in a key they hold and receive every
     # subsequent sender key. Checked against the device's *existing* signing key, which this request
-    # cannot change — that is what makes the check meaningful rather than self-certifying.
+    # cannot change - that is what makes the check meaningful rather than self-certifying.
     #
     # Only what is supplied here is verified. Rows written before this check existed hold signatures
     # that were never verifiable, and retroactively rejecting them would lock those devices out.
@@ -204,6 +195,30 @@ async def rotate_prekey(
             "The prekey signature does not verify against this device's identity key.",
         )
 
+    return key
+
+
+def rotate_prekey(
+    key: UserIdentityKey,
+    data: PrekeyRotateRequest,
+) -> UserIdentityKey:
+    """Stage a prekey rotation on an already-validated key. Does NOT commit.
+
+    The caller must commit (or roll back) together with the epoch rotation the new prekey
+    obliges: committing here first would leave the new prekey live with every chat's stored
+    member-set hash still describing the old one, and nothing repairs that.
+
+    Does not supersede the identity key or bump the version. Does not void *ingested* grants,
+    and gives a grant published just before rotation but not yet ingested exactly one further
+    rotation cycle to still be opened, via the `prev_prekey_private` grace-window key the client
+    carries in the re-sealed bundle. A grant that survives two rotations un-ingested is not
+    guaranteed openable - see crypto-spec-v1.md 2.1.1/2.1.2. The server never opens the bundle,
+    so none of this is enforced or visible here.
+
+    The re-sealed private bundle is swapped in together with the public prekey: a public prekey
+    rotated with no matching private half makes every grant addressed to this device unopenable,
+    because grants are wrapped to the prekey once one is present.
+    """
     key.signed_prekey_public = data.signed_prekey_public
     key.signed_prekey_signature = data.signed_prekey_signature
     key.signed_prekey_created_at = datetime.now(timezone.utc)
@@ -213,9 +228,6 @@ async def rotate_prekey(
     # is rotated but the stored bundle does not yet match it.
     key.encrypted_private_bundle = data.encrypted_private_bundle
     key.kdf_params = data.kdf_params
-
-    await db.commit()
-    await db.refresh(key)
     return key
 
 
@@ -252,6 +264,38 @@ async def get_active_keys_for_users(
         )
     )
     return list((await db.execute(stmt)).scalars().all())
+
+
+async def get_keys_for_verification(
+    db: AsyncSession,
+    user_ids: list[uuid.UUID],
+) -> list[UserIdentityKey]:
+    """Active keys, plus the retained keys of deleted accounts.
+
+    A client that has not yet cached a sender's chain must fetch that sender's identity key to
+    verify the distribution that vouches for the chain. For a deleted account the key is no longer
+    active, so the plain active-keys query returned nothing and the client, correctly failing
+    closed, refused to open a message that was perfectly valid. Deleted accounts therefore
+    contribute their newest key per device, flagged `is_active=False` in the response.
+
+    This is for verification and display only. Wrapping goes through the roster, which never
+    contains an inactive device.
+    """
+    keys = await get_active_keys_for_users(db, user_ids)
+    if not user_ids:
+        return keys
+
+    deleted_ids = select(User.id).where(User.id.in_(user_ids), User.deleted_at.is_not(None))
+    retained = (
+        await db.execute(
+            select(UserIdentityKey)
+            .where(UserIdentityKey.user_id.in_(deleted_ids))
+            .distinct(UserIdentityKey.device_id)
+            .order_by(UserIdentityKey.device_id, UserIdentityKey.version.desc())
+        )
+    ).scalars().all()
+
+    return keys + list(retained)
 
 
 async def get_active_signing_keys(

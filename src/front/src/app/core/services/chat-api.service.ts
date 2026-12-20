@@ -30,6 +30,11 @@ export class ChatApiService {
         return this.configService.apiUrl + 'messages/';
     }
 
+    /** `POST /messages` — no trailing slash, so it never costs a redirect. */
+    private get messagesCollectionUrl(): string {
+        return this.configService.apiUrl + 'messages';
+    }
+
     /**
      * The token-scoped invite-link endpoints (`preview`/`join`/`revoke`) are not addressed by chat
      * id at all — see `invite_link_routes.py`'s `router`, kept deliberately separate from the
@@ -113,21 +118,38 @@ export class ChatApiService {
             .pipe(map((r) => r.data));
     }
 
+    /**
+     * A window of history around one message: newest first, always containing it, with up to
+     * `limit / 2` newer messages and the rest older. 404 `MESSAGE_NOT_FOUND` when it is gone.
+     */
+    getMessagesAround(chatId: string, messageId: string, limit = 50): Observable<MessageResponse[]> {
+        return this.http
+            .get<SuccessResponse<MessageResponse[]>>(`${this.chatsUrl}${chatId}/messages/around/${messageId}`, {
+                params: new HttpParams().set('limit', limit),
+            })
+            .pipe(map((r) => r.data));
+    }
+
     /** Send a sealed message into an encrypted chat. */
     sendEnvelope(
         chatId: string,
         envelope: MessageEnvelope,
         replyTo?: string,
         attachments?: MessageAttachment[],
-        forwardedFrom?: ForwardOrigin
+        forwardedFrom?: ForwardOrigin,
+        clientMessageId?: string,
+        control?: { pollMessageId: string }
     ): Observable<MessageResponse> {
         return this.http
-            .post<SuccessResponse<MessageResponse>>(this.messagesUrl, {
+            .post<SuccessResponse<MessageResponse>>(this.messagesCollectionUrl, {
                 chat_id: chatId,
+                client_message_id: clientMessageId,
                 envelope,
                 reply_to_message_id: replyTo ?? null,
                 attachments: attachments?.length ? attachments : null,
                 forwarded_from: forwardedFrom ?? null,
+                // Present only for a vote/close, so ordinary sends keep their exact body.
+                ...(control ? { is_control: true, poll_message_id: control.pollMessageId } : {}),
             })
             .pipe(map((r) => r.data));
     }
@@ -158,10 +180,31 @@ export class ChatApiService {
         return `${this.configService.apiUrl}files/attachments/batch`;
     }
 
-    /** Send a signed broadcast post. Channels are authenticated but not confidential. */
-    sendChannelPost(chatId: string, post: ChannelPostPayload): Observable<MessageResponse> {
+    /**
+     * Control messages (votes, closes) of one poll, newest first. The server returns them sealed;
+     * the client decrypts and tallies. `before` is the oldest id already loaded.
+     */
+    getPollVotes(chatId: string, pollMessageId: string, limit = 100, before?: string): Observable<MessageResponse[]> {
+        let params = new HttpParams().set('limit', limit);
+        if (before) {
+            params = params.set('before', before);
+        }
+
         return this.http
-            .post<SuccessResponse<MessageResponse>>(this.messagesUrl, { chat_id: chatId, channel_post: post })
+            .get<SuccessResponse<MessageResponse[]>>(`${this.messagesUrl}${chatId}/polls/${pollMessageId}/votes`, {
+                params,
+            })
+            .pipe(map((r) => r.data));
+    }
+
+    /** Send a signed broadcast post. Channels are authenticated but not confidential. */
+    sendChannelPost(chatId: string, post: ChannelPostPayload, clientMessageId?: string): Observable<MessageResponse> {
+        return this.http
+            .post<SuccessResponse<MessageResponse>>(this.messagesCollectionUrl, {
+                chat_id: chatId,
+                client_message_id: clientMessageId,
+                channel_post: post,
+            })
             .pipe(map((r) => r.data));
     }
 
@@ -231,6 +274,16 @@ export class ChatApiService {
             .pipe(map((r) => r.data));
     }
 
+    /**
+     * Exact match on a username or a `+` phone number. A POST so that the number stays out of URLs
+     * and therefore out of access logs. 404 `USER_NOT_FOUND` when nobody matches.
+     */
+    lookupUser(query: string): Observable<UserSearchResult> {
+        return this.http
+            .post<SuccessResponse<UserSearchResult>>(`${this.configService.apiUrl}users/lookup`, { query })
+            .pipe(map((r) => r.data));
+    }
+
     searchUsers(query: string, limit = 10): Observable<UserSearchResult[]> {
         return this.http
             .get<SuccessResponse<UserSearchResult[]>>(`${this.configService.apiUrl}users/search`, {
@@ -287,6 +340,61 @@ export class ChatApiService {
             .patch<SuccessResponse<{ chat_id: string; muted_until: string | null }>>(`${this.chatsUrl}${chatId}/mute`, {
                 muted_until: mutedUntil,
             })
+            .pipe(map((r) => r.data));
+    }
+
+    /** Pin or unpin in the caller's own list. 409 `PINNED_CHAT_LIMIT` at five. Idempotent. */
+    pinChat(
+        chatId: string,
+        pinned: boolean
+    ): Observable<{ chat_id: string; pinned_at: string | null; pin_position?: number | null }> {
+        return this.http
+            .patch<SuccessResponse<{ chat_id: string; pinned_at: string | null; pin_position?: number | null }>>(
+                `${this.chatsUrl}${chatId}/pin`,
+                { pinned }
+            )
+            .pipe(map((r) => r.data));
+    }
+
+    /** Replace the whole pinned order, first id on top. 409 `PINNED_ORDER_MISMATCH` means a stale view. */
+    setPinnedOrder(chatIds: string[]): Observable<{ chat_ids: string[] }> {
+        return this.http
+            .put<SuccessResponse<{ chat_ids: string[] }>>(`${this.chatsUrl}pinned-order`, { chat_ids: chatIds })
+            .pipe(map((r) => r.data));
+    }
+
+    /** Archive in the caller's own list. Idempotent; the chat keeps its pin, read position and unread count. */
+    archiveChat(chatId: string): Observable<{ chat_id: string; is_archived: boolean }> {
+        return this.http
+            .post<SuccessResponse<{ chat_id: string; is_archived: boolean }>>(`${this.chatsUrl}${chatId}/archive`, {})
+            .pipe(map((r) => r.data));
+    }
+
+    unarchiveChat(chatId: string): Observable<{ chat_id: string; is_archived: boolean }> {
+        return this.http
+            .delete<SuccessResponse<{ chat_id: string; is_archived: boolean }>>(`${this.chatsUrl}${chatId}/archive`)
+            .pipe(map((r) => r.data));
+    }
+
+    /** Set or clear the manual "unread" flag. Does not move any read position. */
+    markChatUnread(chatId: string, marked: boolean): Observable<{ chat_id: string; marked_unread: boolean }> {
+        return this.http
+            .patch<SuccessResponse<{ chat_id: string; marked_unread: boolean }>>(`${this.chatsUrl}${chatId}/unread`, {
+                marked,
+            })
+            .pipe(map((r) => r.data));
+    }
+
+    /**
+     * Clear the history for the caller only: the server records a floor at the newest message, and
+     * every other member keeps the whole conversation.
+     */
+    clearHistory(chatId: string): Observable<{ chat_id: string; history_start_message_id: string | null }> {
+        return this.http
+            .post<SuccessResponse<{ chat_id: string; history_start_message_id: string | null }>>(
+                `${this.chatsUrl}${chatId}/clear-history`,
+                {}
+            )
             .pipe(map((r) => r.data));
     }
 

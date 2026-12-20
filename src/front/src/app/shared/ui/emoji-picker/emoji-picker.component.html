@@ -1,35 +1,162 @@
-<div
-    class="picker"
-    role="dialog"
-    aria-label="Choose an emoji"
->
+@if (embedded()) {
     <div
-        class="tabs"
-        role="tablist"
+        class="picker"
+        role="group"
+        aria-label="Choose an emoji"
     >
-        @for (category of categories; track category.label; let i = $index) {
+        <div class="search">
+            <lucide-icon [img]="searchIcon" />
+            <input
+                type="search"
+                placeholder="Search emoji"
+                aria-label="Search emoji"
+                [value]="query()"
+                (input)="query.set($any($event.target).value)"
+            />
             <button
                 type="button"
-                role="tab"
-                class="tab"
-                [class.is-active]="activeCategory() === i"
-                [attr.aria-selected]="activeCategory() === i"
-                [title]="category.label"
-                (click)="selectCategory(i)"
-                [innerHTML]="category.emoji[0] | twemoji"
+                class="tone"
+                [attr.aria-label]="'Skin tone: ' + toneLabel() + '. Click to change.'"
+                [title]="'Skin tone: ' + toneLabel()"
+                (click)="cycleTone()"
+                [innerHTML]="toneSample() | twemoji"
             ></button>
-        }
-    </div>
+        </div>
 
-    <div class="grid">
-        @for (emoji of categories[activeCategory()].emoji; track emoji) {
-            <button
-                type="button"
-                class="emoji"
-                [attr.aria-label]="emoji"
-                (click)="choose(emoji)"
-                [innerHTML]="emoji | twemoji"
-            ></button>
-        }
+        <div
+            class="scroll"
+            (scroll)="onScroll()"
+        >
+            @if (results(); as found) {
+                @if (found.length === 0) {
+                    <p class="muted">No emoji match.</p>
+                } @else {
+                    <div class="grid">
+                        @for (emoji of found; track emoji) {
+                            <button
+                                type="button"
+                                class="emoji"
+                                [attr.aria-label]="names[emoji] ?? emoji"
+                                [title]="names[emoji] ?? emoji"
+                                (click)="choose(shown(emoji))"
+                                [innerHTML]="shown(emoji) | twemoji"
+                            ></button>
+                        }
+                    </div>
+                }
+            } @else {
+                @if (recents().length > 0) {
+                    <section data-section="recent">
+                        <h3 class="section-title">Recently used</h3>
+                        <div class="grid">
+                            @for (emoji of recents(); track emoji) {
+                                <button
+                                    type="button"
+                                    class="emoji is-recent"
+                                    [appContextMenu]="recentMenu(emoji)"
+                                    [attr.aria-label]="emoji"
+                                    (click)="choose(emoji)"
+                                    [innerHTML]="emoji | twemoji"
+                                ></button>
+                            }
+                        </div>
+                    </section>
+                }
+                @for (category of categories; track category.label; let i = $index) {
+                    <section [attr.data-section]="i">
+                        <h3 class="section-title">{{ category.label }}</h3>
+                        @if (loaded().has(i)) {
+                            <div class="grid">
+                                @for (emoji of category.emoji; track emoji) {
+                                    <button
+                                        type="button"
+                                        class="emoji"
+                                        [attr.aria-label]="names[emoji] ?? emoji"
+                                        [title]="names[emoji] ?? emoji"
+                                        (click)="choose(shown(emoji))"
+                                        [innerHTML]="shown(emoji) | twemoji"
+                                    ></button>
+                                }
+                            </div>
+                        } @else {
+                            <div
+                                class="grid-placeholder"
+                                [style.height.px]="placeholderHeight(i)"
+                            ></div>
+                        }
+                    </section>
+                }
+            }
+        </div>
+
+        <div
+            class="bar"
+            role="toolbar"
+            aria-label="Emoji categories"
+        >
+            @if (recents().length > 0) {
+                <button
+                    type="button"
+                    class="bar-item"
+                    [class.is-active]="activeSection() === 'recent' && !query()"
+                    title="Recently used"
+                    aria-label="Recently used"
+                    (click)="jumpTo('recent')"
+                >
+                    <lucide-icon [img]="recentIcon" />
+                </button>
+            }
+            @for (category of categories; track category.label; let i = $index) {
+                <button
+                    type="button"
+                    class="bar-item"
+                    [class.is-active]="activeSection() === '' + i && !query()"
+                    [title]="category.label"
+                    [attr.aria-label]="category.label"
+                    (click)="jumpTo('' + i)"
+                >
+                    <lucide-icon [img]="categoryIcons[i]" />
+                </button>
+            }
+        </div>
     </div>
-</div>
+} @else {
+    <div
+        class="picker"
+        role="dialog"
+        aria-label="Choose an emoji"
+    >
+        <div
+            class="tabs"
+            role="tablist"
+        >
+            @for (category of categories; track category.label; let i = $index) {
+                <button
+                    type="button"
+                    role="tab"
+                    class="tab"
+                    [class.is-active]="activeCategory() === i"
+                    [attr.aria-selected]="activeCategory() === i"
+                    [title]="category.label"
+                    [attr.aria-label]="category.label"
+                    (click)="selectCategory(i)"
+                >
+                    <lucide-icon [img]="categoryIcons[i]" />
+                </button>
+            }
+        </div>
+
+        <div class="grid">
+            @for (emoji of categories[activeCategory()].emoji; track emoji) {
+                <button
+                    type="button"
+                    class="emoji"
+                    [attr.aria-label]="names[emoji] ?? emoji"
+                    [title]="names[emoji] ?? emoji"
+                    (click)="choose(emoji)"
+                    [innerHTML]="emoji | twemoji"
+                ></button>
+            }
+        </div>
+    </div>
+}

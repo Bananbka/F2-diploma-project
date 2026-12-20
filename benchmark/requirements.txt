@@ -1,0 +1,16 @@
+# Load generator + report. Host side only (Python 3.12+); the seeder runs inside the bench API
+# container with the API's own requirements.
+locust==2.48.0
+gevent==26.9.0
+geventhttpclient==2.6.2
+requests==2.34.2
+websocket-client==1.9.2
+# Same versions as src/api/requirements.txt, for the imported reference crypto.
+cryptography==50.0.0
+argon2-cffi==25.1.0
+# Report
+matplotlib==3.11.2
+numpy==2.5.5
+Jinja2==3.1.6
+# Offline tests
+pytest==9.2.0

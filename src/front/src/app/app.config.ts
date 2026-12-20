@@ -26,7 +26,7 @@ export const appConfig: ApplicationConfig = {
             const config = inject(ConfigService);
             const session = inject(SessionService);
 
-            return config.load().then(() => session.restore());
+            return config.load().then(() => session.bootstrap());
         }),
     ],
 };

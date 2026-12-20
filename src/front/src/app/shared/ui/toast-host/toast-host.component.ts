@@ -18,6 +18,15 @@ import { ToastService } from '../../../core/services/toast.service';
                     [attr.role]="toast.tone === 'error' ? 'alert' : 'status'"
                 >
                     <span>{{ toast.message }}</span>
+                    @if (toast.action; as action) {
+                        <button
+                            type="button"
+                            class="action"
+                            (click)="act(toast.id)"
+                        >
+                            {{ action.label }}
+                        </button>
+                    }
                     <button
                         type="button"
                         aria-label="Dismiss"
@@ -49,7 +58,7 @@ import { ToastService } from '../../../core/services/toast.service';
             background: var(--surface);
             border: 1px solid var(--border);
             border-radius: var(--radius-lg);
-            box-shadow: 0 16px 40px rgb(0 0 0 / 45%);
+            box-shadow: 0 16px 40px rgb(0 0 0 / calc(45% * var(--mg-shadow-k, 1)));
             color: var(--foreground);
             font-size: 0.8125rem;
             line-height: 1.5;
@@ -73,6 +82,17 @@ import { ToastService } from '../../../core/services/toast.service';
                 }
             }
 
+            button.action {
+                padding: 0 0.25rem;
+                color: var(--primary);
+                font-weight: 600;
+                opacity: 1;
+
+                &:hover {
+                    text-decoration: underline;
+                }
+            }
+
             lucide-icon {
                 width: 0.875rem;
                 height: 0.875rem;
@@ -89,5 +109,9 @@ export class ToastHostComponent {
 
     dismiss(id: number): void {
         this.toastService.dismiss(id);
+    }
+
+    act(id: number): void {
+        this.toastService.act(id);
     }
 }

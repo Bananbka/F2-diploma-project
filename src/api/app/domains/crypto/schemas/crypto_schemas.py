@@ -3,7 +3,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.domains.crypto.reference.primitives import b64u_decode
+from app.domains.crypto.reference.primitives import b64u_decode, b64u_encode
 
 RAW_KEY_BYTES = 32
 SIGNATURE_BYTES = 64
@@ -28,6 +28,12 @@ def _b64u_of_length(value: str, expected: int, label: str) -> str:
 
     if len(raw) != expected:
         raise ValueError(f"{label} must decode to {expected} bytes, got {len(raw)}")
+
+    # Stored in fixed-width columns (43 / 86 chars) guarded by CHECK constraints, so only the
+    # canonical unpadded spelling is accepted: padded or non-canonical encodings of the same
+    # bytes would otherwise reach the database and fail there with a 500.
+    if b64u_encode(raw) != value:
+        raise ValueError(f"{label} must be canonical unpadded base64url")
 
     return value
 
@@ -64,6 +70,7 @@ class IdentityPublishRequest(BaseModel):
     cannot validate the private bundle — that is opaque by design — but rejecting malformed
     public keys at the door prevents a whole class of permanently-broken accounts.
     """
+    model_config = ConfigDict(extra="forbid")
 
     device_id: uuid.UUID
     display_name: str = Field("default", max_length=100)
@@ -120,6 +127,7 @@ class PrekeyRotateRequest(BaseModel):
     the old (or no) `prekey_private` — exactly the state that made every grant addressed to this
     device unopenable the first time this shipped.
     """
+    model_config = ConfigDict(extra="forbid")
 
     device_id: uuid.UUID
     signed_prekey_public: str
@@ -150,6 +158,7 @@ class RewrappedIdentity(BaseModel):
     This is what makes "change password" non-destructive: only the wrapping changes, so every
     message and key grant the user could read before, they can still read.
     """
+    model_config = ConfigDict(extra="forbid")
 
     device_id: uuid.UUID
     encrypted_private_bundle: str = Field(..., max_length=ENCRYPTED_BUNDLE_MAX_LENGTH)
@@ -175,6 +184,9 @@ class PublicKeyResponse(BaseModel):
     identity_key_signature: str
     signed_prekey_public: str | None = None
     signed_prekey_signature: str | None = None
+    # False for the retained keys of a deleted account, returned so old messages stay verifiable.
+    # Never wrap anything to a key with is_active=false.
+    is_active: bool = True
 
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 
@@ -196,6 +208,8 @@ class OwnIdentityResponse(PublicKeyResponse):
 
 
 class UserKeysRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     user_ids: list[uuid.UUID] = Field(..., min_length=1, max_length=512)
 
 

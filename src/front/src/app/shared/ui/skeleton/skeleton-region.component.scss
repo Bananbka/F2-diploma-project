@@ -1,0 +1,14 @@
+:host {
+    display: block;
+    animation: skeleton-region-in 0.2s ease-out var(--skeleton-delay, 150ms) both;
+}
+
+@keyframes skeleton-region-in {
+    from {
+        opacity: 0;
+    }
+
+    to {
+        opacity: 1;
+    }
+}

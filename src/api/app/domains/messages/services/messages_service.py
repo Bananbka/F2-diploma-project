@@ -1,8 +1,11 @@
+import hashlib
+import json
 import uuid
 from datetime import datetime, timezone
 
 from bson import ObjectId
 from bson.errors import InvalidId
+from pymongo.errors import DuplicateKeyError
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,15 +23,34 @@ from app.domains.messages.schemas.messages_schemas import (
     ContentFormat,
     MessageCreateRequest,
     MessageDocument,
+    MessageEnvelope,
     MessageResponse,
     MessageUpdateRequest,
 )
 from app.domains.stickers.models import Sticker, StickerPack, StickerPackSubscription
+from app.domains.users.models import User
 from app.infrastructure.minio import minio_manager
 
 # Many messengers cap simultaneous pins (Telegram allows unlimited but most others bound it); a
 # small cap keeps the pinned list actually skimmable and bounds the size of the listing query.
 MAX_PINNED_MESSAGES_PER_CHAT = 5
+
+# Reactions live inline on the message document, so their number has to be bounded or the document
+# itself is the thing that grows: without a cap, one member could add reactions until the document
+# reached MongoDB's 16 MB limit, after which every `update_one` on it — edits, pins, read state,
+# anyone else's reaction — fails for the whole chat. Two caps, because either alone leaves a hole:
+# per user (so the array is at most members x MAX_REACTIONS_PER_USER entries) and distinct emoji
+# per message (so the rendered row of chips, and the set a client has to draw, stays small no
+# matter how many members coordinate).
+MAX_REACTIONS_PER_USER = 3
+MAX_DISTINCT_REACTIONS_PER_MESSAGE = 20
+
+# Poll control messages. A real vote is well under 1 KB sealed; the cap only has to stop the
+# envelope's 256 KB ceiling being used as free storage through a flag the server cannot look behind.
+CONTROL_MAX_CT_CHARS = 4096
+# Per (chat, poll, sender). Votes replace each other and a close is one message, so this is generous.
+# The count-then-insert is not atomic; a concurrent burst can overshoot by a few, which is fine.
+CONTROL_MAX_PER_POLL_PER_SENDER = 50
 
 
 async def is_user_in_chat(
@@ -60,9 +82,9 @@ async def is_user_in_all_chats(
     return cp == len(chat_ids)
 
 
-async def get_chat_or_403(
+async def get_chat_and_participant_or_403(
     db: AsyncSession, chat_id: uuid.UUID, user_id: uuid.UUID
-) -> Chat:
+) -> tuple[Chat, ChatParticipant]:
     stmt = (
         select(ChatParticipant, Chat)
         .join(Chat, Chat.id == ChatParticipant.chat_id)
@@ -74,8 +96,37 @@ async def get_chat_or_403(
     if not row:
         raise AppException(403, "FORBIDDEN", "You are not a participant of this chat.")
 
-    _, chat = row.ChatParticipant, row.Chat
+    return row.Chat, row.ChatParticipant
+
+
+async def get_chat_or_403(
+    db: AsyncSession, chat_id: uuid.UUID, user_id: uuid.UUID
+) -> Chat:
+    chat, _ = await get_chat_and_participant_or_403(db, chat_id, user_id)
     return chat
+
+
+async def ensure_peer_not_deleted(db: AsyncSession, chat: Chat, user_id: uuid.UUID) -> None:
+    """Refuse writes into a private chat whose other party deleted their account.
+
+    The history stays readable. Only new content is refused: the peer has no devices left, so
+    nothing sealed for them could ever be opened.
+    """
+    if chat.chat_type is not ChatType.PRIVATE:
+        return
+
+    peer_deleted = await db.scalar(
+        select(User.deleted_at.is_not(None))
+        .join(ChatParticipant, ChatParticipant.user_id == User.id)
+        .where(ChatParticipant.chat_id == chat.id, ChatParticipant.user_id != user_id)
+        .limit(1)
+    )
+    if peer_deleted:
+        raise AppException(
+            409,
+            "PEER_DELETED",
+            "The other person deleted their account. This conversation is now read-only.",
+        )
 
 
 def objectify_id(id_: str) -> ObjectId:
@@ -118,6 +169,12 @@ async def get_message_for_participant(
     msg = await get_message_by_id(collection, obj_id)
 
     chat = await get_chat_or_403(db, msg["chat_id"], user_id)
+    if msg.get("is_control"):
+        raise AppException(
+            409,
+            "CONTROL_MESSAGE_NOT_ALLOWED",
+            "Poll control messages cannot be reacted to or pinned.",
+        )
     return msg, chat
 
 
@@ -161,6 +218,29 @@ def resolve_content_format(doc: dict, chat: Chat) -> ContentFormat:
         if chat.chat_type == ChatType.PRIVATE
         else ContentFormat.LEGACY_PLAINTEXT
     )
+
+
+def _require_encrypted_chat(is_encrypted_chat: bool, envelope: MessageEnvelope | None) -> None:
+    """Refuse any private/group write that is not a sealed envelope in an encrypted chat.
+
+    Checked before the chat's crypto state on purpose: plaintext is refused as ENVELOPE_REQUIRED
+    whether or not encryption has been enabled yet, so "this chat has no settings" can never be
+    read as "this chat accepts plaintext". An envelope for a chat with no epoch cannot be verified
+    against anything, so it is refused too, telling the client to enable encryption first.
+    """
+    if envelope is None:
+        raise AppException(
+            400,
+            "ENVELOPE_REQUIRED",
+            "Messages must be end-to-end encrypted; send an envelope rather than plaintext.",
+        )
+    if not is_encrypted_chat:
+        raise AppException(
+            409,
+            "CRYPTO_NOT_ENABLED",
+            "Encryption has not been enabled for this chat yet; "
+            "call POST /crypto/chats/{id}/enable before sending.",
+        )
 
 
 async def _validate_envelope(db, chat, user_id, settings, envelope) -> None:
@@ -414,13 +494,164 @@ async def _authorize_attachments(
             )
 
 
+async def _validate_control_target(
+    collection,
+    chat: Chat,
+    user_id: uuid.UUID,
+    message_in: MessageCreateRequest,
+    is_encrypted_chat: bool,
+) -> None:
+    """Gate a control message on where it may live, how big it is and what it may point at.
+
+    Error codes: `CONTROL_MESSAGE_NOT_ALLOWED` is 422 here (this chat or this shape can never carry
+    a control message) and 409 where an operation is attempted on an existing one (react, pin,
+    delete). `CONTROL_MESSAGE_TOO_LARGE` is 422; `CONTROL_MESSAGE_LIMIT` is 409.
+
+    Called after `get_chat_or_403`, so the caller is already known to be a member of `chat`. A poll
+    id that does not exist and one that belongs to another chat answer identically (404), so the
+    response never confirms that a message exists in a chat the caller is not in.
+    """
+    if chat.chat_type == ChatType.CHANNEL or not is_encrypted_chat:
+        raise AppException(
+            422,
+            "CONTROL_MESSAGE_NOT_ALLOWED",
+            "Poll control messages are only allowed in end-to-end encrypted private and group chats.",
+        )
+
+    if message_in.envelope is not None and len(message_in.envelope.ct) > CONTROL_MAX_CT_CHARS:
+        raise AppException(
+            422,
+            "CONTROL_MESSAGE_TOO_LARGE",
+            f"A poll control message may not exceed {CONTROL_MAX_CT_CHARS} characters of ciphertext.",
+        )
+
+    poll_message_id = message_in.poll_message_id
+    target = await collection.find_one({"_id": objectify_id(poll_message_id)})
+    if target is None or target.get("chat_id") != chat.id:
+        raise AppException(404, "POLL_NOT_FOUND", "That poll does not exist in this chat.")
+
+    if target.get("is_control"):
+        raise AppException(
+            422,
+            "POLL_TARGET_IS_CONTROL",
+            "A control message cannot refer to another control message.",
+        )
+
+    sent = await collection.count_documents(
+        {
+            "chat_id": chat.id,
+            "is_control": True,
+            "poll_message_id": poll_message_id,
+            "sender_id": user_id,
+        }
+    )
+    if sent >= CONTROL_MAX_PER_POLL_PER_SENDER:
+        raise AppException(
+            409,
+            "CONTROL_MESSAGE_LIMIT",
+            f"You have already sent {CONTROL_MAX_PER_POLL_PER_SENDER} votes for this poll.",
+        )
+
+
+async def _find_by_client_message_id(
+    collection, chat_id: uuid.UUID, sender_id: uuid.UUID, client_message_id: uuid.UUID
+) -> dict | None:
+    return await collection.find_one(
+        {
+            "chat_id": chat_id,
+            "sender_id": sender_id,
+            "client_message_id": client_message_id,
+        }
+    )
+
+
+def _request_fingerprint(message_in: MessageCreateRequest) -> str:
+    """Digest of the request fields that must not change between retries of one send.
+
+    Deliberately excludes the ciphertext: a manual retry legitimately re-seals the message under a
+    fresh chain index, so the envelope bytes differ even though it is the same send. What is
+    compared instead is the shape of the request, which catches an id being reused for a
+    genuinely different message.
+    """
+    if message_in.envelope is not None:
+        kind = "envelope"
+    elif message_in.channel_post is not None:
+        kind = "channel_post"
+    else:
+        kind = "plain"
+
+    forwarded = (
+        message_in.forwarded_from.model_dump(mode="json")
+        if message_in.forwarded_from is not None
+        else None
+    )
+    canonical = {
+        "kind": kind,
+        "reply_to_message_id": message_in.reply_to_message_id,
+        "attachments": sorted(a.url for a in message_in.attachments or []),
+        "forwarded_from": forwarded,
+    }
+    if message_in.is_control:
+        # Added only for control messages so fingerprints stored before polls still compare equal.
+        canonical["is_control"] = True
+        canonical["poll_message_id"] = message_in.poll_message_id
+    return hashlib.sha256(
+        json.dumps(canonical, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+
+async def _replay(
+    db: AsyncSession, existing: dict, chat: Chat, message_in: MessageCreateRequest
+) -> tuple[MessageResponse, bool]:
+    stored = existing.get("request_fingerprint")
+    if stored is not None and stored != _request_fingerprint(message_in):
+        raise AppException(
+            409,
+            "IDEMPOTENCY_KEY_REUSED",
+            "This client_message_id was already used for a different message.",
+        )
+
+    # Touched again so a crash between the original insert and its commit or broadcast cannot
+    # leave the chat unmoved; the route re-broadcasts too, and clients dedup by message id.
+    if not existing.get("is_control"):
+        await chat_services.touch_chat(db, message_in.chat_id)
+    await db.commit()
+
+    return _to_response(existing, chat), False
+
+
+def _to_response(doc: dict, chat: Chat) -> MessageResponse:
+    doc = dict(doc)
+    doc["_id"] = str(doc["_id"])
+    doc["content_format"] = resolve_content_format(doc, chat)
+    return MessageResponse(**doc)
+
+
 async def send_message(
     db: AsyncSession,
     mongo_db: AsyncIOMotorDatabase,
     user_id: uuid.UUID,
     message_in: MessageCreateRequest,
-) -> MessageResponse:
+) -> tuple[MessageResponse, bool]:
+    """Store a message. Returns `(message, created)`; `created` is False for an idempotent replay.
+
+    A replay is answered straight after the membership check and before any envelope or epoch
+    validation: it stores nothing new, and the original already passed validation when it was
+    stored (a replay after a rotation would otherwise fail as stale for a message that was
+    delivered). A replay with a different request shape is refused with IDEMPOTENCY_KEY_REUSED.
+    """
     chat = await get_chat_or_403(db, message_in.chat_id, user_id)
+
+    collection = mongo_db["messages"]
+
+    if message_in.client_message_id is not None:
+        existing = await _find_by_client_message_id(
+            collection, message_in.chat_id, user_id, message_in.client_message_id
+        )
+        if existing is not None:
+            return await _replay(db, existing, chat, message_in)
+
+    await ensure_peer_not_deleted(db, chat, user_id)
 
     await _authorize_attachments(db, mongo_db, user_id, message_in.attachments)
 
@@ -429,22 +660,24 @@ async def send_message(
         settings is not None and settings.crypto_mode is CryptoMode.SENDER_KEYS_V1
     )
 
+    if message_in.is_control:
+        await _validate_control_target(
+            collection, chat, user_id, message_in, is_encrypted_chat
+        )
+
+    # The server never writes a LEGACY_* document. Private and group chats accept only a sealed
+    # envelope, and only once the chat has crypto settings — a chat nobody has enabled encryption
+    # for is not a plaintext chat, it is a chat that cannot be written to yet. Without this, a
+    # modified client could post readable content into a fresh chat before the honest client's
+    # first-open `POST /crypto/chats/{id}/enable`, and a group whose owner never enabled encryption
+    # stayed readable to the server forever. Legacy history remains readable; nothing adds to it.
     if chat.chat_type == ChatType.CHANNEL:
         await _validate_channel_post(db, chat, user_id, message_in.channel_post)
         content_format = ContentFormat.CHANNEL_SIGNED_V1
-    elif is_encrypted_chat:
+    else:
+        _require_encrypted_chat(is_encrypted_chat, message_in.envelope)
         await _validate_envelope(db, chat, user_id, settings, message_in.envelope)
         content_format = ContentFormat.SENDER_KEYS_V1
-    elif message_in.envelope is not None:
-        raise AppException(
-            400,
-            "ENVELOPE_NOT_ALLOWED",
-            "This chat is not end-to-end encrypted; an envelope cannot be verified here.",
-        )
-    elif chat.chat_type == ChatType.PRIVATE:
-        content_format = ContentFormat.LEGACY_RSA
-    else:
-        content_format = ContentFormat.LEGACY_PLAINTEXT
 
     new_message = MessageDocument(
         **message_in.model_dump(),
@@ -459,16 +692,33 @@ async def send_message(
     message_dict["sender_id"] = new_message.sender_id
     message_dict["created_at"] = new_message.created_at
 
-    collection = mongo_db["messages"]
-    res = await collection.insert_one(dict(message_dict))
+    # Stored as a native BSON UUID (never a string) so the partial unique index can see it.
+    if new_message.client_message_id is None:
+        message_dict.pop("client_message_id", None)
+    else:
+        message_dict["client_message_id"] = new_message.client_message_id
+        message_dict["request_fingerprint"] = _request_fingerprint(message_in)
+
+    try:
+        res = await collection.insert_one(dict(message_dict))
+    except DuplicateKeyError:
+        # Lost a race against a concurrent send of the same client_message_id.
+        existing = await _find_by_client_message_id(
+            collection, message_in.chat_id, user_id, message_in.client_message_id
+        )
+        if existing is None:
+            raise
+        return await _replay(db, existing, chat, message_in)
 
     # Move the chat to the top of the sender's and every recipient's list. `get_user_chats` has
-    # always ordered by this column and nothing ever wrote to it.
-    await chat_services.touch_chat(db, message_in.chat_id)
+    # always ordered by this column and nothing ever wrote to it. A control message (a poll vote)
+    # is not conversation activity, so it must not reorder the list.
+    if not message_in.is_control:
+        await chat_services.touch_chat(db, message_in.chat_id)
     await db.commit()
 
     message_dict["_id"] = str(res.inserted_id)
-    return MessageResponse(**message_dict)
+    return MessageResponse(**message_dict), True
 
 
 async def get_chat_messages(
@@ -479,10 +729,11 @@ async def get_chat_messages(
     limit: int = 50,
     before_id: str | None = None,
 ) -> list[MessageResponse]:
-    chat = await get_chat_or_403(db, chat_id, user_id)
+    chat, participant = await get_chat_and_participant_or_403(db, chat_id, user_id)
 
     collection = mongo_db["messages"]
-    query = {"chat_id": chat_id}
+    # Control messages (poll votes) are not part of the conversation; they have their own listing.
+    query = {"chat_id": chat_id, "is_control": {"$ne": True}}
 
     if before_id:
         message_id = objectify_id(before_id)
@@ -491,8 +742,7 @@ async def get_chat_messages(
     # Floor history at the point this member joined. They hold no keys for earlier epochs, so this
     # is not the confidentiality boundary — but without it they still receive every historical
     # ciphertext, which leaks sender, timing, size and reply structure for the whole history.
-    participant = await is_user_in_chat(db, user_id, chat_id)
-    if participant is not None and participant.history_start_message_id:
+    if participant.history_start_message_id:
         floor = objectify_id(participant.history_start_message_id)
         query["_id"] = {**query.get("_id", {}), "$gt": floor}
 
@@ -506,6 +756,113 @@ async def get_chat_messages(
         res.append(MessageResponse(**msg))
 
     return res
+
+
+async def get_messages_around(
+    db: AsyncSession,
+    mongo_db: AsyncIOMotorDatabase,
+    user_id: uuid.UUID,
+    chat_id: uuid.UUID,
+    message_id: str,
+    limit: int = 50,
+) -> list[MessageResponse]:
+    """A window of history centred on `message_id`, newest first like `get_chat_messages`.
+
+    The target is always included. Up to `limit // 2` newer messages are taken, the rest of the
+    budget goes to older ones (so near the newest end the window is simply older-heavy). Same
+    history floor and control-message exclusion as the plain listing; a target that does not
+    exist, is in another chat, is a control message or sits below the caller's floor is a 404 —
+    the same answer for all of them, so the endpoint cannot probe other chats.
+    """
+    chat, participant = await get_chat_and_participant_or_403(db, chat_id, user_id)
+    target_id = objectify_id(message_id)
+    collection = mongo_db["messages"]
+    base = {"chat_id": chat_id, "is_control": {"$ne": True}}
+
+    floor = None
+    if participant.history_start_message_id:
+        floor = objectify_id(participant.history_start_message_id)
+
+    missing = AppException(404, "MESSAGE_NOT_FOUND", "Message not found.")
+    if floor is not None and target_id <= floor:
+        raise missing
+    target = await collection.find_one({**base, "_id": target_id})
+    if target is None:
+        raise missing
+
+    newer_cap = limit // 2
+    newer = (
+        await collection.find({**base, "_id": {"$gt": target_id}})
+        .sort("_id", 1)
+        .limit(newer_cap)
+        .to_list(length=newer_cap)
+        if newer_cap
+        else []
+    )
+    older_cap = limit - 1 - len(newer)
+    older: list[dict] = []
+    if older_cap > 0:
+        older_id: dict = {"$lt": target_id}
+        if floor is not None:
+            older_id["$gt"] = floor
+        older = (
+            await collection.find({**base, "_id": older_id})
+            .sort("_id", -1)
+            .limit(older_cap)
+            .to_list(length=older_cap)
+        )
+
+    docs = [*reversed(newer), target, *older]
+    res = []
+    for msg in docs:
+        msg["_id"] = str(msg["_id"])
+        msg["content_format"] = resolve_content_format(msg, chat)
+        res.append(MessageResponse(**msg))
+    return res
+
+
+async def get_poll_votes(
+    db: AsyncSession,
+    mongo_db: AsyncIOMotorDatabase,
+    user_id: uuid.UUID,
+    chat_id: uuid.UUID,
+    poll_message_id: str,
+    limit: int = 100,
+    before_id: str | None = None,
+) -> list[MessageResponse]:
+    """Control messages (votes, close) of one poll, newest first, with the same history floor."""
+    # One query for both the authorisation and the history floor.
+    row = (
+        await db.execute(
+            select(ChatParticipant, Chat)
+            .join(Chat, Chat.id == ChatParticipant.chat_id)
+            .where(ChatParticipant.user_id == user_id, ChatParticipant.chat_id == chat_id)
+        )
+    ).first()
+    if not row:
+        raise AppException(403, "FORBIDDEN", "You are not a participant of this chat.")
+    participant, chat = row.ChatParticipant, row.Chat
+    objectify_id(poll_message_id)
+
+    id_filter: dict = {}
+    if before_id:
+        id_filter["$lt"] = objectify_id(before_id)
+
+    if participant.history_start_message_id:
+        id_filter["$gt"] = objectify_id(participant.history_start_message_id)
+
+    query: dict = {
+        "chat_id": chat_id,
+        "is_control": True,
+        "poll_message_id": poll_message_id,
+    }
+    if id_filter:
+        query["_id"] = id_filter
+
+    docs = await (
+        mongo_db["messages"].find(query).sort("_id", -1).limit(limit).to_list(length=limit)
+    )
+    return [_to_response(doc, chat) for doc in docs]
 
 
 async def update_message(
@@ -522,6 +879,14 @@ async def update_message(
 
     chat_id = msg.get("chat_id")
     chat = await get_chat_or_403(db, chat_id, user_id)
+    await ensure_peer_not_deleted(db, chat, user_id)
+
+    # A vote is replaced by sending a newer one, never by editing; is_control / poll_message_id
+    # are immutable because the update below touches neither.
+    if msg.get("is_control"):
+        raise AppException(
+            409, "CONTROL_MESSAGE_NOT_EDITABLE", "Poll control messages cannot be edited."
+        )
 
     # A channel post is signed over its own content, so replacing that content through the edit
     # path would leave a document whose stored signature covers something else entirely — an
@@ -558,47 +923,43 @@ async def update_message(
     # on the signature verifying. None of that ran here, so an edit was a complete bypass: a member
     # could re-seal under a superseded epoch — readable by whoever was just removed — claim another
     # member's chain, or attach a signature that verifies against nothing.
-    if is_encrypted_chat:
-        await _validate_envelope(db, chat, user_id, chat_settings, message_in.envelope)
-    elif message_in.envelope is not None:
+    #
+    # Same rule as the send path: an edit is new content, so it must be a sealed envelope in an
+    # encrypted chat. A legacy document can still be read, and can be edited only by replacing it
+    # with an envelope once the chat is encrypted — never by writing fresh plaintext over it.
+    _require_encrypted_chat(is_encrypted_chat, message_in.envelope)
+    await _validate_envelope(db, chat, user_id, chat_settings, message_in.envelope)
+
+    existing = msg.get("envelope")
+
+    # An index only means anything within one chain. A message key is derived from its chain key,
+    # and every sender_key_id has its own random chain key, so index 0 of a new chain is a
+    # different key from index 0 of the old one — no (key, nonce) pair is repeated.
+    #
+    # Scoping the check to a matching chain is not a relaxation, it is what makes it correct.
+    # Comparing bare indices used to work only because a device could publish one chain per epoch;
+    # since that constraint was lifted, a client whose in-memory chain is gone mints a fresh one
+    # starting at 0, and every edit after a reload was rejected out of hand.
+    same_chain = (
+        existing
+        and str(existing.get("skid")) == str(message_in.envelope.skid)
+        and existing.get("epoch") == message_in.envelope.epoch
+    )
+
+    if same_chain and message_in.envelope.idx <= existing.get("idx", -1):
         raise AppException(
             400,
-            "ENVELOPE_NOT_ALLOWED",
-            "This chat is not end-to-end encrypted; an envelope cannot be verified here.",
+            "CHAIN_INDEX_REUSED",
+            "An edit must use a fresh chain index; reusing one would repeat a message key.",
         )
 
-    if message_in.envelope is not None:
-        existing = msg.get("envelope")
-
-        # An index only means anything within one chain. A message key is derived from its chain key,
-        # and every sender_key_id has its own random chain key, so index 0 of a new chain is a
-        # different key from index 0 of the old one — no (key, nonce) pair is repeated.
-        #
-        # Scoping the check to a matching chain is not a relaxation, it is what makes it correct.
-        # Comparing bare indices used to work only because a device could publish one chain per epoch;
-        # since that constraint was lifted, a client whose in-memory chain is gone mints a fresh one
-        # starting at 0, and every edit after a reload was rejected out of hand.
-        same_chain = (
-            existing
-            and str(existing.get("skid")) == str(message_in.envelope.skid)
-            and existing.get("epoch") == message_in.envelope.epoch
-        )
-
-        if same_chain and message_in.envelope.idx <= existing.get("idx", -1):
-            raise AppException(
-                400,
-                "CHAIN_INDEX_REUSED",
-                "An edit must use a fresh chain index; reusing one would repeat a message key.",
-            )
-
-        update = {
-            "envelope": message_in.envelope.model_dump(mode="json"),
-            "encrypted_content": None,
-            "content_format": ContentFormat.SENDER_KEYS_V1.value,
-            "is_edited": True,
-        }
-    else:
-        update = {"encrypted_content": message_in.encrypted_content, "is_edited": True}
+    update = {
+        "envelope": message_in.envelope.model_dump(mode="json"),
+        "encrypted_content": None,
+        "content_format": ContentFormat.SENDER_KEYS_V1.value,
+        "is_edited": True,
+        "edited_at": datetime.now(timezone.utc),
+    }
 
     if attachments_supplied:
         # Whole-list replacement, not a merge — mirrors `PATCH /chat-folder/{id}` replacing
@@ -627,7 +988,26 @@ async def delete_message(
     collection = mongo_db["messages"]
     msg = await get_and_validate_message(db, collection, msg_id, user_id)
 
+    # A voter retracts by voting again; deleting a close marker would reopen a poll. The poll's own
+    # cascade below deletes control messages directly and is unaffected.
+    if msg.get("is_control"):
+        raise AppException(
+            409,
+            "CONTROL_MESSAGE_NOT_ALLOWED",
+            "Poll control messages cannot be deleted; vote again to change a vote.",
+        )
+
     await collection.delete_one({"_id": msg["_id"]})
+
+    # Votes and the close marker are meaningless without their poll.
+    if not msg.get("is_control"):
+        await collection.delete_many(
+            {
+                "chat_id": msg["chat_id"],
+                "is_control": True,
+                "poll_message_id": str(msg["_id"]),
+            }
+        )
 
     # Only reap a blob once no surviving message references it. A user can name any url in their
     # own message's attachments, so deleting purely on the strength of this document would let
@@ -648,46 +1028,6 @@ async def delete_message(
     return msg["chat_id"]
 
 
-async def mark_messages_as_read(
-    db: AsyncSession,
-    mongo_db: AsyncIOMotorDatabase,
-    chat_id: uuid.UUID,
-    user_id: uuid.UUID,
-    last_read_message_id: str,
-) -> int:
-    """Mark everything up to `last_read_message_id` as read for this chat.
-
-    Takes `db` purely to authorise. Mongo carries no ownership information of its own, so a write
-    that reaches it without a Postgres membership check is unauthorised by construction — and this
-    one is reachable from the WebSocket, where `chat_id` arrives straight from the client.
-
-    The `is_read` flip below is DEPRECATED — it is one boolean shared by every participant, so the
-    first member to read a group message marks it read for everyone else too. It is left in place
-    (rather than migrated away in one step, which would mean a write against a schema-less Mongo
-    collection with no rollback) purely for whatever still reads it; the caller
-    (`ws_router.websocket_endpoint`) separately calls `chat_services.update_participant_last_read`,
-    which is the per-user source of truth surfaced by `GET /chats/{id}/read-state`.
-    """
-    if await is_user_in_chat(db, user_id, chat_id) is None:
-        raise AppException(403, "FORBIDDEN", "You are not a participant of this chat.")
-
-    collection = mongo_db["messages"]
-
-    message_id = objectify_id(last_read_message_id)
-
-    result = await collection.update_many(
-        {
-            "chat_id": chat_id,
-            "sender_id": {"$ne": user_id},
-            "is_read": False,
-            "_id": {"$lte": message_id},
-        },
-        {"$set": {"is_read": True}},
-    )
-
-    return result.modified_count
-
-
 async def toggle_reaction(
     db: AsyncSession,
     mongo_db: AsyncIOMotorDatabase,
@@ -705,15 +1045,20 @@ async def toggle_reaction(
 
     Atomic by construction rather than read-then-decide-then-write: a `$pull` is attempted first,
     and only if it removed nothing (`modified_count == 0`, meaning the caller had not reacted with
-    this emoji) does a `$push` follow — and that `$push`'s own filter re-checks non-existence of the
-    same `(user_id, emoji)` pair in the same round trip, so it cannot land twice even if two
-    identical requests both fall through to it concurrently. This closes the double-tap race where
-    two near-simultaneous toggles could otherwise both read "not reacted yet" and both append,
-    leaving a duplicate entry that only a later toggle's `$pull` (which removes every match) would
-    clean up.
+    this emoji) does a `$push` follow — and that `$push`'s own filter re-checks, in the same round
+    trip, everything the add depends on: that the same `(user_id, emoji)` pair is still absent, and
+    that both caps (`MAX_REACTIONS_PER_USER`, `MAX_DISTINCT_REACTIONS_PER_MESSAGE`) still have
+    room. MongoDB evaluates an `update_one` filter and applies its update atomically per document,
+    so no interleaving of concurrent toggles can land a duplicate or push the array past a cap —
+    a count-then-push in Python could, since every concurrent request would read the same
+    under-the-cap count.
+
+    Removal is the unconditional `$pull` and never consults a cap, so a user at the limit (or on a
+    message at the distinct-emoji limit) can always take a reaction back.
     """
     collection = mongo_db["messages"]
     msg, chat = await get_message_for_participant(db, collection, msg_id, user_id)
+    await ensure_peer_not_deleted(db, chat, user_id)
 
     pull_result = await collection.update_one(
         {"_id": msg["_id"]},
@@ -723,11 +1068,8 @@ async def toggle_reaction(
     if pull_result.modified_count > 0:
         added = False
     else:
-        await collection.update_one(
-            {
-                "_id": msg["_id"],
-                "reactions": {"$not": {"$elemMatch": {"user_id": user_id, "emoji": emoji}}},
-            },
+        push_result = await collection.update_one(
+            {"_id": msg["_id"], "$expr": _reaction_add_allowed(user_id, emoji)},
             {
                 "$push": {
                     "reactions": {
@@ -738,10 +1080,34 @@ async def toggle_reaction(
                 }
             },
         )
-        # If the filter matched nothing, a concurrent request already added this exact
-        # (user_id, emoji) pair between our `$pull` and this `$push` — the reaction is present
-        # either way, so this call still reports it as added rather than erroring or no-op'ing
-        # into a stale "removed" state.
+        if push_result.modified_count == 0:
+            # The conditional push matched nothing. Re-read only to say *why* — the decision was
+            # already made atomically above, this just picks the right answer for the caller.
+            current = await collection.find_one({"_id": msg["_id"]}, {"reactions": 1})
+            if current is None:
+                raise AppException(404, "MESSAGE_NOT_FOUND", "Message not found.")
+
+            reactions = current.get("reactions") or []
+            mine = [r for r in reactions if r.get("user_id") == user_id]
+
+            if not any(r.get("emoji") == emoji for r in mine):
+                if len(mine) >= MAX_REACTIONS_PER_USER:
+                    raise AppException(
+                        409,
+                        "REACTION_LIMIT_REACHED",
+                        f"You can add at most {MAX_REACTIONS_PER_USER} reactions to a message; "
+                        f"remove one before adding another.",
+                    )
+                raise AppException(
+                    409,
+                    "REACTION_EMOJI_LIMIT_REACHED",
+                    f"This message already has {MAX_DISTINCT_REACTIONS_PER_MESSAGE} different "
+                    f"reactions; pick one of the existing ones.",
+                )
+            # Otherwise a concurrent request already added this exact (user_id, emoji) pair
+            # between our `$pull` and this `$push` — the reaction is present either way, so this
+            # call still reports it as added rather than erroring or no-op'ing into a stale
+            # "removed" state.
         added = True
 
     updated = await collection.find_one({"_id": msg["_id"]})
@@ -749,6 +1115,51 @@ async def toggle_reaction(
     updated["content_format"] = resolve_content_format(updated, chat)
 
     return MessageResponse(**updated), added
+
+
+def _reaction_add_allowed(user_id: uuid.UUID, emoji: str) -> dict:
+    """The `$expr` under which `(user_id, emoji)` may be appended to a message's reactions.
+
+    True only when all three hold for the document as it is at the moment of the update: the
+    caller has not already placed this emoji, the caller holds fewer than
+    `MAX_REACTIONS_PER_USER` reactions here, and the emoji is either already on the message (a
+    "+1" on an existing chip never widens the set) or the message has fewer than
+    `MAX_DISTINCT_REACTIONS_PER_MESSAGE` distinct emoji.
+
+    `$literal` around the emoji keeps a client-supplied string from ever being read as a field
+    path or operator inside the expression.
+    """
+    reactions = {"$ifNull": ["$reactions", []]}
+    literal_emoji = {"$literal": emoji}
+    my_emoji = {
+        "$map": {
+            "input": {
+                "$filter": {
+                    "input": reactions,
+                    "as": "r",
+                    "cond": {"$eq": ["$$r.user_id", user_id]},
+                }
+            },
+            "as": "r",
+            "in": "$$r.emoji",
+        }
+    }
+    distinct_emoji = {
+        "$setUnion": [{"$map": {"input": reactions, "as": "r", "in": "$$r.emoji"}}, []]
+    }
+
+    return {
+        "$and": [
+            {"$not": [{"$in": [literal_emoji, my_emoji]}]},
+            {"$lt": [{"$size": my_emoji}, MAX_REACTIONS_PER_USER]},
+            {
+                "$or": [
+                    {"$in": [literal_emoji, distinct_emoji]},
+                    {"$lt": [{"$size": distinct_emoji}, MAX_DISTINCT_REACTIONS_PER_MESSAGE]},
+                ]
+            },
+        ]
+    }
 
 
 async def remove_reaction(
@@ -763,6 +1174,7 @@ async def remove_reaction(
     with an error."""
     collection = mongo_db["messages"]
     msg, chat = await get_message_for_participant(db, collection, msg_id, user_id)
+    await ensure_peer_not_deleted(db, chat, user_id)
 
     await collection.update_one(
         {"_id": msg["_id"]},
@@ -789,6 +1201,7 @@ async def pin_message(
     """
     collection = mongo_db["messages"]
     msg, chat = await get_message_for_participant(db, collection, msg_id, user_id)
+    await ensure_peer_not_deleted(db, chat, user_id)
     await _authorize_pin_action(db, chat, user_id)
 
     if not msg.get("is_pinned"):
@@ -830,6 +1243,7 @@ async def unpin_message(
     """Unpin a message. Idempotent: unpinning an unpinned message is a no-op, not an error."""
     collection = mongo_db["messages"]
     msg, chat = await get_message_for_participant(db, collection, msg_id, user_id)
+    await ensure_peer_not_deleted(db, chat, user_id)
     await _authorize_pin_action(db, chat, user_id)
 
     await collection.update_one(

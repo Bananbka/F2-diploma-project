@@ -22,6 +22,10 @@ class WSEventType(str, Enum):
     CHAT_DELETED = "chat_deleted"
     PARTICIPANTS_ADDED = "participants_added"
     PARTICIPANTS_REMOVED = "participants_removed"
+    # Per-user list arrangement, sent only to the acting user's own channel so their other
+    # devices stay in sync. Never visible to other members.
+    CHAT_ARCHIVE_CHANGED = "chat_archive_changed"
+    PINNED_ORDER_CHANGED = "pinned_order_changed"
     # A new key epoch opened. Clients should publish a sender key before their next send, and
     # fetch grants so they can read what others send under it.
     KEY_EPOCH_STARTED = "key_epoch_started"
@@ -31,6 +35,12 @@ class WSEventType(str, Enum):
     MESSAGE_REACTION_REMOVED = "message_reaction_removed"
     MESSAGE_PINNED = "message_pinned"
     MESSAGE_UNPINNED = "message_unpinned"
+    # Published on user:{id} when a session is revoked. Never relayed to the client: each socket
+    # re-validates its own session on receipt and closes itself only if it is the one affected.
+    SESSION_REVOKED = "session_revoked"
+    # Sent on connect when the client's cursor cannot be replayed from (malformed, older than the
+    # stream, beyond its TTL or cap, or ahead of it). The client reloads over HTTP.
+    RESYNC_REQUIRED = "resync_required"
     ERROR = "error"
 
 
@@ -39,6 +49,10 @@ class WSMessageEnvelope(BaseModel):
     chat_id: uuid.UUID | None = None
     user_id: uuid.UUID | None = None
     payload: dict[str, Any] = Field(default_factory=dict)
+    # Id of this event in the recipient's `stream:user:{id}`; the cursor a client hands back on
+    # reconnect. Only durable events carry it, and it is added at publish time (per recipient, since
+    # every recipient has their own stream), so it is never set on an envelope by hand.
+    stream_id: str | None = None
 
     model_config = {
         "use_enum_values": True,

@@ -1,0 +1,71 @@
+<div
+    class="frame"
+    [class.is-failed]="state() === 'failed'"
+>
+    <div
+        class="grid"
+        [style.transform]="layout().transform"
+    >
+        @for (tile of layout().tiles; track tile.key) {
+            @if (tile.url) {
+                <img
+                    class="tile"
+                    [src]="tile.url"
+                    alt=""
+                    width="256"
+                    height="256"
+                    draggable="false"
+                    decoding="async"
+                    referrerpolicy="no-referrer"
+                    (load)="onLoad(tile.center)"
+                    (error)="onError(tile.center)"
+                />
+            } @else {
+                <span class="tile"></span>
+            }
+        }
+    </div>
+
+    @if (state() !== 'failed') {
+        <svg
+            class="marker"
+            viewBox="0 0 32 40"
+            width="28"
+            height="35"
+            aria-hidden="true"
+            focusable="false"
+        >
+            <path d="M16 1C8.3 1 2 7.2 2 14.8 2 25 16 39 16 39S30 25 30 14.8C30 7.2 23.7 1 16 1z" />
+            <circle
+                cx="16"
+                cy="15"
+                r="5"
+            />
+        </svg>
+    }
+
+    @if (state() === 'loading') {
+        <app-skeleton-region
+            class="loading"
+            label="Loading map…"
+        >
+            <app-skeleton
+                shape="rect"
+                width="100%"
+                height="100%"
+            />
+        </app-skeleton-region>
+    }
+
+    @if (state() === 'failed') {
+        <div
+            class="failed"
+            role="status"
+        >
+            <lucide-icon [img]="pinIcon" />
+            <span>Map preview unavailable</span>
+        </div>
+    }
+
+    <span class="attribution">{{ attribution }}</span>
+</div>

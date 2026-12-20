@@ -14,6 +14,7 @@ from app.domains.users.models import User
 from app.infrastructure.minio import minio_manager
 
 ORPHAN_AGE = timedelta(hours=24)
+RESERVED_KEY_PREFIXES = ("chat-backgrounds/",)
 
 
 async def _sweep_bucket(bucket_name: str, active_keys: set[str]) -> int:
@@ -28,6 +29,10 @@ async def _sweep_bucket(bucket_name: str, active_keys: set[str]) -> int:
 
             for obj in page['Contents']:
                 key = obj['Key']
+                # Private per-user objects live under reserved prefixes and are tracked in
+                # Postgres, not by message attachments; the sweep must never treat them as orphans.
+                if key.startswith(RESERVED_KEY_PREFIXES):
+                    continue
                 last_modified = obj['LastModified']
 
                 age = datetime.now(timezone.utc) - last_modified
@@ -78,7 +83,9 @@ async def cleanup_minio_avatar_orphans():
     print("MINIO GARBAGE COLLECTOR: START AVATAR CLEANUP")
 
     # Short-lived engine created fresh every beat tick — no need for a pooled connection.
-    engine = create_async_engine(settings.DATABASE_URL, poolclass=NullPool)
+    engine = create_async_engine(
+        settings.DATABASE_URL, poolclass=NullPool, hide_parameters=True
+    )
     Session = async_sessionmaker(bind=engine, expire_on_commit=False)
 
     active_keys: set[str] = set()
@@ -116,7 +123,9 @@ async def cleanup_minio_sticker_orphans():
     print("MINIO GARBAGE COLLECTOR: START STICKER CLEANUP")
 
     # Short-lived engine created fresh every beat tick — no need for a pooled connection.
-    engine = create_async_engine(settings.DATABASE_URL, poolclass=NullPool)
+    engine = create_async_engine(
+        settings.DATABASE_URL, poolclass=NullPool, hide_parameters=True
+    )
     Session = async_sessionmaker(bind=engine, expire_on_commit=False)
 
     active_keys: set[str] = set()

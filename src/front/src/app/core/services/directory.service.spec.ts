@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { of, throwError } from 'rxjs';
 
@@ -27,9 +28,13 @@ describe('DirectoryService', () => {
 
     beforeEach(() => {
         contactsApi = jasmine.createSpyObj<ContactsApiService>('ContactsApiService', ['getContacts']);
-        chatApi = jasmine.createSpyObj<ChatApiService>('ChatApiService', ['getUsersBatch', 'searchUsers']);
+        chatApi = jasmine.createSpyObj<ChatApiService>('ChatApiService', [
+            'getUsersBatch',
+            'searchUsers',
+            'lookupUser',
+        ]);
 
-        const session = { user: () => ({ id: ME, full_name: 'Me', username: 'me', avatar: null }) as UserProfile };
+        const session = { user: () => ({ id: ME, full_name: 'Me', username: 'me', avatar_url: null }) as UserProfile };
 
         TestBed.configureTestingModule({
             providers: [
@@ -41,6 +46,45 @@ describe('DirectoryService', () => {
         });
 
         service = TestBed.inject(DirectoryService);
+    });
+
+    describe('searching by phone number', () => {
+        const found: UserSearchResult = { id: PEER, full_name: 'Alice', username: 'alice1', avatar_url: null };
+
+        it('looks a whole number up in a request body, never through the URL search', async () => {
+            chatApi.lookupUser.and.returnValue(of(found));
+
+            await expectAsync(service.search('+38 (050) 123-45-67')).toBeResolvedTo([found]);
+
+            expect(chatApi.lookupUser).toHaveBeenCalledOnceWith('+380501234567');
+            expect(chatApi.searchUsers).not.toHaveBeenCalled();
+            expect(service.lookup(PEER).name).toBe('Alice');
+        });
+
+        it('sends nothing for a half-typed number', async () => {
+            await expectAsync(service.search('+38050')).toBeResolvedTo([]);
+
+            expect(chatApi.lookupUser).not.toHaveBeenCalled();
+            expect(chatApi.searchUsers).not.toHaveBeenCalled();
+        });
+
+        it('treats an unknown number as no results', async () => {
+            chatApi.lookupUser.and.returnValue(throwError(() => new HttpErrorResponse({ status: 404 })));
+
+            await expectAsync(service.search('+380501234567')).toBeResolvedTo([]);
+        });
+
+        it('passes any other failure on', async () => {
+            chatApi.lookupUser.and.returnValue(throwError(() => new HttpErrorResponse({ status: 429 })));
+
+            await expectAsync(service.search('+380501234567')).toBeRejected();
+        });
+
+        it('does not offer the caller their own account', async () => {
+            chatApi.lookupUser.and.returnValue(of({ ...found, id: ME }));
+
+            await expectAsync(service.search('+380501234567')).toBeResolvedTo([]);
+        });
     });
 
     /** Names that cannot be resolved must read as unresolved, never as a guess. */
@@ -95,6 +139,59 @@ describe('DirectoryService', () => {
         expect(chatApi.getUsersBatch).toHaveBeenCalledWith([STRANGER]);
         expect(service.lookup(STRANGER).name).toBe('Sam Okafor');
         expect(service.lookup(PEER).name).toBe('Work Alice');
+    });
+
+    describe('deleted users', () => {
+        it('shows a deleted account neutrally, whatever the server sent', async () => {
+            chatApi.getUsersBatch.and.returnValue(
+                of([
+                    {
+                        id: STRANGER,
+                        full_name: 'Deleted user',
+                        username: 'deleted',
+                        avatar_url: null,
+                        is_deleted: true,
+                    },
+                ])
+            );
+
+            await service.resolveMissing([STRANGER]);
+
+            const identity = service.lookup(STRANGER);
+            expect(identity.name).toBe('Deleted user');
+            expect(identity.deleted).toBeTrue();
+            expect(identity.username).toBeNull();
+            expect(identity.avatarUrl).toBeNull();
+            expect(identity.resolved).withContext('a tombstone is a known fact, not an unresolved id').toBeTrue();
+            expect(service.isDeleted(STRANGER)).toBeTrue();
+        });
+
+        it('does not flag an ordinary user as deleted', async () => {
+            chatApi.getUsersBatch.and.returnValue(
+                of([{ id: STRANGER, full_name: 'Sam Okafor', username: 'sam', avatar_url: null }])
+            );
+
+            await service.resolveMissing([STRANGER]);
+
+            expect(service.isDeleted(STRANGER)).toBeFalse();
+        });
+
+        it('overrides a previously known live identity once the account is marked deleted', async () => {
+            contactsApi.getContacts.and.returnValue(of([contact(PEER, 'Work Alice', 'Alice Kowalski')]));
+            await service.warm();
+
+            service.markDeleted(PEER);
+
+            expect(service.lookup(PEER).name).toBe('Deleted user');
+            expect(service.isDeleted(PEER)).toBeTrue();
+        });
+
+        it('remembers a private-chat peer as deleted instead of using the chat title', () => {
+            service.rememberPrivateChatPeer(PEER, 'Deleted user', 'https://x/a.png', true);
+
+            expect(service.isDeleted(PEER)).toBeTrue();
+            expect(service.lookup(PEER).avatarUrl).toBeNull();
+        });
     });
 
     it('makes no request when every id is already known', async () => {

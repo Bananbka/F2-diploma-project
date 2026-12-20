@@ -1,12 +1,14 @@
+import asyncio
 import uuid
 
 from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorDatabase
-from sqlalchemy import Integer, Row, and_, collate, delete, func, insert, select, update
+from sqlalchemy import Integer, Row, and_, case, collate, delete, func, insert, or_, select, update
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
+from app.core.config import settings
 from app.core.exceptions import AppException
 from app.domains.chats.models import (
     Chat,
@@ -23,7 +25,75 @@ from app.domains.crypto.models import (
     EpochReason,
 )
 from app.domains.crypto.services import epoch_service
+from app.domains.users.models import User
+from app.infrastructure.minio import minio_manager
 from app.domains.users.services.user_service import get_user_by_id
+
+
+async def lock_chat(db: AsyncSession, chat_id: uuid.UUID) -> None:
+    """Take the chat's row lock for the rest of the transaction.
+
+    Every operation that changes who is in a chat or who owns it (add, remove, leave, transfer,
+    invite-link join, account deletion) takes this lock first, so they serialise per chat instead of
+    each acting on a membership snapshot another one is already changing. Locks must be taken in
+    ascending chat id order when several are needed.
+    """
+    found = await db.scalar(select(Chat.id).where(Chat.id == chat_id).with_for_update())
+    if found is None:
+        raise AppException(404, "NOT_FOUND", "Chat doesn't exist.")
+
+
+async def purge_chat_messages(mongo_db, chat_ids: list[uuid.UUID]) -> None:
+    """Delete every message of the given chats, then the attachment objects only they used.
+
+    Mongo first, objects after, and an object is kept if any surviving message still references it
+    (a user can name any url in their own attachments, so a document alone is not proof of
+    ownership). Object deletion failures are swallowed by `minio_manager.delete_file`.
+    """
+    if not chat_ids:
+        return
+
+    collection = mongo_db["messages"]
+    urls: set[str] = set()
+    async for doc in collection.find(
+        {"chat_id": {"$in": list(chat_ids)}, "attachments.url": {"$exists": True}},
+        {"attachments.url": 1},
+    ):
+        for attachment in doc.get("attachments") or []:
+            if attachment.get("url"):
+                urls.add(attachment["url"])
+
+    await collection.delete_many({"chat_id": {"$in": list(chat_ids)}})
+
+    for url in urls:
+        if await collection.find_one({"attachments.url": url}, {"_id": 1}):
+            continue
+        await minio_manager.delete_file(url, settings.MINIO_MESSAGE_BUCKET)
+
+
+async def _reject_deleted_users(db: AsyncSession, user_ids) -> None:
+    """A deleted account is a tombstone with no devices; putting it in a chat would only break the roster.
+
+    An unverified account is refused too: it is not discoverable and is removed if it never
+    verifies, so to everyone else it does not exist yet.
+    """
+    ids = set(user_ids)
+    if not ids:
+        return
+
+    unavailable = (
+        await db.execute(
+            select(User.deleted_at).where(
+                User.id.in_(ids),
+                or_(User.deleted_at.is_not(None), User.is_verified.is_(False)),
+            )
+        )
+    ).scalars().all()
+
+    if any(deleted_at is not None for deleted_at in unavailable):
+        raise AppException(400, "USER_DELETED", "One or more of these users have deleted their account.")
+    if unavailable:
+        raise AppException(400, "UNKNOWN_USER", "One or more of those users do not exist.")
 
 
 async def get_or_create_private_chat(
@@ -35,7 +105,7 @@ async def get_or_create_private_chat(
         )
 
     target_user = await get_user_by_id(db, target_user_id)
-    if not target_user or not target_user.is_active:
+    if not target_user or not target_user.is_active or not target_user.is_verified:
         raise AppException(400, "INVALID_TARGET", "User does not exist")
 
     # Serialise on the unordered pair, so two people opening a chat with each other at the same
@@ -84,6 +154,8 @@ async def get_or_create_private_chat(
 async def create_group_chat(
     db: AsyncSession, user_id: uuid.UUID, data: GroupChatCreateRequest
 ) -> Chat:
+    await _reject_deleted_users(db, data.participant_ids)
+
     new_chat = Chat(
         **data.model_dump(exclude={"participant_ids"}), chat_type=ChatType.GROUP
     )
@@ -117,6 +189,8 @@ async def create_channel(
     the choice is explicit and auditable rather than an absence. Subscribers join as MEMBER, which
     is the role the send path gates posting on.
     """
+    await _reject_deleted_users(db, data.subscriber_ids)
+
     new_chat = Chat(
         **data.model_dump(exclude={"subscriber_ids"}),
         chat_type=ChatType.CHANNEL,
@@ -165,6 +239,12 @@ async def get_user_chats(
             Chat,
             me.last_read_message_id,
             me.muted_until,
+            me.pinned_at,
+            me.pin_position,
+            me.is_archived,
+            me.marked_unread,
+            me.role.label("my_role"),
+            me.history_start_message_id,
             Contact.alias_name.label("partner_alias"),
         )
         .join(me, and_(Chat.id == me.chat_id, me.user_id == user_id))
@@ -187,7 +267,13 @@ async def get_user_chats(
         .options(selectinload(Chat.participants).selectinload(ChatParticipant.user))
         # `updated_at` is null until something updates the row, and NULLs sort first under DESC in
         # Postgres — so brand-new chats outranked active ones. coalesce falls back to creation.
-        .order_by(func.coalesce(Chat.updated_at, Chat.created_at).desc(), Chat.id)
+        # Pinned chats first in the user's own pin order, then by activity. Done in SQL so that
+        # limit/offset page over the final order rather than reordering within a page.
+        .order_by(
+            me.pin_position.asc().nulls_last(),
+            func.coalesce(Chat.updated_at, Chat.created_at).desc(),
+            Chat.id,
+        )
         .limit(limit)
         .offset(offset)
     )
@@ -199,6 +285,12 @@ async def get_user_chats(
         chat = row.Chat
         chat.last_read_message_id = row.last_read_message_id
         chat.muted_until = row.muted_until
+        chat.pinned_at = row.pinned_at
+        chat.pin_position = row.pin_position
+        chat.is_archived = row.is_archived
+        chat.marked_unread = row.marked_unread
+        chat.my_role = row.my_role
+        chat.history_start_message_id = row.history_start_message_id
         chat.partner_alias = row.partner_alias
         chats.append(chat)
 
@@ -235,11 +327,9 @@ async def get_chat_read_state(
     """Per-participant read state for a chat: `user_id` paired with `last_read_message_id`.
 
     Deliberately returns every participant's own high-water mark rather than a single shared
-    flag. `MessageDocument.is_read` is a single boolean per message, so one member reading a group
-    message marked it read for everyone else too — this is the per-user replacement. The caller
+    flag, so each member's progress is tracked independently. The caller
     (and the client) derives "has user X read message Y" by comparing `last_read_message_id`
-    against the message's ObjectId, the same `$lte` comparison `mark_messages_as_read` already
-    uses — ObjectId monotonicity is the ordering key throughout this codebase, so no extra sort
+    against the message's ObjectId (`$lte`) — ObjectId monotonicity is the ordering key throughout this codebase, so no extra sort
     field is needed here either.
 
     Does not authorise — callers must check `is_user_in_chat`/`get_chat_or_403` first, same as
@@ -272,13 +362,12 @@ async def update_participant_last_read(
     order hex digits differently. Without the monotonicity guard, a `MESSAGE_READ` frame that is
     delivered out of order (the socket has no dedup or sequencing of its own) could regress a
     reader's mark backwards, which would both under-report their progress to peers and make the
-    `_id: {"$lte": ...}` filter in `mark_messages_as_read` re-scan messages already settled.
+    unread count be computed against a stale cursor.
+
+    This is the only read state; messages carry no read flag of their own.
 
     The return value is what the caller uses to decide whether the `message_read` broadcast is
-    worth publishing — see `ws_router`. It must not depend on `mark_messages_as_read`'s modified
-    count instead: that count is scoped to *other* people's messages (and to the legacy `is_read`
-    flag), so a participant who reads only their own sent messages, or catches up to a point
-    another reader already flipped, would otherwise never announce their own advancing mark.
+    worth publishing — see `ws_router`.
     """
     stmt = (
         update(ChatParticipant)
@@ -327,10 +416,265 @@ async def set_chat_mute(
     return participant
 
 
-async def get_chat_participants_by_user(db: AsyncSession, user_id: uuid.UUID):
-    stmt = select(ChatParticipant).where(ChatParticipant.user_id == user_id)
-    res = await db.execute(stmt)
-    return res.scalars().all()
+MAX_PINNED_CHATS = 5
+
+
+async def _lock_pins(db: AsyncSession, user_id: uuid.UUID) -> None:
+    """Serialise every pin mutation of one user (pin, unpin, reorder) for this transaction."""
+    await db.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"pin:{user_id}"))))
+
+
+async def get_pinned_order(db: AsyncSession, user_id: uuid.UUID) -> list[uuid.UUID]:
+    """This user's pinned chat ids, in display order."""
+    rows = await db.scalars(
+        select(ChatParticipant.chat_id)
+        .where(ChatParticipant.user_id == user_id, ChatParticipant.pinned_at.is_not(None))
+        .order_by(ChatParticipant.pin_position.asc(), ChatParticipant.chat_id)
+    )
+    return list(rows)
+
+
+async def reorder_pinned_chats(
+    db: AsyncSession, user_id: uuid.UUID, chat_ids: list[uuid.UUID]
+) -> list[uuid.UUID]:
+    """Replace the whole pin order. `chat_ids` must be exactly this user's pinned chats.
+
+    Replace-whole-list semantics, like `PATCH /chat-folder/{id}`: a stale list from a device that
+    missed a pin/unpin is refused (409) rather than silently dropping or resurrecting a pin. One
+    transaction under the per-user advisory lock, so two devices cannot interleave.
+    """
+    await _lock_pins(db, user_id)
+
+    if len(set(chat_ids)) != len(chat_ids):
+        raise AppException(400, "PINNED_ORDER_INVALID", "chat_ids contains duplicates.")
+
+    current = set(await get_pinned_order(db, user_id))
+    if set(chat_ids) != current:
+        raise AppException(
+            409,
+            "PINNED_ORDER_MISMATCH",
+            "chat_ids must be exactly your currently pinned chats. Reload the list and retry.",
+        )
+
+    if chat_ids:
+        await db.execute(
+            update(ChatParticipant)
+            .where(ChatParticipant.user_id == user_id, ChatParticipant.chat_id.in_(chat_ids))
+            .values(
+                pin_position=case(
+                    {cid: pos for pos, cid in enumerate(chat_ids)},
+                    value=ChatParticipant.chat_id,
+                )
+            )
+        )
+    await db.commit()
+    return await get_pinned_order(db, user_id)
+
+
+async def set_chat_archived(
+    db: AsyncSession, chat_id: uuid.UUID, user_id: uuid.UUID, archived: bool
+) -> bool:
+    """Set this user's archive flag. Returns whether it changed. Idempotent.
+
+    403 for a non-member. Touches nothing but the flag: pin position, read position and unread
+    counts are untouched, so unarchiving restores the chat exactly as it was.
+    """
+    current = await db.scalar(
+        select(ChatParticipant.is_archived).where(
+            ChatParticipant.chat_id == chat_id, ChatParticipant.user_id == user_id
+        )
+    )
+    if current is None:
+        raise AppException(403, "ACCESS_DENIED", "You are not a participant of this chat.")
+    if current == archived:
+        return False
+    await db.execute(
+        update(ChatParticipant)
+        .where(ChatParticipant.chat_id == chat_id, ChatParticipant.user_id == user_id)
+        .values(is_archived=archived)
+    )
+    await db.commit()
+    return True
+
+
+async def set_chat_pinned(
+    db: AsyncSession, chat_id: uuid.UUID, user_id: uuid.UUID, pinned: bool
+) -> tuple[ChatParticipant, bool]:
+    """Pin or unpin a chat in this user's own list. Returns the row and whether it changed.
+
+    Idempotent: pinning a pinned chat keeps its place and does not count against the limit;
+    unpinning an unpinned chat does nothing. A new pin goes to the END of the pinned block
+    (`pin_position` = max + 1); an unpin closes the gap behind it. The cap is check-then-act over
+    several rows, so everything is serialised per user with an advisory lock - without it two
+    concurrent pins at 4/5 would both pass, and two could take the same position.
+    """
+    await _lock_pins(db, user_id)
+
+    participant = (
+        await db.execute(
+            select(ChatParticipant).where(
+                ChatParticipant.chat_id == chat_id, ChatParticipant.user_id == user_id
+            )
+        )
+    ).scalar_one_or_none()
+    if participant is None:
+        raise AppException(403, "ACCESS_DENIED", "You are not a participant of this chat.")
+
+    if pinned == (participant.pinned_at is not None):
+        return participant, False
+
+    if pinned:
+        count, top = (
+            await db.execute(
+                select(func.count(), func.max(ChatParticipant.pin_position)).where(
+                    ChatParticipant.user_id == user_id,
+                    ChatParticipant.pinned_at.is_not(None),
+                )
+            )
+        ).one()
+        if count >= MAX_PINNED_CHATS:
+            raise AppException(
+                409,
+                "PINNED_CHAT_LIMIT",
+                f"You can pin at most {MAX_PINNED_CHATS} chats. Unpin one first.",
+            )
+        participant.pinned_at = func.now()
+        participant.pin_position = 0 if top is None else top + 1
+    else:
+        old_position = participant.pin_position
+        participant.pinned_at = None
+        participant.pin_position = None
+        await db.flush()
+        if old_position is not None:
+            await db.execute(
+                update(ChatParticipant)
+                .where(
+                    ChatParticipant.user_id == user_id,
+                    ChatParticipant.pin_position > old_position,
+                )
+                .values(pin_position=ChatParticipant.pin_position - 1)
+            )
+    await db.commit()
+    await db.refresh(participant)
+    return participant, True
+
+
+async def set_chat_marked_unread(
+    db: AsyncSession, chat_id: uuid.UUID, user_id: uuid.UUID, marked: bool
+) -> tuple[bool, bool]:
+    """Set this user's manual unread flag. Returns `(marked_unread, changed)`.
+
+    Touches only the flag: `last_read_message_id` and therefore every real unread count stay put.
+    """
+    current = await db.scalar(
+        select(ChatParticipant.marked_unread).where(
+            ChatParticipant.chat_id == chat_id, ChatParticipant.user_id == user_id
+        )
+    )
+    if current is None:
+        raise AppException(403, "ACCESS_DENIED", "You are not a participant of this chat.")
+
+    if current == marked:
+        return marked, False
+
+    await db.execute(
+        update(ChatParticipant)
+        .where(ChatParticipant.chat_id == chat_id, ChatParticipant.user_id == user_id)
+        .values(marked_unread=marked)
+    )
+    await db.commit()
+    return marked, True
+
+
+async def clear_marked_unread(
+    db: AsyncSession, chat_id: uuid.UUID, user_id: uuid.UUID
+) -> bool:
+    """Reading a chat resets the manual unread flag. True if it was actually set.
+
+    Separate from `update_participant_last_read` on purpose: that one only reports whether the
+    read position *advanced*, and a user opening a chat they are already caught up on (the very
+    case "mark as unread" is for) advances nothing but must still clear the flag.
+
+    This runs on every read frame, which is a hot path, so the common case (flag not set) is one
+    indexed SELECT and no write or commit. The UPDATE re-asserts the flag, so a racing clear is
+    still counted once.
+    """
+    is_set = await db.scalar(
+        select(ChatParticipant.marked_unread).where(
+            ChatParticipant.chat_id == chat_id, ChatParticipant.user_id == user_id
+        )
+    )
+    if not is_set:
+        return False
+
+    res = await db.execute(
+        update(ChatParticipant)
+        .where(
+            ChatParticipant.chat_id == chat_id,
+            ChatParticipant.user_id == user_id,
+            ChatParticipant.marked_unread.is_(True),
+        )
+        .values(marked_unread=False)
+    )
+    await db.commit()
+    return res.rowcount > 0
+
+
+async def clear_chat_history(
+    db: AsyncSession,
+    mongo_db,
+    chat_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> str | None:
+    """Hide the chat's existing history from this user only. Returns their new floor.
+
+    The floor is the newest message id in the chat (control messages included, so a trailing vote
+    cannot reappear as "unread"). Nothing is deleted from Mongo: every other member keeps the full
+    history, and the floor is applied by every read path that already honours
+    `history_start_message_id`. The read position moves to the same id and the manual unread flag is
+    cleared, since nothing is left to be unread.
+
+    An empty chat is a no-op and returns the existing floor unchanged. Callers authorise first.
+    """
+    newest = await mongo_db["messages"].find_one(
+        {"chat_id": chat_id}, {"_id": 1}, sort=[("_id", -1)]
+    )
+
+    current_floor = await db.scalar(
+        select(ChatParticipant.history_start_message_id).where(
+            ChatParticipant.chat_id == chat_id, ChatParticipant.user_id == user_id
+        )
+    )
+    if newest is None:
+        return current_floor
+
+    floor = str(newest["_id"])
+    # Floors only move forward: a repeat clear, or one racing a newer clear, never regresses it.
+    await db.execute(
+        update(ChatParticipant)
+        .where(
+            ChatParticipant.chat_id == chat_id,
+            ChatParticipant.user_id == user_id,
+            (ChatParticipant.history_start_message_id.is_(None))
+            | (collate(ChatParticipant.history_start_message_id, "C") <= collate(floor, "C")),
+        )
+        .values(
+            history_start_message_id=floor,
+            marked_unread=False,
+        )
+    )
+    await db.execute(
+        update(ChatParticipant)
+        .where(
+            ChatParticipant.chat_id == chat_id,
+            ChatParticipant.user_id == user_id,
+            (ChatParticipant.last_read_message_id.is_(None))
+            | (collate(ChatParticipant.last_read_message_id, "C") < collate(floor, "C")),
+        )
+        .values(last_read_message_id=floor)
+    )
+    await db.commit()
+    return floor
 
 
 async def enrich_chats_with_mongo_data(
@@ -338,39 +682,53 @@ async def enrich_chats_with_mongo_data(
 ) -> list[dict]:
     chat_ids = [chat.id for chat in pg_chats]
 
-    unread_branches = []
-    for chat in pg_chats:
-        chat_match = {"$eq": ["$chat_id", chat.id]}
-        sender_match = {"$ne": ["$sender_id", user_id]}
-
-        if getattr(chat, "last_read_message_id", None) and ObjectId.is_valid(
-            chat.last_read_message_id
-        ):
-            read_match = {"$gt": ["$_id", ObjectId(chat.last_read_message_id)]}
-            is_unread = {"$and": [chat_match, sender_match, read_match]}
-        else:
-            is_unread = {"$and": [chat_match, sender_match]}
-
-        unread_branches.append({"case": is_unread, "then": 1})
-
-    pipeline = [
-        {"$match": {"chat_id": {"$in": chat_ids}}},
-        {"$sort": {"_id": -1}},
-        {
-            "$group": {
-                "_id": "$chat_id",
-                "last_message": {"$first": "$$ROOT"},
-                "unread_count": {
-                    "$sum": {"$switch": {"branches": unread_branches, "default": 0}}
-                },
-            }
-        },
-    ]
-
+    # Each chat is matched from the caller's own history floor onward. The floor is what "clear
+    # history" and a late join set, so a chat whose only messages sit below it has no preview and
+    # no unread count, exactly as if it were empty. Unread needs no separate floor term: nothing at
+    # or below the floor survives this match to be counted.
+    #
+    # Fails closed: a floor that is present but not a valid ObjectId (the column has a CHECK, so
+    # this should be unreachable) hides the chat's messages entirely rather than falling back to
+    # an unscoped match that would expose history the member was never meant to see.
+    #
+    # Each chat is answered by two bounded queries (newest message, unread count) that ride
+    # `ix_chat_id_id`, run concurrently, rather than one aggregation that scans and sorts every
+    # message of every listed chat.
     collection = mongo_db["messages"]
-    aggregated_data = await collection.aggregate(pipeline).to_list(None)
+    gate = asyncio.Semaphore(16)
 
-    mongo_dict = {doc["_id"]: doc for doc in aggregated_data}
+    async def _chat_stats(chat) -> tuple[uuid.UUID, dict] | None:
+        # Poll control messages (votes) are neither unread nor a chat preview.
+        scope: dict = {"chat_id": chat.id, "is_control": {"$ne": True}}
+        floor = getattr(chat, "history_start_message_id", None)
+        if floor:
+            if not ObjectId.is_valid(floor):
+                return None  # fail closed: nothing of this chat can match
+            scope["_id"] = {"$gt": ObjectId(floor)}
+
+        unread_query = {**scope, "sender_id": {"$ne": user_id}}
+        last_read = getattr(chat, "last_read_message_id", None)
+        if last_read and ObjectId.is_valid(last_read):
+            # The cursor can sit below the floor, and the floor must win.
+            lower = ObjectId(last_read)
+            if "_id" in scope:
+                lower = max(lower, scope["_id"]["$gt"])
+            unread_query["_id"] = {"$gt": lower}
+
+        async with gate:
+            last_message, unread_count = await asyncio.gather(
+                collection.find_one(scope, sort=[("_id", -1)]),
+                collection.count_documents(unread_query),
+            )
+        if last_message is None:
+            return None  # no messages in scope, so nothing is unread either
+        return chat.id, {"last_message": last_message, "unread_count": unread_count}
+
+    mongo_dict = dict(
+        entry
+        for entry in await asyncio.gather(*(_chat_stats(chat) for chat in pg_chats))
+        if entry is not None
+    )
 
     result = []
     for chat in pg_chats:
@@ -382,6 +740,7 @@ async def enrich_chats_with_mongo_data(
 
         display_name = chat.title
         partner_avatar = chat.avatar_url
+        peer_is_deleted = False
         if chat.chat_type == ChatType.PRIVATE:
             partner = next(
                 (p.user for p in chat.participants if p.user_id != user_id), None
@@ -390,6 +749,7 @@ async def enrich_chats_with_mongo_data(
             if partner:
                 partner_avatar = partner.avatar_url
                 display_name = getattr(chat, "partner_alias", None) or partner.full_name
+                peer_is_deleted = partner.deleted_at is not None
 
         result.append(
             {
@@ -400,6 +760,12 @@ async def enrich_chats_with_mongo_data(
                 "unread_count": stats["unread_count"],
                 "last_message": last_msg,
                 "muted_until": getattr(chat, "muted_until", None),
+                "pinned_at": getattr(chat, "pinned_at", None),
+                "pin_position": getattr(chat, "pin_position", None),
+                "is_archived": bool(getattr(chat, "is_archived", False)),
+                "marked_unread": bool(getattr(chat, "marked_unread", False)),
+                "my_role": getattr(chat, "my_role", None),
+                "peer_is_deleted": peer_is_deleted,
                 "created_at": chat.created_at,
                 "updated_at": chat.updated_at,
             }
@@ -463,6 +829,8 @@ async def delete_chat_participants(
     member keeps every key they already held, so anything sent under the old epoch after they left
     would still be readable by them.
     """
+    await lock_chat(db, chat_id)
+
     stmt = delete(ChatParticipant).where(
         ChatParticipant.chat_id == chat_id, ChatParticipant.user_id.in_(user_ids)
     )
@@ -494,6 +862,9 @@ async def add_chat_participants(
     at which point its `count()` observes the first call's inserts. Without the lock, two concurrent
     calls near the cap could both read the same count, both pass, and both commit, overshooting it.
     """
+    await _reject_deleted_users(db, user_ids)
+    await lock_chat(db, chat_id)
+
     crypto_settings = (
         await db.execute(
             select(ChatCryptoSettings)
@@ -562,6 +933,7 @@ async def leave_chat(
     mongo_db=None,
 ) -> "ChatKeyEpoch | None":
     """Remove yourself from a chat. Same rotation requirement as being removed by an admin."""
+    await lock_chat(db, chat_id)
     await db.execute(
         delete(ChatParticipant).where(
             ChatParticipant.chat_id == chat_id,
@@ -592,6 +964,18 @@ async def transfer_ownership(
     One statement per row inside one transaction, so the chat can never be observed with two
     owners or none.
     """
+    await lock_chat(db, chat_id)
+
+    # Re-checked under the lock: the caller's ownership was read before it, and an account deletion
+    # or another transfer may have moved it since. Acting on the stale read would leave two owners.
+    still_owner = await db.scalar(
+        select(ChatParticipant.role).where(
+            ChatParticipant.chat_id == chat_id, ChatParticipant.user_id == current_owner_id
+        )
+    )
+    if still_owner is not ParticipantRole.OWNER:
+        raise AppException(403, "ACCESS_DENIED", "Only the owner can transfer ownership.")
+
     target = (
         await db.execute(
             select(ChatParticipant).where(
@@ -629,19 +1013,35 @@ async def delete_chat(
     db: AsyncSession,
     mongo_db,
     chat_id: uuid.UUID,
+    user_id: uuid.UUID,
 ) -> list[uuid.UUID]:
     """Delete a chat, its participants and every message in it. Returns who to notify.
 
     Also missing entirely, which is why groups accumulated forever. Participants are read before
     the delete, because after it there is nobody left to send the notification to.
 
+    The chat lock is taken first and the caller's ownership is re-read under it. The route's own
+    check ran before the lock, so a concurrent `transfer_ownership` could demote the caller between
+    that check and this delete, and a demoted owner would still destroy the chat. Both operations
+    take the same lock, so exactly one of them wins and the other sees its outcome.
+
     Messages live in Mongo and the chat row lives in Postgres, so this cannot be one transaction.
     Mongo goes first: an orphaned Postgres row is a chat that still lists and can be retried,
     whereas orphaned Mongo documents are invisible and unreachable forever.
     """
+    await lock_chat(db, chat_id)
+
+    role = await db.scalar(
+        select(ChatParticipant.role).where(
+            ChatParticipant.chat_id == chat_id, ChatParticipant.user_id == user_id
+        )
+    )
+    if role is not ParticipantRole.OWNER:
+        raise AppException(403, "ACCESS_DENIED", "Only the owner can delete this chat.")
+
     participant_ids = list(await get_chat_participants_ids(db, chat_id))
 
-    await mongo_db["messages"].delete_many({"chat_id": chat_id})
+    await purge_chat_messages(mongo_db, [chat_id])
 
     await db.execute(delete(Chat).where(Chat.id == chat_id))
     await db.commit()

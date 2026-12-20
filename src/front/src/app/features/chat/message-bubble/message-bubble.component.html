@@ -10,22 +10,12 @@
     </span>
 }
 
-@if (!isOwn()) {
-    <app-avatar
-        class="who"
-        size="sm"
-        [name]="sender().name"
-        [seed]="sender().userId"
-        [imageUrl]="sender().avatarUrl"
-    />
-}
-
 <div class="stack">
     @if (!isOwn() && showSender()) {
         <p class="sender">
             <span
                 class="sender-name"
-                [class.is-unresolved]="!sender().resolved"
+                [class.is-unresolved]="!sender().resolved || sender().deleted"
                 >{{ sender().name }}</span
             >
             @if (showVerified()) {
@@ -52,7 +42,7 @@
                 <span class="quote-author">{{ quotedAuthor() }}</span>
                 <span
                     class="quote-text"
-                    [innerHTML]="quoted.text ?? 'Unreadable message' | twemoji"
+                    [innerHTML]="quotePreview(quoted) | twemoji"
                 ></span>
             </button>
         } @else {
@@ -75,262 +65,372 @@
         </p>
     }
 
-    <div
-        class="bubble"
-        [class.is-sticker-only]="isStickerOnly()"
-    >
-        @if (view().icon; as statusIcon) {
-            <lucide-icon
-                [img]="statusIcon"
-                class="status-icon"
+    <!-- The avatar and the bubble share one row, so the avatar follows the bubble (its bottom edge)
+         and not the sender line above it or the time and reactions below. -->
+    <div class="bubble-row">
+        @if (!isOwn() || broadcast()) {
+            <app-avatar
+                class="who"
+                size="sm"
+                [scaled]="true"
+                [name]="sender().name"
+                [seed]="sender().userId"
+                [imageUrl]="sender().avatarUrl"
+                [deleted]="sender().deleted === true"
             />
         }
-
-        <div class="content">
-            @if (!isStickerOnly()) {
-                @if (message().text !== null) {
-                    <p
-                        class="text"
-                        [innerHTML]="message().text | twemoji"
-                    ></p>
-                } @else {
-                    <p class="text is-placeholder">{{ view().placeholder }}</p>
-                }
+        <div
+            class="bubble"
+            [class.is-sticker-only]="isStickerOnly()"
+            [class.is-media-only]="mediaLayout() === 'only'"
+            [class.is-media-captioned]="mediaLayout() === 'captioned'"
+        >
+            @if (view().icon; as statusIcon) {
+                <lucide-icon
+                    [img]="statusIcon"
+                    class="status-icon"
+                />
             }
 
-            <!-- The reason is spelled out rather than encoded in a colour. A user cannot act on
-                 "something is wrong"; they can act on "the signature did not verify". -->
-            @if (view().detail) {
-                <p class="detail">{{ view().detail }}</p>
-            }
-
-            <!-- Fetched through the API rather than from the URL the upload returned: the message
-                 bucket is private, so only an authorised request can read it. Media kinds are
-                 decrypted client-side before rendering; only a message we actually opened
-                 (`canRenderMedia`) is ever offered that treatment — see docs/ui-states.md. -->
-            @if (message().attachments.length) {
-                <ul class="attachments">
-                    @for (file of message().attachments; track file.url) {
-                        @switch (canRenderMedia() ? (file.kind ?? 'file') : 'file') {
-                            @case ('image') {
-                                <li
-                                    class="media-tile"
-                                    appVisibleOnce
-                                    (visible)="onMediaVisible(file)"
-                                >
-                                    @switch (mediaStatus(file.url)) {
-                                        @case ('ready') {
-                                            <img
-                                                class="media-image"
-                                                [src]="mediaObjectUrl(file.url)"
-                                                [alt]="file.name"
-                                            />
-                                        }
-                                        @case ('error') {
-                                            <div class="media-error">
-                                                <lucide-icon [img]="alertIcon" />
-                                                Could not decrypt this image
-                                            </div>
-                                        }
-                                        @default {
-                                            <div class="media-skeleton">Decrypting…</div>
-                                        }
-                                    }
-                                </li>
+            <div class="content">
+                @if (!isStickerOnly()) {
+                    @switch (contentKind()) {
+                        @case ('poll') {
+                            <app-poll-card [message]="message()" />
+                        }
+                        @case ('location') {
+                            @if (locationContent(); as place) {
+                                <app-location-card
+                                    [location]="place"
+                                    [interactive]="!selecting()"
+                                />
                             }
-                            @case ('gif') {
-                                <li
-                                    class="media-tile"
-                                    appVisibleOnce
-                                    (visible)="onMediaVisible(file)"
-                                >
-                                    @switch (mediaStatus(file.url)) {
-                                        @case ('ready') {
-                                            <img
-                                                class="media-image"
-                                                [src]="mediaObjectUrl(file.url)"
-                                                [alt]="file.name"
-                                            />
-                                            <span class="tile-badge">GIF</span>
-                                        }
-                                        @case ('error') {
-                                            <div class="media-error">
-                                                <lucide-icon [img]="alertIcon" />
-                                                Could not decrypt this GIF
-                                            </div>
-                                        }
-                                        @default {
-                                            <div class="media-skeleton">Decrypting…</div>
-                                        }
-                                    }
-                                </li>
-                            }
-                            @case ('video') {
-                                <li
-                                    class="media-tile video-tile"
-                                    appVisibleOnce
-                                    (visible)="onMediaVisible(file)"
-                                >
-                                    @switch (mediaStatus(file.url)) {
-                                        @case ('ready') {
-                                            <video
-                                                class="media-video"
-                                                [src]="mediaObjectUrl(file.url)"
-                                                controls
-                                                preload="metadata"
-                                            ></video>
-                                        }
-                                        @case ('error') {
-                                            <div class="media-error">
-                                                <lucide-icon [img]="alertIcon" />
-                                                Could not decrypt this video
-                                            </div>
-                                        }
-                                        @default {
-                                            <div class="video-placeholder">
-                                                <lucide-icon
-                                                    [img]="playIcon"
-                                                    class="play-overlay"
-                                                />
-                                                @if (file.duration_ms) {
-                                                    <span class="duration-badge">{{
-                                                        formatDuration(file.duration_ms)
-                                                    }}</span>
-                                                }
-                                            </div>
-                                        }
-                                    }
-                                </li>
-                            }
-                            @case ('audio') {
-                                <li class="audio-row">
-                                    <button
-                                        type="button"
-                                        class="audio-play"
-                                        [disabled]="mediaStatus(file.url) !== 'ready'"
-                                        [attr.aria-label]="playingUrl() === file.url ? 'Pause' : 'Play'"
-                                        (click)="toggleAudio(file)"
-                                    >
-                                        <lucide-icon [img]="playingUrl() === file.url ? pauseIcon : playIcon" />
-                                    </button>
-                                    <span class="audio-waveform">
-                                        @for (bar of waveform(file); track $index) {
-                                            <span
-                                                class="wave-bar"
-                                                [style.height.%]="barHeight(bar)"
-                                            ></span>
-                                        }
-                                    </span>
-                                    <span class="audio-time">{{ formatDuration(file.duration_ms) }}</span>
-                                    @if (mediaStatus(file.url) === 'ready') {
-                                        <audio
-                                            [attr.data-audio-url]="file.url"
-                                            [src]="mediaObjectUrl(file.url)"
-                                            (ended)="onAudioEnded(file)"
-                                        ></audio>
-                                    } @else if (mediaStatus(file.url) === 'error') {
-                                        <lucide-icon
-                                            [img]="alertIcon"
-                                            class="audio-error"
-                                            title="Could not decrypt this voice message"
-                                        />
-                                    }
-                                </li>
-                            }
-                            @case ('sticker') {
-                                <li class="sticker-tile">
-                                    <img
-                                        class="sticker-image"
-                                        [src]="file.url"
-                                        [alt]="file.name"
-                                    />
-                                </li>
-                            }
-                            @default {
-                                <li>
-                                    <a
-                                        class="attachment"
-                                        [href]="downloadUrl(file)"
-                                        [download]="file.name"
-                                        rel="noopener"
-                                    >
-                                        <lucide-icon [img]="paperclipIcon" />
-                                        <span class="attachment-name">{{ file.name }}</span>
-                                        <span class="attachment-size">{{ readableSize(file.size) }}</span>
-                                    </a>
-                                </li>
+                        }
+                        @case ('unsupported') {
+                            <!-- A structured message we cannot or will not interpret. Never rendered as
+                             text, and not hidden either: the reader should know something was here. -->
+                            <p class="text is-placeholder">Unsupported message</p>
+                            <p class="detail">{{ unsupportedDetail() }}</p>
+                        }
+                        @default {
+                            @if (message().text !== null) {
+                                <p
+                                    class="text"
+                                    [innerHTML]="message().text | twemoji"
+                                ></p>
+                            } @else {
+                                <p class="text is-placeholder">{{ view().placeholder }}</p>
                             }
                         }
                     }
-                </ul>
-            }
+                }
+
+                <!-- The reason is spelled out rather than encoded in a colour. A user cannot act on
+                 "something is wrong"; they can act on "the signature did not verify". -->
+                @if (view().detail) {
+                    <p class="detail">{{ view().detail }}</p>
+                }
+
+                @if (isEmptyPost()) {
+                    <p class="text is-placeholder empty-post">This post has no text or attachment to show.</p>
+                }
+
+                <!-- Fetched through the API rather than from the URL the upload returned: the message
+                 bucket is private, so only an authorised request can read it. Every kind but a
+                 sticker is ciphertext on the server and is decrypted client-side, files included;
+                 only a message we actually opened (`canRenderMedia`) can do that, since the key
+                 travels inside the sealed message. Anything else gets an inert placeholder rather
+                 than a link to bytes nobody can read — see docs/ui-states.md. -->
+                @if (message().attachments.length) {
+                    <ul class="attachments">
+                        @for (file of message().attachments; track file.url) {
+                            @switch (canRenderMedia() ? (file.kind ?? 'file') : 'unavailable') {
+                                @case ('image') {
+                                    <li
+                                        class="media-tile is-viewable"
+                                        [class.has-alpha]="hasAlpha(file)"
+                                        [class.is-sized]="aspectOf(file)"
+                                        [style.aspect-ratio]="aspectOf(file)"
+                                        [attr.role]="mediaStatus(file.url) === 'ready' ? 'button' : null"
+                                        [attr.tabindex]="mediaStatus(file.url) === 'ready' ? 0 : null"
+                                        [attr.aria-label]="mediaStatus(file.url) === 'ready' ? 'Open image' : null"
+                                        (click)="openMedia(file, $event)"
+                                        (keydown.enter)="openMedia(file, $event)"
+                                        (keydown.space)="openMedia(file, $event); $event.preventDefault()"
+                                        appVisibleOnce
+                                        (visible)="onMediaVisible(file)"
+                                    >
+                                        @switch (mediaStatus(file.url)) {
+                                            @case ('ready') {
+                                                <img
+                                                    class="media-image"
+                                                    [src]="mediaObjectUrl(file.url)"
+                                                    [alt]="fileName(file)"
+                                                    (load)="onImageLoad(file, $event)"
+                                                />
+                                            }
+                                            @case ('error') {
+                                                <div class="media-error">
+                                                    <lucide-icon [img]="alertIcon" />
+                                                    Could not decrypt this image
+                                                    <button
+                                                        type="button"
+                                                        class="media-retry"
+                                                        (click)="retryMedia(file, $event)"
+                                                    >
+                                                        Retry
+                                                    </button>
+                                                </div>
+                                            }
+                                            @default {
+                                                <app-skeleton-region label="Decrypting image…">
+                                                    <app-skeleton
+                                                        shape="rect"
+                                                        width="100%"
+                                                        height="6rem"
+                                                    />
+                                                </app-skeleton-region>
+                                            }
+                                        }
+                                    </li>
+                                }
+                                @case ('gif') {
+                                    <li
+                                        class="media-tile is-viewable"
+                                        [class.has-alpha]="hasAlpha(file)"
+                                        [class.is-sized]="aspectOf(file)"
+                                        [style.aspect-ratio]="aspectOf(file)"
+                                        [attr.role]="mediaStatus(file.url) === 'ready' ? 'button' : null"
+                                        [attr.tabindex]="mediaStatus(file.url) === 'ready' ? 0 : null"
+                                        [attr.aria-label]="mediaStatus(file.url) === 'ready' ? 'Open image' : null"
+                                        (click)="openMedia(file, $event)"
+                                        (keydown.enter)="openMedia(file, $event)"
+                                        (keydown.space)="openMedia(file, $event); $event.preventDefault()"
+                                        appVisibleOnce
+                                        (visible)="onMediaVisible(file)"
+                                    >
+                                        @switch (mediaStatus(file.url)) {
+                                            @case ('ready') {
+                                                <img
+                                                    class="media-image"
+                                                    [src]="mediaObjectUrl(file.url)"
+                                                    [alt]="fileName(file)"
+                                                    (load)="onImageLoad(file, $event)"
+                                                />
+                                                <span class="tile-badge">GIF</span>
+                                            }
+                                            @case ('error') {
+                                                <div class="media-error">
+                                                    <lucide-icon [img]="alertIcon" />
+                                                    Could not decrypt this GIF
+                                                    <button
+                                                        type="button"
+                                                        class="media-retry"
+                                                        (click)="retryMedia(file, $event)"
+                                                    >
+                                                        Retry
+                                                    </button>
+                                                </div>
+                                            }
+                                            @default {
+                                                <app-skeleton-region label="Decrypting GIF…">
+                                                    <app-skeleton
+                                                        shape="rect"
+                                                        width="100%"
+                                                        height="6rem"
+                                                    />
+                                                </app-skeleton-region>
+                                            }
+                                        }
+                                    </li>
+                                }
+                                @case ('video') {
+                                    <li
+                                        class="media-tile video-tile"
+                                        appVisibleOnce
+                                        (visible)="onMediaVisible(file)"
+                                    >
+                                        @switch (mediaStatus(file.url)) {
+                                            @case ('ready') {
+                                                <video
+                                                    class="media-video"
+                                                    [src]="mediaObjectUrl(file.url)"
+                                                    controls
+                                                    preload="metadata"
+                                                ></video>
+                                            }
+                                            @case ('error') {
+                                                <div class="media-error">
+                                                    <lucide-icon [img]="alertIcon" />
+                                                    Could not decrypt this video
+                                                    <button
+                                                        type="button"
+                                                        class="media-retry"
+                                                        (click)="retryMedia(file, $event)"
+                                                    >
+                                                        Retry
+                                                    </button>
+                                                </div>
+                                            }
+                                            @default {
+                                                <div class="video-placeholder">
+                                                    <lucide-icon
+                                                        [img]="playIcon"
+                                                        class="play-overlay"
+                                                    />
+                                                    @if (file.duration_ms) {
+                                                        <span class="duration-badge">{{
+                                                            formatDuration(file.duration_ms)
+                                                        }}</span>
+                                                    }
+                                                </div>
+                                            }
+                                        }
+                                    </li>
+                                }
+                                @case ('audio') {
+                                    <li class="audio-row">
+                                        <button
+                                            type="button"
+                                            class="audio-play"
+                                            [disabled]="mediaStatus(file.url) !== 'ready'"
+                                            [attr.aria-label]="playingUrl() === file.url ? 'Pause' : 'Play'"
+                                            (click)="toggleAudio(file)"
+                                        >
+                                            <lucide-icon [img]="playingUrl() === file.url ? pauseIcon : playIcon" />
+                                        </button>
+                                        <span class="audio-waveform">
+                                            @for (bar of waveform(file); track $index) {
+                                                <span
+                                                    class="wave-bar"
+                                                    [style.height.%]="barHeight(bar)"
+                                                ></span>
+                                            }
+                                        </span>
+                                        <span class="audio-time">{{ formatDuration(file.duration_ms) }}</span>
+                                        @if (mediaStatus(file.url) === 'ready') {
+                                            <audio
+                                                [attr.data-audio-url]="file.url"
+                                                [src]="mediaObjectUrl(file.url)"
+                                                (ended)="onAudioEnded(file)"
+                                            ></audio>
+                                        } @else if (mediaStatus(file.url) === 'error') {
+                                            <lucide-icon
+                                                [img]="alertIcon"
+                                                class="audio-error"
+                                                title="Could not decrypt this voice message"
+                                            />
+                                            <button
+                                                type="button"
+                                                class="media-retry"
+                                                (click)="retryMedia(file, $event)"
+                                            >
+                                                Retry
+                                            </button>
+                                        }
+                                    </li>
+                                }
+                                @case ('sticker') {
+                                    <li class="sticker-tile">
+                                        @if (canOpenStickerPack()) {
+                                            <img
+                                                class="sticker-image is-interactive"
+                                                role="button"
+                                                tabindex="0"
+                                                [src]="file.url | publicObjectUrl"
+                                                [alt]="fileName(file)"
+                                                [attr.data-sticker-url]="file.url"
+                                                aria-label="Open sticker pack"
+                                                (click)="openStickerPack($event, file)"
+                                                (keydown.enter)="openStickerPack($event, file)"
+                                                (keydown.space)="openStickerPack($event, file)"
+                                            />
+                                        } @else {
+                                            <img
+                                                class="sticker-image"
+                                                [src]="file.url | publicObjectUrl"
+                                                [alt]="fileName(file)"
+                                            />
+                                        }
+                                    </li>
+                                }
+                                @case ('unavailable') {
+                                    <li class="attachment-item">
+                                        <div
+                                            class="attachment is-unavailable"
+                                            data-testid="attachment-unavailable"
+                                        >
+                                            <lucide-icon [img]="lockIcon" />
+                                            <span class="attachment-name">{{ fileName(file) }}</span>
+                                            <span class="attachment-size">{{ readableSize(file.size) }}</span>
+                                        </div>
+                                        <p class="attachment-note">{{ unavailableNote() }}</p>
+                                    </li>
+                                }
+                                @default {
+                                    <li class="attachment-item">
+                                        @if (file.decryptionKey) {
+                                            <button
+                                                type="button"
+                                                class="attachment is-download"
+                                                [disabled]="downloadStatus(file.url) === 'decrypting'"
+                                                [attr.aria-busy]="downloadStatus(file.url) === 'decrypting'"
+                                                [attr.aria-label]="'Decrypt and download ' + fileName(file)"
+                                                (click)="downloadFile(file, $event)"
+                                            >
+                                                <lucide-icon [img]="downloadIcon" />
+                                                <span class="attachment-name">{{ fileName(file) }}</span>
+                                                <span class="attachment-size">
+                                                    @if (downloadStatus(file.url) === 'decrypting') {
+                                                        Decrypting…
+                                                    } @else {
+                                                        {{ readableSize(file.size) }}
+                                                    }
+                                                </span>
+                                            </button>
+                                            @if (downloadError(file.url); as error) {
+                                                <p
+                                                    class="attachment-note is-error"
+                                                    role="alert"
+                                                >
+                                                    <lucide-icon [img]="alertIcon" />
+                                                    {{ error }}
+                                                </p>
+                                            }
+                                        } @else {
+                                            <div
+                                                class="attachment is-unavailable"
+                                                data-testid="attachment-unavailable"
+                                            >
+                                                <lucide-icon [img]="lockIcon" />
+                                                <span class="attachment-name">{{ fileName(file) }}</span>
+                                                <span class="attachment-size">{{ readableSize(file.size) }}</span>
+                                            </div>
+                                            <p class="attachment-note">{{ noKeyNote }}</p>
+                                        }
+                                    </li>
+                                }
+                            }
+                        }
+                    </ul>
+                }
+
+                @if (mediaLayout() === 'only') {
+                    <!-- The picture is the bubble, so the time sits on it in a small dark pill that reads over any image. -->
+                    <span class="media-time">
+                        {{ time() }}
+                        @if (isOwn()) {
+                            <lucide-icon
+                                class="media-tick"
+                                [img]="deliveryIcon()"
+                                [title]="deliveryTitle()"
+                            />
+                        }
+                    </span>
+                }
+            </div>
         </div>
     </div>
-
-    <!-- Reactions are plaintext metadata, not sealed content, so they render even for a message we
-         could not decrypt — a reaction says nothing about the content itself. -->
-    @if (reactionGroups().length || !selecting()) {
-        <div class="reactions">
-            @for (group of reactionGroups(); track group.emoji) {
-                <button
-                    type="button"
-                    class="reaction-pill"
-                    [class.is-mine]="group.mine"
-                    [attr.aria-pressed]="group.mine"
-                    [attr.aria-label]="group.emoji + ' reaction, ' + group.count"
-                    (click)="onPillClick(group.emoji)"
-                >
-                    <span
-                        class="reaction-emoji"
-                        [innerHTML]="group.emoji | twemoji"
-                    ></span>
-                    <span class="reaction-count">{{ group.count }}</span>
-                </button>
-            }
-
-            @if (!selecting()) {
-                <span class="reaction-add-wrap">
-                    <button
-                        type="button"
-                        class="reaction-add react-trigger"
-                        aria-label="Add a reaction"
-                        aria-haspopup="menu"
-                        [attr.aria-expanded]="pickerOpen()"
-                        (click)="togglePicker($event)"
-                    >
-                        <lucide-icon [img]="smilePlusIcon" />
-                    </button>
-
-                    @if (pickerOpen()) {
-                        <div
-                            class="reactions-picker"
-                            role="menu"
-                        >
-                            @for (emoji of quickReactions; track emoji) {
-                                <button
-                                    type="button"
-                                    role="menuitem"
-                                    class="picker-emoji"
-                                    (click)="pickReaction(emoji)"
-                                    [innerHTML]="emoji | twemoji"
-                                ></button>
-                            }
-                            <input
-                                type="text"
-                                class="picker-custom"
-                                placeholder="Other…"
-                                maxlength="8"
-                                aria-label="Enter a custom emoji reaction"
-                                [value]="customEmoji()"
-                                (input)="customEmoji.set($any($event.target).value)"
-                                (keydown.enter)="submitCustomEmoji()"
-                            />
-                        </div>
-                    }
-                </span>
-            }
-        </div>
-    }
 
     @if (message().isPinned) {
         <p class="pinned-tag">
@@ -339,7 +439,7 @@
         </p>
     }
 
-    <p class="meta">
+    <div class="meta">
         <span class="time">{{ time() }}</span>
 
         @if (message().isEdited) {
@@ -363,9 +463,6 @@
                     [class.is-read]="isFullyRead()"
                     [title]="deliveryTitle()"
                 />
-                @if (showReadCount()) {
-                    <span class="receipt-count">{{ readReceipt()!.readCount }}/{{ readReceipt()!.total }}</span>
-                }
             </span>
         }
 
@@ -380,5 +477,48 @@
         >
             <lucide-icon [img]="moreIcon" />
         </button>
-    </p>
+
+        <!-- Same row as the time, tick and actions: one footer line per message. Hover-revealed by
+             opacity only, so it holds its space and nothing shifts when it appears. -->
+        @if (!selecting()) {
+            <span class="reaction-add-wrap">
+                <button
+                    type="button"
+                    #reactTrigger
+                    class="reaction-add react-trigger"
+                    aria-label="Add a reaction"
+                    aria-haspopup="menu"
+                    [attr.aria-expanded]="pickerOpen()"
+                    (click)="togglePicker($event)"
+                >
+                    <lucide-icon [img]="smilePlusIcon" />
+                </button>
+
+                @if (pickerOpen()) {
+                    <app-reaction-picker
+                        [anchor]="reactTrigger"
+                        [mine]="myReactions()"
+                        [present]="presentReactions()"
+                        (picked)="pickReaction($event)"
+                        (closed)="closePicker()"
+                    />
+                }
+            </span>
+        }
+    </div>
+
+    <!-- Reactions are plaintext metadata, not sealed content, so they render even for a message we
+         could not decrypt — a reaction says nothing about the content itself. -->
+    @if (reactionGroups().length) {
+        <div class="reactions">
+            @for (group of reactionGroups(); track group.emoji) {
+                <app-reaction-chip
+                    [emoji]="group.emoji"
+                    [count]="group.count"
+                    [mine]="group.mine"
+                    (chipClick)="onPillClick(group.emoji)"
+                />
+            }
+        </div>
+    }
 </div>

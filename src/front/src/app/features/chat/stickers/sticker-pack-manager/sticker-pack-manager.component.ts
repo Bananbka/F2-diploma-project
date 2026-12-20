@@ -1,6 +1,5 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
-import { Router } from '@angular/router';
-import { ArrowDown, ArrowLeft, ArrowUp, Globe, Lock, LucideAngularModule, Plus, Trash2, Upload } from 'lucide-angular';
+import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, signal } from '@angular/core';
+import { ArrowDown, ArrowUp, Globe, Lock, LucideAngularModule, Plus, Trash2, Upload } from 'lucide-angular';
 import { firstValueFrom } from 'rxjs';
 
 import { Sticker, StickerPack, StickerPackSummary } from '../../../../core/models/sticker.model';
@@ -8,7 +7,14 @@ import { ProfileApiService } from '../../../../core/services/profile-api.service
 import { SessionService } from '../../../../core/services/session.service';
 import { StickerApiService } from '../../../../core/services/sticker-api.service';
 import { TwemojiPipe } from '../../../../shared/emoji/twemoji.pipe';
+import { ContextMenuDirective, ContextMenuProvider } from '../../../../shared/ui/context-menu/context-menu.directive';
+import { EmojiButtonComponent } from '../../../../shared/ui/emoji-field/emoji-button.component';
 import { EmojiPickerComponent } from '../../../../shared/ui/emoji-picker/emoji-picker.component';
+import { SkeletonComponent } from '../../../../shared/ui/skeleton/skeleton.component';
+import { SkeletonRegionComponent } from '../../../../shared/ui/skeleton/skeleton-region.component';
+import { PublicObjectUrlPipe } from '../../../../shared/utils/public-object-url';
+import { SettingsService } from '../../../settings/settings.service';
+import { StickerDiscoveryService } from '../sticker-discovery/sticker-discovery.service';
 
 /** Server-enforced caps, mirrored here only for UX — the backend is the real enforcer. */
 const MAX_PACKS = 50;
@@ -24,7 +30,7 @@ const MAX_STICKERS_PER_PACK = 120;
  */
 @Component({
     selector: 'app-sticker-pack-manager',
-    imports: [LucideAngularModule, EmojiPickerComponent, TwemojiPipe],
+    imports: [SkeletonComponent, SkeletonRegionComponent, LucideAngularModule, EmojiButtonComponent, EmojiPickerComponent, TwemojiPipe, ContextMenuDirective, PublicObjectUrlPipe],
     templateUrl: './sticker-pack-manager.component.html',
     styleUrl: './sticker-pack-manager.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -33,7 +39,8 @@ export class StickerPackManagerComponent {
     private readonly stickerApi = inject(StickerApiService);
     private readonly profileApi = inject(ProfileApiService);
     private readonly session = inject(SessionService);
-    private readonly router = inject(Router);
+    private readonly discovery = inject(StickerDiscoveryService);
+    private readonly settings = inject(SettingsService);
 
     readonly packs = signal<StickerPackSummary[]>([]);
     /** This screen only manages packs the signed-in user owns — `GET /stickers/packs/mine` also
@@ -61,7 +68,6 @@ export class StickerPackManagerComponent {
     readonly confirmingDeletePack = signal(false);
     readonly deletingPack = signal(false);
 
-    readonly arrowLeftIcon = ArrowLeft;
     readonly plusIcon = Plus;
     readonly trashIcon = Trash2;
     readonly globeIcon = Globe;
@@ -83,6 +89,14 @@ export class StickerPackManagerComponent {
 
     constructor() {
         void this.loadPacks();
+        // Free-form text in progress: a new pack name, a rename, or an emoji picked for the next upload.
+        const unregister = this.settings.registerDirtyCheck(
+            () =>
+                this.newTitle().trim() !== '' ||
+                this.uploadEmoji() !== '' ||
+                (this.packDetail() !== null && this.titleDraft().trim() !== this.packDetail()!.title)
+        );
+        inject(DestroyRef).onDestroy(unregister);
     }
 
     private async loadPacks(): Promise<void> {
@@ -220,6 +234,39 @@ export class StickerPackManagerComponent {
         }
     }
 
+    /** The same three actions as the row's inline buttons, with the same disabled conditions. */
+    stickerMenu(sticker: Sticker, index: number): ContextMenuProvider {
+        return () => {
+            const count = this.packDetail()?.stickers.length ?? 0;
+            const busy = this.busyStickerId() === sticker.id;
+            return [
+                {
+                    icon: ArrowUp,
+                    label: 'Move up',
+                    disabled: index === 0 || busy,
+                    disabledReason: busy ? 'Saving…' : 'Already first in the pack',
+                    action: () => void this.move(sticker, -1),
+                },
+                {
+                    icon: ArrowDown,
+                    label: 'Move down',
+                    disabled: index === count - 1 || busy,
+                    disabledReason: busy ? 'Saving…' : 'Already last in the pack',
+                    action: () => void this.move(sticker, 1),
+                },
+                { separator: true },
+                {
+                    icon: Trash2,
+                    label: 'Delete sticker',
+                    danger: true,
+                    disabled: busy,
+                    disabledReason: 'Saving…',
+                    action: () => void this.deleteSticker(sticker),
+                },
+            ];
+        };
+    }
+
     async deleteSticker(sticker: Sticker): Promise<void> {
         const detail = this.packDetail();
         if (!detail) {
@@ -303,11 +350,10 @@ export class StickerPackManagerComponent {
         }
     }
 
+    /** Discovery is a dialog of its own, so the settings dialog gets out of its way first. */
     async goToDiscovery(): Promise<void> {
-        await this.router.navigate(['/stickers/discover']);
-    }
-
-    async close(): Promise<void> {
-        await this.router.navigate(['/chats']);
+        if (await this.settings.requestClose()) {
+            this.discovery.open();
+        }
     }
 }

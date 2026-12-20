@@ -1,7 +1,21 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { DatePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
 import {
+    afterNextRender,
+    ChangeDetectionStrategy,
+    Component,
+    computed,
+    effect,
+    ElementRef,
+    inject,
+    Injector,
+    input,
+    signal,
+} from '@angular/core';
+import { Router } from '@angular/router';
+import {
+    Archive,
+    ArchiveRestore,
     ArrowLeft,
     Bell,
     BellOff,
@@ -10,9 +24,13 @@ import {
     ChevronRight,
     Copy,
     Crown,
+    Download,
+    Eraser,
     Link,
+    Lock,
     LogOut,
     LucideAngularModule,
+    MessageSquare,
     Search,
     Shield,
     ShieldAlert,
@@ -25,21 +43,49 @@ import {
 } from 'lucide-angular';
 import { firstValueFrom } from 'rxjs';
 
-import { computeMemberSetHash } from '../../../core/crypto/grants';
-import { verifyIdentityBinding, verifySignedPrekey } from '../../../core/crypto/identity';
-import { b64uDecode } from '../../../core/crypto/primitives';
 import { Chat, InviteLink, ParticipantRole, UserSearchResult } from '../../../core/models/chat.model';
 import { ChatRoster } from '../../../core/models/crypto.model';
 import { ChatApiService } from '../../../core/services/chat-api.service';
-import { ChatStoreService } from '../../../core/services/chat-store.service';
-import { ContactsApiService } from '../../../core/services/contacts-api.service';
+import { ChatPanelStoreService } from '../../../core/services/chat-panel-store.service';
+import { ChatStoreService, PRIVATE_CHAT_MISMATCH_NOTICE } from '../../../core/services/chat-store.service';
+import { ContactsStoreService } from '../../../core/services/contacts-store.service';
 import { CryptoApiService } from '../../../core/services/crypto-api.service';
+import { MembershipMismatchError } from '../../../core/services/crypto-errors';
 import { DirectoryService } from '../../../core/services/directory.service';
 import { SessionService } from '../../../core/services/session.service';
 import { AvatarComponent } from '../../../shared/ui/avatar/avatar.component';
-import { safetyNumberGroups } from '../../../shared/utils/display';
+import { ConfirmRequest, ConfirmService } from '../../../shared/ui/confirm-dialog/confirm.service';
+import { ContextMenuDirective, ContextMenuProvider } from '../../../shared/ui/context-menu/context-menu.directive';
+import { ContextMenuEntry } from '../../../shared/ui/context-menu/context-menu.model';
+import { HelpTipComponent } from '../../../shared/ui/help-tip/help-tip.component';
+import { SelectComponent, SelectOption } from '../../../shared/ui/select/select.component';
+import { SkeletonComponent } from '../../../shared/ui/skeleton/skeleton.component';
+import { SkeletonRegionComponent } from '../../../shared/ui/skeleton/skeleton-region.component';
+import { avatarKindFor, DELETED_USER_LABEL, safetyNumberGroups } from '../../../shared/utils/display';
+import { EncryptionPanelComponent } from '../encryption-panel/encryption-panel.component';
+import { ExportDialogComponent } from '../export-dialog/export-dialog.component';
+import { rosterMatchesMembers } from '../roster-commitment';
+import { SafetyNumberComponent } from '../safety-number/safety-number.component';
 
-interface MemberRow {
+/** Mirrors the server's `ROLE_RANK`: removal needs a strictly higher rank than the target. */
+const MEMBER_RANK: Record<ParticipantRole, number> = { owner: 3, admin: 2, member: 1 };
+
+/** `main` is Members for a group or channel and Profile for a private chat. */
+export type InfoTab = 'main' | 'encryption' | 'settings' | 'data';
+
+const INFO_TABS: readonly InfoTab[] = ['main', 'encryption', 'settings', 'data'];
+const TAB_KEY = 'chat-info-tab';
+
+function readStoredTab(): InfoTab {
+    try {
+        const value = sessionStorage.getItem(TAB_KEY);
+        return INFO_TABS.find((tab) => tab === value) ?? 'main';
+    } catch {
+        return 'main';
+    }
+}
+
+export interface MemberRow {
     userId: string;
     name: string;
     username: string | null;
@@ -49,25 +95,44 @@ interface MemberRow {
     isMe: boolean;
     /** True when the roster publishes an identity key for this member's device. */
     hasKeys: boolean;
+    /** The account was deleted; its retained keys verify old messages but receive nothing. */
+    deleted: boolean;
 }
 
 @Component({
     selector: 'app-chat-info',
-    imports: [RouterLink, LucideAngularModule, AvatarComponent, DatePipe],
+    imports: [HelpTipComponent, SkeletonComponent, SkeletonRegionComponent, 
+        SafetyNumberComponent,
+        LucideAngularModule,
+        AvatarComponent,
+        NgTemplateOutlet,
+        EncryptionPanelComponent,
+        SelectComponent,
+        DatePipe,
+        ExportDialogComponent,
+        ContextMenuDirective,
+    ],
     templateUrl: './chat-info.component.html',
     styleUrl: './chat-info.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,
+    host: { '[class.is-embedded]': 'embedded()' },
 })
 export class ChatInfoComponent {
     private readonly chatApi = inject(ChatApiService);
-    private readonly contactsApi = inject(ContactsApiService);
+    private readonly contactsStore = inject(ContactsStoreService);
     private readonly cryptoApi = inject(CryptoApiService);
     private readonly directory = inject(DirectoryService);
     private readonly session = inject(SessionService);
     private readonly store = inject(ChatStoreService);
     private readonly router = inject(Router);
+    private readonly confirm = inject(ConfirmService);
+    private readonly injector = inject(Injector);
+    private readonly panelStore = inject(ChatPanelStoreService);
+    private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
 
     readonly chatId = input.required<string>();
+    /** Shown inside the conversation's side panel (Profile tab) instead of as its own screen. */
+    readonly embedded = input(false);
 
     readonly chat = signal<Chat | null>(null);
     readonly roster = signal<ChatRoster | null>(null);
@@ -75,69 +140,135 @@ export class ChatInfoComponent {
     readonly loading = signal(true);
     readonly error = signal<string | null>(null);
     readonly busy = signal(false);
+    /** A failed action. Shown inline above the content; only a failed load replaces the content. */
+    readonly actionError = signal<string | null>(null);
+
+    /** Selected tab, kept for the session so reopening the panel lands where the user left off. */
+    readonly tab = signal<InfoTab>(readStoredTab());
+    /** The member whose profile is open in place of the tabs, if any. */
+    readonly selectedMemberId = signal<string | null>(null);
+    /** The selected member's safety number, shown inline in place of their profile. */
+    readonly safetyOpen = signal(false);
 
     readonly addOpen = signal(false);
     readonly addQuery = signal('');
     readonly addResults = signal<UserSearchResult[]>([]);
-    /** Ids saved as contacts during this visit, so the action can confirm itself. */
-    readonly contacted = signal(new Set<string>());
+    /** Derived from the shared contacts store, so it is right after a reload and updates at once. */
+    readonly savedIds = computed(() => new Set(this.contactsStore.contacts().map((c) => c.contact_id)));
+    /** The contact whose alias is being edited inline, and the draft text. */
+    readonly renamingContact = signal<string | null>(null);
+    readonly aliasDraft = signal('');
+
+    isSaved(userId: string): boolean {
+        return this.savedIds().has(userId);
+    }
+
+    startRenameContact(member: MemberRow): void {
+        this.aliasDraft.set(this.contactsStore.contactFor(member.userId)?.alias_name ?? '');
+        this.renamingContact.set(member.userId);
+    }
+
+    async commitRenameContact(member: MemberRow): Promise<void> {
+        if (this.renamingContact() !== member.userId) {
+            return;
+        }
+        this.renamingContact.set(null);
+        const contact = this.contactsStore.contactFor(member.userId);
+        if (!contact || (contact.alias_name ?? '') === this.aliasDraft().trim()) {
+            return;
+        }
+        if (await this.contactsStore.rename(contact, this.aliasDraft())) {
+            await this.directory.warm();
+            void this.store.loadChats();
+        } else {
+            this.actionError.set('Could not rename that contact.');
+        }
+    }
+
+    async removeContact(member: MemberRow): Promise<void> {
+        const contact = this.contactsStore.contactFor(member.userId);
+        if (!contact) {
+            return;
+        }
+        const confirmed = await this.confirm.ask({
+            title: 'Remove contact?',
+            message: `${member.name} is removed from your contacts. Your chat with them is not affected.`,
+            confirmLabel: 'Remove',
+            danger: true,
+        });
+        if (!confirmed) {
+            return;
+        }
+        if (await this.contactsStore.remove(contact)) {
+            await this.directory.warm();
+            void this.store.loadChats();
+        } else {
+            this.actionError.set('Could not remove that contact.');
+        }
+    }
+
+    /** The peer's picture. The detail endpoint leaves it NULL for private chats, so fall back to the list entry and the directory. */
+    readonly headerAvatarUrl = computed(() => {
+        const chat = this.chat();
+        if (!chat || chat.peer_is_deleted) {
+            return null;
+        }
+        if (chat.chat_type !== 'private') {
+            return chat.avatar_url;
+        }
+        const fromList = this.store.chats().find((c) => c.id === chat.id)?.avatar_url;
+        return chat.avatar_url ?? fromList ?? this.peer()?.avatarUrl ?? null;
+    });
 
     private addTimer: ReturnType<typeof setTimeout> | null = null;
 
     /**
-     * The anti-ghost check, run here as well as before key distribution.
+     * The anti-ghost check, run here as well as before key distribution (`rosterMatchesMembers`).
+     * This screen shows the roster, so it is where a failure has to be visible. Null until a roster
+     * has been fetched: nothing was checked, so nothing may be claimed.
      *
-     * Two independent things, both required — the same pair `KeyStoreService.verifyRoster` enforces
-     * before wrapping. This screen shows the roster, so it is where a failure has to be visible.
-     *
-     * **The binding signatures.** Each entry's X25519 key must be vouched for by that device's own
-     * Ed25519 signing key — the key a peer pins out of band as a safety number. This is the actual
-     * root of trust; without it the roster is merely what the server says it is.
-     *
-     * **The member set hash**, recomputed from the whole roster entry and compared against the
-     * epoch's stored commitment. Note `roster.members`, not `members.map(m => m.device_id)`: the
-     * commitment binds the key material now, precisely because hashing ids alone let a server keep
-     * the device set identical and swap one member's public key for its own.
+     * The members listed below come from the chat's participants, not from the roster, so the roster
+     * must also name nobody outside that list: otherwise "matches" would be said of a list that
+     * leaves out someone the keys go to. Both were fetched by the same `load`.
      */
     readonly memberSetVerified = computed(() => {
         const roster = this.roster();
-        if (!roster) {
+        const chat = this.chat();
+        if (!roster || !chat) {
             return null;
         }
-
-        const bindingsValid = roster.members.every((member) => {
-            const signingPublic = b64uDecode(member.signing_public_key);
-
-            const identityBound = verifyIdentityBinding(
-                member.user_id,
-                member.device_id,
-                b64uDecode(member.identity_public_key),
-                signingPublic,
-                b64uDecode(member.identity_key_signature)
-            );
-
-            if (!identityBound) {
-                return false;
-            }
-
-            if (!member.signed_prekey_public) {
-                return true;
-            }
-
-            return (
-                !!member.signed_prekey_signature &&
-                verifySignedPrekey(
-                    member.user_id,
-                    member.device_id,
-                    b64uDecode(member.signed_prekey_public),
-                    signingPublic,
-                    b64uDecode(member.signed_prekey_signature)
-                )
-            );
-        });
-
-        return bindingsValid && computeMemberSetHash(roster.members) === roster.member_set_hash;
+        return rosterMatchesMembers(
+            roster,
+            chat.participants.map((p) => p.user_id)
+        );
     });
+
+    /**
+     * The "Encrypted" badge (once "Key epoch verified", which read as a person having been verified) claims more than the commitment check: a reader takes it
+     * for "this chat's keys are fine". Withheld while a verified member's key changed or the send
+     * path raised a membership alarm, either of which this screen's own roster check cannot see.
+     */
+    readonly epochBadgeAllowed = computed(
+        () => this.store.keyChangedPeers().length === 0 && this.store.memberVerificationError() === null
+    );
+
+    readonly avatarKindFor = avatarKindFor;
+
+    readonly tabs = computed<{ id: InfoTab; label: string }[]>(() => [
+        { id: 'main', label: this.isPrivate() ? 'Profile' : this.isChannel() ? 'Subscribers' : 'Members' },
+        // A private chat keeps its Encryption card on the Profile tab, next to the one person it concerns.
+        ...(this.isPrivate() ? [] : [{ id: 'encryption' as const, label: 'Encryption' }]),
+        { id: 'settings', label: 'Settings' },
+        { id: 'data', label: 'Data' },
+    ]);
+
+    /** From the Encryption tab: open that member's safety number inline, with the usual back arrow. */
+    openSafetyFor(userId: string): void {
+        const member = this.members().find((m) => m.userId === userId);
+        if (member) {
+            this.openSafety(member);
+        }
+    }
 
     readonly isPrivate = computed(() => this.chat()?.chat_type === 'private');
     readonly isChannel = computed(() => this.chat()?.chat_type === 'channel');
@@ -154,6 +285,10 @@ export class ChatInfoComponent {
         const chat = this.chat();
         if (!chat) {
             return '';
+        }
+
+        if (chat.chat_type === 'private' && chat.peer_is_deleted) {
+            return DELETED_USER_LABEL;
         }
 
         if (chat.chat_type === 'private') {
@@ -192,12 +327,26 @@ export class ChatInfoComponent {
                 role: participant.role,
                 isMe: participant.user_id === me,
                 hasKeys: keyed.has(participant.user_id),
+                deleted: identity.deleted === true || (chat.peer_is_deleted === true && participant.user_id !== me),
             };
         });
     });
 
+    readonly selectedMember = computed(() => {
+        const id = this.selectedMemberId();
+        return id ? (this.members().find((m) => m.userId === id) ?? null) : null;
+    });
+
+    /** The counterpart in a private chat, shown on the Profile tab. */
+    readonly peer = computed(() => (this.isPrivate() ? (this.members().find((m) => !m.isMe) ?? null) : null));
+
     readonly peerId = computed(() => this.members().find((m) => !m.isMe)?.userId ?? null);
-    readonly membersWithoutKeys = computed(() => this.members().filter((m) => !m.hasKeys).length);
+    /** The counterpart's handle in a private chat. Never shown for a deleted account. */
+    readonly peerUsername = computed(() => {
+        const peer = this.isPrivate() ? this.members().find((m) => !m.isMe) : undefined;
+        return peer && !peer.deleted ? peer.username : null;
+    });
+    readonly membersWithoutKeys = computed(() => this.members().filter((m) => !m.hasKeys && !m.deleted).length);
     readonly safetyPreview = computed(() => safetyNumberGroups(this.safetyNumber() ?? '').slice(0, 3));
 
     /** Only an owner or admin may change membership; the API rejects a member outright. */
@@ -229,6 +378,7 @@ export class ChatInfoComponent {
     readonly chevronRightIcon = ChevronRight;
     readonly shieldIcon = Shield;
     readonly shieldCheckIcon = ShieldCheck;
+    readonly lockIcon = Lock;
     readonly shieldAlertIcon = ShieldAlert;
     readonly shieldOffIcon = ShieldOff;
     readonly logOutIcon = LogOut;
@@ -240,8 +390,15 @@ export class ChatInfoComponent {
     readonly checkIcon = Check;
     readonly crownIcon = Crown;
     readonly xIcon = X;
+    readonly downloadIcon = Download;
+    readonly eraserIcon = Eraser;
+    readonly messageIcon = MessageSquare;
+    /** The export dialog is open. */
+    readonly exportOpen = signal(false);
     readonly bellIcon = Bell;
     readonly bellOffIcon = BellOff;
+    readonly archiveIcon = Archive;
+    readonly unarchiveIcon = ArchiveRestore;
     readonly linkIcon = Link;
     readonly copyIcon = Copy;
 
@@ -257,6 +414,20 @@ export class ChatInfoComponent {
     readonly activeInviteLinks = computed(() => this.inviteLinks().filter((l) => l.is_active));
 
     /** A couple of presets rather than a raw date/number input — this is a rare, low-stakes action. */
+    readonly expiryOptions: readonly SelectOption[] = [
+        { value: 'none', label: 'Never' },
+        { value: '1d', label: 'In 1 day' },
+        { value: '7d', label: 'In 7 days' },
+    ];
+    readonly usesOptions: readonly SelectOption[] = [
+        { value: 'none', label: 'No limit' },
+        { value: '1', label: '1 use' },
+        { value: '10', label: '10 uses' },
+    ];
+    readonly roleOptions: readonly SelectOption[] = [
+        { value: 'admin', label: 'Admin' },
+        { value: 'member', label: 'Member' },
+    ];
     readonly expiryPreset = signal<'none' | '1d' | '7d'>('none');
     readonly maxUsesPreset = signal<'none' | '1' | '10'>('none');
 
@@ -284,13 +455,213 @@ export class ChatInfoComponent {
         return fromStore ?? false;
     });
 
+    /** Archived for this user only; read through the store so it follows the sidebar and other devices. */
+    readonly isArchived = computed(() => this.store.chats().find((c) => c.id === this.chatId())?.is_archived === true);
+
+    /** Archive or unarchive. Per-user and silent to everyone else; the store explains a failure. */
+    async toggleArchive(): Promise<void> {
+        await this.store.setArchived(this.chatId(), !this.isArchived());
+    }
+
     constructor() {
         effect(() => void this.load(this.chatId()));
+
+        // Remember where the user is, per chat, so coming back from another route lands in the same
+        // place. Gated on `loading` (read first, so it is tracked): mid-load the signals are reset
+        // and would overwrite the saved state before it has been restored.
+        effect(() => {
+            const loading = this.loading();
+            const chatId = this.chatId();
+            const tab = this.tab();
+            const memberId = this.selectedMemberId();
+            const safetyOpen = this.safetyOpen();
+            if (!loading) {
+                this.panelStore.saveInfoState(chatId, { tab, memberId, safetyOpen: memberId !== null && safetyOpen });
+            }
+        });
+    }
+
+    selectTab(tab: InfoTab): void {
+        this.actionError.set(null);
+        this.tab.set(tab);
+        try {
+            sessionStorage.setItem(TAB_KEY, tab);
+        } catch {
+            // Preference only.
+        }
+    }
+
+    /** Roving tabindex: arrows/Home/End move between tabs and select them. */
+    onTabKeydown(event: KeyboardEvent, host: HTMLElement): void {
+        const order = this.tabs().map((t) => t.id);
+        const index = order.indexOf(this.tab());
+        let next: number;
+        switch (event.key) {
+            case 'ArrowRight':
+                next = (index + 1) % order.length;
+                break;
+            case 'ArrowLeft':
+                next = (index - 1 + order.length) % order.length;
+                break;
+            case 'Home':
+                next = 0;
+                break;
+            case 'End':
+                next = order.length - 1;
+                break;
+            default:
+                return;
+        }
+        event.preventDefault();
+        this.selectTab(order[next]);
+        host.querySelector<HTMLElement>(`#chat-info-tab-${order[next]}`)?.focus();
+    }
+
+    openMember(member: MemberRow): void {
+        this.actionError.set(null);
+        this.selectedMemberId.set(member.userId);
+        this.safetyOpen.set(false);
+        afterNextRender(() => this.element.nativeElement.querySelector<HTMLElement>('.sub-back')?.focus(), {
+            injector: this.injector,
+        });
+    }
+
+    /** Back to the list; focus returns to the row that was opened, which is re-rendered by then. */
+    closeMember(): void {
+        const id = this.selectedMemberId();
+        this.actionError.set(null);
+        this.selectedMemberId.set(null);
+        this.safetyOpen.set(false);
+        if (id) {
+            afterNextRender(
+                () => this.element.nativeElement.querySelector<HTMLElement>(`[data-member-id="${id}"]`)?.focus(),
+                { injector: this.injector }
+            );
+        }
+    }
+
+    /** Escape inside a member profile goes back one level and is not seen by the panel's own handler. */
+    onMemberEscape(event: Event): void {
+        event.preventDefault();
+        event.stopPropagation();
+        if (this.safetyOpen()) {
+            this.closeSafety();
+        } else {
+            this.closeMember();
+        }
+    }
+
+    /** Show the member's safety number inside the panel rather than navigating away from it. */
+    openSafety(member: MemberRow): void {
+        this.actionError.set(null);
+        this.selectedMemberId.set(member.userId);
+        this.safetyOpen.set(true);
+        afterNextRender(() => this.element.nativeElement.querySelector<HTMLElement>('.sub-back')?.focus(), {
+            injector: this.injector,
+        });
+    }
+
+    /** Back from the safety number to the member's profile. */
+    closeSafety(): void {
+        this.safetyOpen.set(false);
+        afterNextRender(() => this.element.nativeElement.querySelector<HTMLElement>('.sub-back')?.focus(), {
+            injector: this.injector,
+        });
+    }
+
+    /** Try the load again after it failed. */
+    retry(): void {
+        void this.load(this.chatId());
+    }
+
+    /** Open (or create) the private chat with this member. The server returns the existing one if there is one. */
+    async messageMember(member: MemberRow): Promise<void> {
+        this.busy.set(true);
+        try {
+            const chat = await firstValueFrom(this.chatApi.createPrivateChat(member.userId));
+            // Pinned to the person chosen here; a response naming anyone else is not opened.
+            this.store.adoptCreatedPrivateChat(chat, member.userId);
+            // The chat exists now; a failed list refresh must not strand the user on this screen.
+            try {
+                await this.store.loadChats();
+            } catch {
+                // The list catches up on the next refresh or realtime event.
+            }
+            await this.router.navigate(['/chats', chat.id]);
+        } catch (error) {
+            // A refused chat is an alarm with its own wording, not an ordinary failure to open.
+            this.actionError.set(
+                error instanceof MembershipMismatchError
+                    ? PRIVATE_CHAT_MISMATCH_NOTICE
+                    : 'Could not open a chat with that person.'
+            );
+        } finally {
+            this.busy.set(false);
+        }
+    }
+
+    async confirmMakeOwner(member: MemberRow): Promise<void> {
+        await this.confirmThen(
+            {
+                title: 'Make this member the owner?',
+                message: `${member.name} becomes the owner and you become an admin. Only they can hand it back.`,
+                confirmLabel: 'Make owner',
+            },
+            async () => {
+                this.confirming.set(`owner:${member.userId}`);
+                await this.transferOwnership(member.userId);
+            }
+        );
+    }
+
+    async confirmRemove(member: MemberRow): Promise<void> {
+        await this.confirmThen(
+            {
+                title: 'Remove this member?',
+                message: `${member.name} is removed and the chat rotates its keys, so they cannot read anything sent afterwards.`,
+                confirmLabel: 'Remove',
+                danger: true,
+            },
+            async () => {
+                if (await this.removeMember(member.userId)) {
+                    this.closeMember();
+                }
+            }
+        );
+    }
+
+    async clearHistory(): Promise<void> {
+        await this.confirmThen(
+            {
+                title: 'Clear history?',
+                message:
+                    'This clears the conversation for you only. Everyone else keeps their copy, and new messages will still arrive.',
+                confirmLabel: 'Clear history',
+                danger: true,
+            },
+            async () => {
+                if (!(await this.store.clearHistory(this.chatId()))) {
+                    this.actionError.set('Could not clear the history.');
+                }
+            }
+        );
     }
 
     private async load(chatId: string): Promise<void> {
         this.loading.set(true);
         this.error.set(null);
+        // The panel keeps one instance across chat switches, so nothing from the previous chat may
+        // survive into this one (a stale roster would be verified against the wrong epoch).
+        this.chat.set(null);
+        this.roster.set(null);
+        this.safetyNumber.set(null);
+        this.inviteLinks.set([]);
+        this.selectedMemberId.set(null);
+        this.safetyOpen.set(false);
+        // Another chat starts from the default; the same chat (route round-trip, reload after an
+        // add) resumes where it was.
+        const saved = this.panelStore.infoState(chatId);
+        this.tab.set(saved?.tab ?? readStoredTab());
 
         try {
             // `GET /chats/{id}` is the only endpoint that populates participants — the list endpoint
@@ -304,9 +675,14 @@ export class ChatInfoComponent {
             // which is what stops DM messages rendering as "Member 1a2b3c4d".
             if (chat.chat_type === 'private') {
                 const peer = chat.participants.find((p) => p.user_id !== this.session.user()?.id);
-                const listTitle = this.store.chats().find((c) => c.id === chatId)?.title ?? null;
+                const listChat = this.store.chats().find((c) => c.id === chatId);
+                const listTitle = listChat?.title ?? null;
                 if (peer) {
-                    this.directory.rememberPrivateChatPeer(peer.user_id, listTitle, chat.avatar_url);
+                    this.directory.rememberPrivateChatPeer(
+                        peer.user_id,
+                        listTitle,
+                        listChat?.avatar_url ?? chat.avatar_url
+                    );
                 }
             }
 
@@ -327,6 +703,15 @@ export class ChatInfoComponent {
                 }
             }
 
+            // A remembered member who has since left (or been removed) is dropped, not shown blank.
+            if (saved?.memberId) {
+                const member = this.members().find((m) => m.userId === saved.memberId);
+                if (member) {
+                    this.selectedMemberId.set(member.userId);
+                    this.safetyOpen.set(saved.safetyOpen && this.canShowSafety(member));
+                }
+            }
+
             if (this.canManageInvites()) {
                 await this.loadInviteLinks(chatId);
             }
@@ -335,6 +720,10 @@ export class ChatInfoComponent {
         } finally {
             this.loading.set(false);
         }
+    }
+
+    canShowSafety(member: MemberRow): boolean {
+        return !member.isMe && !member.deleted && member.hasKeys && !this.isChannel();
     }
 
     private async loadInviteLinks(chatId: string): Promise<void> {
@@ -428,7 +817,21 @@ export class ChatInfoComponent {
      * unreachable there by construction.
      */
     canChangeRole(member: MemberRow): boolean {
-        return this.canManage() && !member.isMe && member.role !== 'owner' && !this.isPrivate();
+        // The server's `change_role` is owner-only; an admin would be shown a control that always fails.
+        return this.isOwner() && !member.isMe && member.role !== 'owner' && !this.isPrivate();
+    }
+
+    /**
+     * Removal follows the server's rank rule: the actor must outrank the target strictly, so an
+     * owner can remove admins and members, an admin can remove members only, and nobody removes an
+     * equal or a superior.
+     */
+    canRemove(member: MemberRow): boolean {
+        const me = this.members().find((m) => m.isMe);
+        if (!me?.role || !member.role || member.isMe) {
+            return false;
+        }
+        return MEMBER_RANK[me.role] > MEMBER_RANK[member.role];
     }
 
     /** Only the owner, and only to someone who is not already the owner. */
@@ -455,7 +858,7 @@ export class ChatInfoComponent {
             await this.load(this.chatId());
             await this.store.loadChats();
         } catch {
-            this.error.set('Could not transfer ownership.');
+            this.actionError.set('Could not transfer ownership.');
         } finally {
             this.busy.set(false);
         }
@@ -469,12 +872,17 @@ export class ChatInfoComponent {
      * messengers deleting a conversation only removes your own copy.
      */
     async deleteChat(): Promise<void> {
-        if (this.confirming() !== 'delete') {
-            this.confirming.set('delete');
+        const noun = this.isChannel() ? 'channel' : 'chat';
+        const confirmed = await this.confirm.ask({
+            title: `Delete ${noun} for everyone?`,
+            message: `Deleting removes the ${noun} and every message in it for everyone, not just for you. This cannot be undone.`,
+            confirmLabel: 'Delete permanently',
+            danger: true,
+        });
+        if (!confirmed) {
             return;
         }
 
-        this.confirming.set(null);
         this.busy.set(true);
         try {
             await firstValueFrom(this.chatApi.deleteChat(this.chatId()));
@@ -482,7 +890,7 @@ export class ChatInfoComponent {
             await this.store.loadChats();
             await this.router.navigate(['/chats']);
         } catch {
-            this.error.set('Could not delete this chat.');
+            this.actionError.set('Could not delete this chat.');
         } finally {
             this.busy.set(false);
         }
@@ -498,7 +906,7 @@ export class ChatInfoComponent {
             await firstValueFrom(this.chatApi.changeRole(this.chatId(), userId, role));
             await this.load(this.chatId());
         } catch {
-            this.error.set('Could not change that role.');
+            this.actionError.set('Could not change that role.');
         } finally {
             this.busy.set(false);
         }
@@ -513,11 +921,13 @@ export class ChatInfoComponent {
     async addContact(member: MemberRow): Promise<void> {
         this.busy.set(true);
         try {
-            await firstValueFrom(this.contactsApi.addContact(member.userId, member.name));
-            this.contacted.update((ids) => new Set(ids).add(member.userId));
+            if (!(await this.contactsStore.add(member.userId, member.name))) {
+                throw new Error('add failed');
+            }
             await this.directory.warm();
+            void this.store.loadChats();
         } catch {
-            this.error.set('Could not add that contact.');
+            this.actionError.set('Could not add that contact.');
         } finally {
             this.busy.set(false);
         }
@@ -557,26 +967,106 @@ export class ChatInfoComponent {
             await this.load(this.chatId());
             await this.store.loadChats();
         } catch {
-            this.error.set('Could not add that person.');
+            this.actionError.set('Could not add that person.');
         } finally {
             this.busy.set(false);
         }
     }
 
-    async removeMember(userId: string): Promise<void> {
+    /**
+     * Right-click menu for one roster row. Each entry reuses the predicate of the inline control it
+     * mirrors (`canChangeRole`, `canTransferTo`, `canRemove`), which in turn follow the server's
+     * rules; the server remains the enforcement, this only avoids offering what it would refuse. The
+     * destructive entries ask first, since a menu item is one stray click away.
+     */
+    memberMenu(member: MemberRow): ContextMenuProvider {
+        return () => {
+            const entries: ContextMenuEntry[] = [];
+
+            if (!member.isMe && !member.deleted && member.hasKeys && !this.isChannel()) {
+                entries.push({
+                    icon: ShieldCheck,
+                    label: 'Safety number',
+                    action: () => this.openSafety(member),
+                });
+            }
+            if (!member.isMe && !member.deleted && !this.isPrivate()) {
+                entries.push({
+                    icon: MessageSquare,
+                    label: 'Message',
+                    action: () => void this.messageMember(member),
+                });
+            }
+            if (!member.isMe && !member.deleted && !this.isSaved(member.userId)) {
+                entries.push({
+                    icon: BookmarkPlus,
+                    label: 'Save as contact',
+                    action: () => void this.addContact(member),
+                });
+            }
+            if (this.canChangeRole(member)) {
+                const next: ParticipantRole = member.role === 'admin' ? 'member' : 'admin';
+                entries.push({
+                    icon: UserPlus,
+                    label: next === 'admin' ? 'Make admin' : 'Make member',
+                    action: () => void this.setRole(member.userId, next),
+                });
+            }
+            if (this.canTransferTo(member)) {
+                entries.push({
+                    icon: Crown,
+                    label: 'Make owner',
+                    action: () => void this.confirmMakeOwner(member),
+                });
+            }
+            if (this.canRemove(member)) {
+                entries.push({ separator: true });
+                entries.push({
+                    icon: UserMinus,
+                    label: 'Remove from chat',
+                    danger: true,
+                    action: () => void this.confirmRemove(member),
+                });
+            }
+            return entries;
+        };
+    }
+
+    private async confirmThen(request: ConfirmRequest, run: () => Promise<void>): Promise<void> {
+        if (await this.confirm.ask(request)) {
+            await run();
+        }
+    }
+
+    async removeMember(userId: string): Promise<boolean> {
         this.busy.set(true);
+        this.actionError.set(null);
         try {
             await firstValueFrom(this.chatApi.removeParticipants(this.chatId(), [userId]));
             await this.load(this.chatId());
             await this.store.loadChats();
+            return true;
         } catch {
-            this.error.set('Could not remove that member.');
+            this.actionError.set('Could not remove that member.');
+            return false;
         } finally {
             this.busy.set(false);
         }
     }
 
     async leave(): Promise<void> {
+        const confirmed = await this.confirm.ask({
+            title: this.isChannel() ? 'Unsubscribe from channel?' : 'Leave chat?',
+            message: this.isChannel()
+                ? 'You will stop receiving posts from this channel and cannot rejoin without being added again.'
+                : 'Leaving rotates the group key, so nothing sent after you go will be readable with the key you hold. You cannot rejoin without being added again.',
+            confirmLabel: this.isChannel() ? 'Unsubscribe' : 'Leave',
+            danger: true,
+        });
+        if (!confirmed) {
+            return;
+        }
+
         this.busy.set(true);
         try {
             await firstValueFrom(this.chatApi.leaveChat(this.chatId()));
@@ -584,7 +1074,7 @@ export class ChatInfoComponent {
             await this.store.loadChats();
             await this.router.navigate(['/chats']);
         } catch {
-            this.error.set('Could not leave this chat.');
+            this.actionError.set('Could not leave this chat.');
         } finally {
             this.busy.set(false);
         }

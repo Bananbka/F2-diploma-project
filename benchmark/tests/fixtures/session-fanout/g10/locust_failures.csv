@@ -1,0 +1,3 @@
+Method,Name,Error,Occurrences,First Seen,Last Seen
+WS,deliver [group10],TimeoutError('no WS delivery within 10s'),2,2026-12-05T20:04:45Z,2026-12-05T20:04:45Z
+POST,POST /messages [group10],RuntimeError('429 RATE_LIMITED'),3,2026-12-05T20:04:42Z,2026-12-05T20:04:46Z

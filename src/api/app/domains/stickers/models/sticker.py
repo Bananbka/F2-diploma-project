@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import ForeignKey, Integer, String, Text
+from sqlalchemy import ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -21,8 +21,12 @@ class Sticker(Base):
         ForeignKey("sticker_packs.id", ondelete="CASCADE"), nullable=False, index=True
     )
 
-    image_url: Mapped[str] = mapped_column(Text, nullable=False)
+    image_url: Mapped[str] = mapped_column(Text, nullable=False, index=True)
     emoji: Mapped[str] = mapped_column(String(8), nullable=False)
     position: Mapped[int] = mapped_column(Integer, nullable=False)
 
     pack = relationship("StickerPack", back_populates="stickers")
+
+    __table_args__ = (
+        UniqueConstraint("pack_id", "position", name="uq_stickers_pack_position"),
+    )

@@ -1,24 +1,13 @@
-<header class="head">
-    <button
-        type="button"
-        class="back"
-        aria-label="Back"
-        (click)="close()"
-    >
-        <lucide-icon [img]="arrowLeftIcon" />
-    </button>
-    <h2>Your profile</h2>
-</header>
-
-<div class="body">
-    <form
-        [formGroup]="form"
-        (ngSubmit)="save()"
-    >
-        <div class="identity">
-            <label class="avatar-picker">
+<form
+    [formGroup]="form"
+    (ngSubmit)="save()"
+>
+    <div class="identity">
+        <label class="avatar-picker">
+            <span class="avatar-frame">
                 <app-avatar
                     size="lg"
+                    [decorative]="true"
                     [name]="form.controls.fullName.value || 'You'"
                     [seed]="user()?.id ?? ''"
                     [imageUrl]="avatarUrl()"
@@ -26,247 +15,168 @@
                 <span class="avatar-overlay">
                     <lucide-icon [img]="cameraIcon" />
                 </span>
-                <input
-                    type="file"
-                    accept="image/*"
-                    class="sr-only"
-                    (change)="onAvatarPicked($event)"
-                />
-                <span class="sr-only">Change avatar</span>
-            </label>
+                <!-- Always visible, so the circle reads as a control without needing a hover. -->
+                <span
+                    class="avatar-badge"
+                    aria-hidden="true"
+                >
+                    <lucide-icon [img]="cameraIcon" />
+                </span>
+            </span>
+            <input
+                type="file"
+                accept="image/*"
+                class="sr-only"
+                (change)="onAvatarPicked($event)"
+            />
+            <span class="avatar-action">{{ avatarUrl() ? 'Change photo' : 'Add photo' }}</span>
+        </label>
 
-            <p class="identity-hint">
-                @if (uploading()) {
-                    Uploading…
-                } @else {
-                    Your avatar is stored unencrypted and is visible to anyone who can see your profile.
-                }
-            </p>
-        </div>
+        @if (avatarUrl() && !uploading()) {
+            <button
+                type="button"
+                class="link-button"
+                (click)="removeAvatar()"
+            >
+                <lucide-icon [img]="trashIcon" />
+                Remove photo
+            </button>
+        }
 
-        <div class="fields">
-            <div class="field">
-                <label for="fullName">Full name</label>
+        <p class="identity-hint">
+            @if (uploading()) {
+                Uploading…
+            } @else {
+                Your avatar is public and stored unencrypted.
+                <app-help-tip key="avatarPublic" />
+            }
+        </p>
+    </div>
+
+    <div class="fields">
+        <div class="field">
+            <label
+                for="fullName"
+                class="required"
+                >Full name</label
+            >
+            <div class="emoji-input-wrap">
                 <input
+                    #fullNameField
                     id="fullName"
+                    aria-required="true"
                     type="text"
                     autocomplete="name"
                     formControlName="fullName"
                     [attr.aria-invalid]="isInvalid(form.controls.fullName)"
                 />
-                @if (messageFor('fullName'); as message) {
-                    <p class="hint is-error">{{ message }}</p>
-                }
+                <app-emoji-button [target]="fullNameField" />
             </div>
+            @if (messageFor('fullName'); as message) {
+                <p class="hint is-error">{{ message }}</p>
+            }
+        </div>
 
-            <div class="field">
-                <label for="username">Username</label>
-                <input
-                    id="username"
-                    type="text"
-                    autocomplete="username"
-                    formControlName="username"
-                    [attr.aria-invalid]="isInvalid(form.controls.username)"
-                />
-                @if (messageFor('username'); as message) {
-                    <p class="hint is-error">{{ message }}</p>
-                } @else {
-                    <p class="hint">Other people find you by this.</p>
-                }
-            </div>
+        <div class="field">
+            <label
+                for="username"
+                class="required"
+                >Username</label
+            >
+            <input
+                id="username"
+                aria-required="true"
+                type="text"
+                autocomplete="username"
+                formControlName="username"
+                [attr.aria-invalid]="isInvalid(form.controls.username)"
+            />
+            @if (messageFor('username'); as message) {
+                <p class="hint is-error">{{ message }}</p>
+            } @else {
+                <p class="hint">Other people find you by this.</p>
+            }
+        </div>
 
-            <div class="field">
-                <label for="bio">Bio</label>
+        <div class="field">
+            <label for="bio">Bio</label>
+            <div class="emoji-input-wrap is-multiline">
                 <textarea
+                    #bioField
                     id="bio"
                     rows="3"
                     placeholder="Something about you"
                     formControlName="bio"
                 ></textarea>
+                <app-emoji-button [target]="bioField" />
             </div>
         </div>
 
-        @if (error()) {
-            <p
-                class="error"
-                role="alert"
-            >
-                {{ error() }}
-            </p>
+        @if (user()?.email) {
+            <div class="field">
+                <label for="email">Email</label>
+                <input
+                    id="email"
+                    type="email"
+                    readonly
+                    [value]="user()?.email"
+                />
+            </div>
         }
 
-        @if (saved()) {
-            <p
-                class="saved"
-                role="status"
-            >
-                Profile saved.
-            </p>
+        @if (user()?.phone_number) {
+            <div class="field">
+                <label for="phone">Phone</label>
+                <input
+                    id="phone"
+                    type="tel"
+                    readonly
+                    [value]="user()?.phone_number"
+                />
+            </div>
         }
+    </div>
 
-        <button
-            type="submit"
-            class="submit"
-            [disabled]="saving() || uploading()"
+    @if (error()) {
+        <p
+            class="error"
+            role="alert"
         >
-            {{ saving() ? 'Saving…' : 'Save profile' }}
-        </button>
-    </form>
-
-    <section class="group">
-        <p class="section">Security</p>
-        <button
-            type="button"
-            class="tile"
-            (click)="goToPassword()"
-        >
-            <span class="tile-icon">
-                <lucide-icon [img]="keyIcon" />
-            </span>
-            <span class="tile-text">
-                <span class="tile-title">Change password</span>
-                <span class="tile-sub">Keeps your message history — your keys are re-sealed, not replaced.</span>
-            </span>
-        </button>
-    </section>
-
-    <section class="group">
-        <p class="section">Stickers</p>
-        <button
-            type="button"
-            class="tile"
-            (click)="goToStickers()"
-        >
-            <span class="tile-icon">
-                <lucide-icon [img]="stickerIcon" />
-            </span>
-            <span class="tile-text">
-                <span class="tile-title">Manage sticker packs</span>
-                <span class="tile-sub">Create packs, add stickers, and browse public ones to subscribe to.</span>
-            </span>
-        </button>
-    </section>
-
-    <section class="group">
-        <p class="section">Your devices</p>
-
-        @if (devicesLoading()) {
-            <p class="muted small">Loading…</p>
-        } @else if (devices().length === 0) {
-            <p class="muted small">No devices have published keys for this account yet.</p>
-        } @else {
-            <ul class="devices">
-                @for (device of devices(); track device.device_id) {
-                    <li class="device">
-                        <span class="device-text">
-                            <span class="device-name">
-                                {{ device.display_name || 'Unnamed device' }}
-                                @if (device.isThis) {
-                                    <span class="device-tag">This device</span>
-                                }
-                            </span>
-                            <span class="device-sub">
-                                Key v{{ device.version }} · added {{ device.created_at | date: 'd MMM y' }}
-                                @if (device.signed_prekey_created_at) {
-                                    · prekey rotated {{ device.signed_prekey_created_at | date: 'd MMM y' }}
-                                } @else {
-                                    · no signed prekey yet
-                                }
-                            </span>
-                        </span>
-
-                        <!-- Rotation re-seals the private bundle with the in-memory KEK from unlock,
-                             which only the device that unlocked it holds — so this is only offered
-                             for the current device, never for another one in the list. -->
-                        @if (device.isThis) {
-                            <button
-                                type="button"
-                                class="device-action is-neutral"
-                                [disabled]="rotatingPrekey()"
-                                aria-label="Rotate this device's signed prekey"
-                                (click)="rotatePrekey()"
-                            >
-                                <lucide-icon [img]="rotateIcon" />
-                                {{ rotatingPrekey() ? 'Rotating…' : 'Rotate prekey' }}
-                            </button>
-                        }
-
-                        <!-- Revoking your own device would lock this session out of its keys with no
-                             way back, so it is not offered. The last remaining device is likewise
-                             excluded: the server refuses it, because an account with no device can
-                             read nothing and cannot publish a replacement. -->
-                        @if (!device.isThis && devices().length > 1) {
-                            @if (confirmingDevice() === device.device_id) {
-                                <button
-                                    type="button"
-                                    class="device-action is-confirm"
-                                    [disabled]="revoking()"
-                                    (click)="revokeDevice(device.device_id)"
-                                >
-                                    Revoke?
-                                </button>
-                                <button
-                                    type="button"
-                                    class="device-action"
-                                    [disabled]="revoking()"
-                                    (click)="cancelRevoke()"
-                                >
-                                    Cancel
-                                </button>
-                            } @else {
-                                <button
-                                    type="button"
-                                    class="device-action"
-                                    [disabled]="revoking()"
-                                    [attr.aria-label]="'Revoke ' + (device.display_name || 'this device')"
-                                    (click)="revokeDevice(device.device_id)"
-                                >
-                                    Revoke
-                                </button>
-                            }
-                        }
-                    </li>
-                }
-            </ul>
-        }
-
-        @if (deviceError()) {
-            <p
-                class="error-line"
-                role="alert"
-            >
-                {{ deviceError() }}
-            </p>
-        }
-
-        @if (prekeyError()) {
-            <p
-                class="error-line"
-                role="alert"
-            >
-                {{ prekeyError() }}
-            </p>
-        }
-
-        @if (prekeyRotated()) {
-            <p
-                class="saved-line"
-                role="status"
-            >
-                Signed prekey rotated.
-            </p>
-        }
-
-        <p class="muted small">
-            Revoke a device you no longer have. Your encrypted chats re-key immediately, so nothing sent afterwards can
-            be read with the keys it holds — but it keeps whatever it already received, which no server can take back.
+            {{ error() }}
+            @if (failedUpload()) {
+                <button
+                    type="button"
+                    class="retry"
+                    (click)="retryUpload()"
+                >
+                    Retry
+                </button>
+            }
         </p>
+    }
 
-        <p class="muted small">
-            Rotating your signed prekey gives forward secrecy to future messages: after one further rotation, someone
-            who steals this device's keys can no longer use them to open messages sent under an older prekey. (The most
-            recently retired prekey is kept for one extra rotation, so a message already in flight when you rotate still
-            arrives.) It does not change your identity key or re-key any chat.
+    @if (saved()) {
+        <p
+            class="saved"
+            role="status"
+        >
+            Profile saved.
         </p>
-    </section>
-</div>
+    }
+
+    <button
+        type="submit"
+        class="submit"
+        [disabled]="saving() || uploading()"
+    >
+        {{ saving() ? 'Saving…' : 'Save profile' }}
+    </button>
+</form>
+
+@if (cropFile(); as file) {
+    <app-avatar-cropper
+        [file]="file"
+        (applied)="onCropApplied($event)"
+        (cancelled)="cancelCrop()"
+    />
+}

@@ -12,6 +12,9 @@ import websockets
 
 from app.domains.crypto.reference.ratchet import SenderChain
 
+from tests.crypto.otp_helpers import plant_known_otp
+from tests.crypto.sealing import send_sealed
+from tests.crypto.test_message_crud_api import _insert_legacy
 from tests.crypto.test_epoch_api import _group_with, _publish_identity
 from tests.crypto.test_identity_api import _register_user, rate_limit_bypass_headers
 from tests.crypto.test_rotation_api import _publish_chain, _seal
@@ -31,23 +34,13 @@ def _cookie_header(client: httpx.AsyncClient) -> str:
 
 
 async def _read_otp(key: str) -> str:
-    """Read a one-time code straight out of Redis.
+    """Obtain a usable one-time code for `key` (Redis holds only its HMAC; see otp_helpers).
 
     The code only ever reaches the user by email, and there is no mail server in the test
     environment. Reading it here keeps the reset flow testable end to end without adding a
     back door to the application itself.
     """
-    from redis.asyncio import Redis
-
-    from app.core.config import settings
-
-    redis = Redis.from_url(settings.REDIS_URL, decode_responses=True)
-    try:
-        code = await redis.get(key)
-        assert code, f"no OTP stored at {key}"
-        return code
-    finally:
-        await redis.aclose()
+    return await plant_known_otp(key)
 
 
 async def _publish_identity_with_device(client, user_id, device_id=None):
@@ -125,7 +118,7 @@ async def test_edit_is_rejected_under_a_stale_epoch():
         r = await alice.post(
             "/messages/", json={"chat_id": str(chat_id), "envelope": envelope}
         )
-        assert r.status_code == 200, r.text
+        assert r.status_code == 201, r.text
         message_id = r.json()["data"]["_id"]
 
         # Carol is removed, which re-keys the chat. Carol keeps every key she already held.
@@ -232,8 +225,8 @@ async def test_envelope_rejected_when_chat_has_no_crypto_settings():
             "/messages/", json={"chat_id": str(chat_id), "envelope": forged_envelope}
         )
 
-        assert r.status_code == 400, r.text
-        assert r.json()["error_code"] == "ENVELOPE_NOT_ALLOWED"
+        assert r.status_code == 409, r.text
+        assert r.json()["error_code"] == "CRYPTO_NOT_ENABLED"
     finally:
         await alice.aclose()
         await bob.aclose()
@@ -241,18 +234,17 @@ async def test_envelope_rejected_when_chat_has_no_crypto_settings():
 
 async def test_edit_with_envelope_rejected_when_chat_has_no_crypto_settings():
     """Same hole, reached through PUT: the edit path fell through to acceptance just as
-    unconditionally when `chat_settings` was None."""
+    unconditionally when `chat_settings` was None.
+
+    Nothing can send into such a chat any more, so the message being edited is a pre-migration
+    legacy document planted straight into Mongo — the only kind that can exist there.
+    """
     alice, alice_id = await _register_user()
     bob, bob_id = await _register_user()
 
     try:
         chat_id = await _group_with(alice, bob_id)
-
-        r = await alice.post(
-            "/messages/", json={"chat_id": str(chat_id), "encrypted_content": "hello"}
-        )
-        assert r.status_code == 200, r.text
-        message_id = r.json()["data"]["_id"]
+        message_id = await _insert_legacy(chat_id, alice_id, "hello")
 
         forged_envelope = {
             "v": 1,
@@ -268,8 +260,8 @@ async def test_edit_with_envelope_rejected_when_chat_has_no_crypto_settings():
             f"/messages/{message_id}", json={"envelope": forged_envelope}
         )
 
-        assert r.status_code == 400, r.text
-        assert r.json()["error_code"] == "ENVELOPE_NOT_ALLOWED"
+        assert r.status_code == 409, r.text
+        assert r.json()["error_code"] == "CRYPTO_NOT_ENABLED"
     finally:
         await alice.aclose()
         await bob.aclose()
@@ -301,7 +293,7 @@ async def test_envelope_still_accepted_once_the_chat_is_actually_encrypted():
             "/messages/", json={"chat_id": str(chat_id), "envelope": envelope}
         )
 
-        assert r.status_code == 200, r.text
+        assert r.status_code == 201, r.text
         assert r.json()["data"]["content_format"] == "sender_keys_v1"
     finally:
         await alice.aclose()
@@ -314,11 +306,11 @@ async def test_envelope_still_accepted_once_the_chat_is_actually_encrypted():
 
 
 async def test_socket_refuses_read_receipts_for_a_chat_you_are_not_in():
-    """`mark_messages_as_read` reached Mongo with no Postgres check in front of it.
+    """The read-receipt handler took `chat_id` from the frame with no Postgres check in front.
 
-    Any authenticated user could flip `is_read` across a conversation they had never been part
-    of, wiping every member's unread count. Access control lives in Postgres and content lives in
-    Mongo, so a Mongo write with no Postgres check is unauthorised by construction.
+    Any authenticated user could advance read marks across a conversation they had never been
+    part of, wiping every member's unread count. Access control lives in Postgres and content
+    lives in Mongo, so an action with no Postgres check is unauthorised by construction.
     """
     alice, alice_id = await _register_user()
     bob, bob_id = await _register_user()
@@ -327,18 +319,15 @@ async def test_socket_refuses_read_receipts_for_a_chat_you_are_not_in():
     try:
         chat_id = await _private_chat(alice, bob_id)
 
-        r = await alice.post(
-            "/messages/",
-            json={
-                "chat_id": str(chat_id),
-                "encrypted_content": "hello",
-            },
-        )
-        assert r.status_code == 200, r.text
+        r = await send_sealed(alice, chat_id, "hello")
+        assert r.status_code == 201, r.text
         message_id = r.json()["data"]["_id"]
 
         async with websockets.connect(
-            WS_BASE, additional_headers={"Cookie": _cookie_header(mallory)}
+            WS_BASE, additional_headers={
+                "Cookie": _cookie_header(mallory),
+                "Origin": "http://localhost:4200",
+            }
         ) as socket:
             await socket.send(
                 f'{{"event_type":"message_read","chat_id":"{chat_id}",'
@@ -370,7 +359,10 @@ async def test_socket_refuses_typing_for_a_chat_you_are_not_in():
         chat_id = await _private_chat(alice, bob_id)
 
         async with websockets.connect(
-            WS_BASE, additional_headers={"Cookie": _cookie_header(mallory)}
+            WS_BASE, additional_headers={
+                "Cookie": _cookie_header(mallory),
+                "Origin": "http://localhost:4200",
+            }
         ) as socket:
             await socket.send(
                 f'{{"event_type":"typing_start","chat_id":"{chat_id}","payload":{{}}}}'
@@ -390,7 +382,10 @@ async def test_socket_survives_a_malformed_frame():
 
     try:
         async with websockets.connect(
-            WS_BASE, additional_headers={"Cookie": _cookie_header(alice)}
+            WS_BASE, additional_headers={
+                "Cookie": _cookie_header(alice),
+                "Origin": "http://localhost:4200",
+            }
         ) as socket:
             await socket.send("this is not json")
             reply = await socket.recv()
@@ -508,6 +503,36 @@ async def test_user_lookup_does_not_leak_email_or_phone():
         await bob.aclose()
 
 
+async def test_phone_lookup_is_a_post_and_never_part_of_a_url():
+    alice, alice_id = await _register_user()
+    bob, bob_id = await _register_user()
+
+    try:
+        profile = (await bob.get("/profile/me")).json()["data"]
+
+        for query in (profile["phone_number"], profile["username"]):
+            r = await alice.post("/users/lookup", json={"query": query})
+            assert r.status_code == 200, r.text
+            data = r.json()["data"]
+            assert data["id"] == str(bob_id)
+            assert "email" not in data and "phone_number" not in data
+
+        r = await alice.get(f"/users/{profile['phone_number']}")
+        assert r.status_code == 400, r.text
+        assert r.json()["error_code"] == "USE_LOOKUP_ENDPOINT"
+
+        r = await alice.post("/users/lookup", json={"query": "+380000000000"})
+        assert r.status_code == 404, r.text
+        assert r.json()["error_code"] == "USER_NOT_FOUND"
+
+        for body in ({}, {"query": ""}, {"query": "x" * 51}, {"query": "bob", "extra": 1}):
+            r = await alice.post("/users/lookup", json=body)
+            assert r.status_code == 422, r.text
+    finally:
+        await alice.aclose()
+        await bob.aclose()
+
+
 async def test_search_wildcards_cannot_list_every_account():
     """`%` reached ILIKE unescaped, so one search returned a page of the whole user table."""
     alice, alice_id = await _register_user()
@@ -552,10 +577,8 @@ async def test_owner_can_delete_a_group_and_its_messages():
     try:
         chat_id = await _group_with(alice, bob_id)
 
-        r = await alice.post(
-            "/messages/", json={"chat_id": str(chat_id), "encrypted_content": "x"}
-        )
-        assert r.status_code == 200, r.text
+        r = await send_sealed(alice, chat_id, "x")
+        assert r.status_code == 201, r.text
 
         # A member cannot delete it.
         r = await bob.delete(f"/chats/{chat_id}")

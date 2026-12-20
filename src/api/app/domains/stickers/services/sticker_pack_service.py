@@ -1,12 +1,13 @@
 import uuid
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, exists, func, select
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.config import settings
 from app.core.exceptions import AppException
+from app.domains.users.models import User
 from app.domains.stickers.models import Sticker, StickerPack, StickerPackSubscription
 from app.domains.stickers.schemas.sticker_schemas import (
     StickerPackSummary,
@@ -58,6 +59,38 @@ async def get_pack_or_403(
 
     if pack.owner_id != user_id and not pack.is_public:
         raise AppException(403, "ACCESS_DENIED", "That sticker pack is private.")
+
+    return pack
+
+
+async def get_pack_by_sticker_url(
+    db: AsyncSession, url: str, user_id: uuid.UUID
+) -> StickerPack:
+    """Resolve the pack owning the sticker stored under `url`, for a viewer who may see it:
+    owner, public, or subscribed. Unknown url and not-visible both raise the same 404, so the
+    endpoint cannot be used to probe whether a private pack's sticker exists."""
+    unavailable = AppException(
+        404, "STICKER_PACK_UNAVAILABLE", "That sticker pack is not available."
+    )
+    pack_id = (
+        await db.execute(select(Sticker.pack_id).where(Sticker.image_url == url).limit(1))
+    ).scalar_one_or_none()
+    if pack_id is None:
+        raise unavailable
+
+    pack = await _get_pack(db, pack_id)
+    if pack is None:
+        raise unavailable
+
+    if pack.owner_id != user_id and not pack.is_public:
+        subscribed = await db.scalar(
+            select(StickerPackSubscription.pack_id).where(
+                StickerPackSubscription.user_id == user_id,
+                StickerPackSubscription.pack_id == pack_id,
+            )
+        )
+        if subscribed is None:
+            raise unavailable
 
     return pack
 
@@ -146,10 +179,14 @@ async def list_my_tray(db: AsyncSession, user_id: uuid.UUID) -> list[StickerPack
 async def list_public_packs(
     db: AsyncSession, search: str | None, limit: int, offset: int
 ) -> list[StickerPackSummary]:
-    stmt = select(StickerPack.id).where(StickerPack.is_public.is_(True))
+    # Empty packs are not discoverable. Filtering in SQL (not after the fact) keeps paging exact.
+    stmt = select(StickerPack.id).where(
+        StickerPack.is_public.is_(True),
+        exists().where(Sticker.pack_id == StickerPack.id),
+    )
     if search:
         stmt = stmt.where(StickerPack.title.ilike(f"%{search}%"))
-    stmt = stmt.order_by(StickerPack.created_at.desc()).limit(limit).offset(offset)
+    stmt = stmt.order_by(StickerPack.created_at.desc(), StickerPack.id).limit(limit).offset(offset)
 
     pack_ids = (await db.execute(stmt)).scalars().all()
     if not pack_ids:
@@ -166,6 +203,9 @@ async def _summaries_for(
     packs = (
         await db.execute(select(StickerPack).where(StickerPack.id.in_(pack_ids)))
     ).scalars().all()
+    # `IN (...)` returns rows in arbitrary order; keep the caller's order (matters for paging).
+    position = {pid: i for i, pid in enumerate(pack_ids)}
+    packs = sorted(packs, key=lambda p: position[p.id])
 
     counts = dict(
         (
@@ -187,6 +227,16 @@ async def _summaries_for(
         ).all()
     )
 
+    owner_ids = {pack.owner_id for pack in packs}
+    owner_names = {
+        row.id: (row.full_name or row.username)
+        for row in (
+            await db.execute(
+                select(User.id, User.full_name, User.username).where(User.id.in_(owner_ids))
+            )
+        ).all()
+    }
+
     return [
         StickerPackSummary(
             id=pack.id,
@@ -195,6 +245,7 @@ async def _summaries_for(
             is_public=pack.is_public,
             sticker_count=counts.get(pack.id, 0),
             cover_image_url=covers.get(pack.id),
+            owner_name=owner_names.get(pack.owner_id),
         )
         for pack in packs
     ]

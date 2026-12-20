@@ -1,0 +1,26 @@
+{
+  "scenario": "history",
+  "variant": "u10",
+  "label": "",
+  "users": 10,
+  "duration_s": 6,
+  "spawn_rate": 10,
+  "shape": "none",
+  "limits": "off",
+  "workers": 1,
+  "api_workers": 1,
+  "env": {},
+  "topology": null,
+  "started_at": 1796501111.3686035,
+  "finished_at": 1796501119.3235033,
+  "wall_seconds": 8.0,
+  "slo_p95_ms": 200.0,
+  "slo_error_ratio": 0.01,
+  "locust_exit_code": 0,
+  "api_error_lines": 0,
+  "machine": {
+    "platform": "fixture",
+    "cpu_logical": 12
+  },
+  "fixture": true
+}

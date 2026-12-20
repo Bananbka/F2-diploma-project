@@ -1,0 +1,150 @@
+.viewer {
+    position: fixed;
+    inset: 0;
+    z-index: 85;
+    display: flex;
+    flex-direction: column;
+    background: rgb(0 0 0 / 96%);
+    color: #fff;
+    outline: none;
+}
+
+.bar {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.75rem 1rem calc(0.75rem + env(safe-area-inset-bottom, 0px));
+}
+
+.group {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+
+    &.end {
+        justify-content: flex-end;
+    }
+}
+
+/* Light text on its own dark backing: >= 4.5:1 whatever the picture behind it. */
+.counter {
+    padding: 0.25rem 0.75rem;
+    background: rgb(0 0 0 / 80%);
+    border-radius: 999px;
+    color: #fff;
+    font-size: 0.8125rem;
+    font-variant-numeric: tabular-nums;
+    min-width: 4rem;
+    text-align: center;
+}
+
+.tool {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    padding: 0;
+    background: rgb(255 255 255 / 10%);
+    border: none;
+    border-radius: 999px;
+    color: #fff;
+    cursor: pointer;
+
+    lucide-icon {
+        width: 1.125rem;
+        height: 1.125rem;
+    }
+
+    &:hover:not(:disabled) {
+        background: rgb(255 255 255 / 20%);
+    }
+
+    &:disabled {
+        opacity: 0.4;
+        cursor: default;
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--link);
+        outline-offset: 2px;
+    }
+}
+
+.stage {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    touch-action: none;
+
+    &.is-zoomed {
+        cursor: grab;
+    }
+
+    /* The picture is under the finger: no easing behind it. */
+    &.is-swiping .picture {
+        transition: none;
+    }
+}
+
+.picture {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+    cursor: zoom-in;
+    user-select: none;
+    transition: transform 0.12s ease-out;
+
+    &.has-alpha {
+        background: #fff;
+    }
+}
+
+.stage.is-zoomed .picture {
+    cursor: inherit;
+    transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .picture {
+        transition: none;
+    }
+}
+
+.caption {
+    margin: 0;
+    padding: calc(0.75rem + env(safe-area-inset-top, 0px)) 1rem 0.5rem;
+    font-size: 0.8125rem;
+    text-align: center;
+}
+
+/* Touch: finger-sized controls. Zoom buttons give way to pinch and double tap on a narrow screen, which
+   is what leaves the row (download, previous / counter / next, close) room at 320px. */
+@media (pointer: coarse) {
+    .tool {
+        width: var(--tap-target);
+        height: var(--tap-target);
+    }
+}
+
+@media (width < 30rem) {
+    .zoom-tool {
+        display: none;
+    }
+
+    .bar {
+        padding-right: max(0.5rem, env(safe-area-inset-right, 0px));
+        padding-left: max(0.5rem, env(safe-area-inset-left, 0px));
+    }
+
+    .counter {
+        min-width: 3.5rem;
+    }
+}

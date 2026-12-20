@@ -257,3 +257,208 @@ async def test_rotation_of_a_pre_fix_bundle_still_unwraps_after_rotating():
         assert post_rotation["prekey_private"] == prekey_private
     finally:
         await client.aclose()
+
+
+async def test_rotation_reopens_epochs_so_the_member_set_commitment_stays_true():
+    """The member-set hash covers `signed_prekey_public`; without a fresh epoch every chat of the
+    rotating user would report a roster that disagrees with its stored commitment."""
+    from app.domains.crypto.reference.grants import compute_member_set_hash
+
+    from tests.crypto.test_epoch_api import _group_with, _publish_identity
+
+    alice, alice_id = await _register_user()
+    bob, bob_id = await _register_user()
+    try:
+        device_id, bundle = await _publish_identity(alice, alice_id)
+        await _publish_identity(bob, bob_id)
+        chat_id = await _group_with(alice, bob_id)
+        r = await alice.post(f"/crypto/chats/{chat_id}/enable")
+        assert r.json()["data"]["epoch"] == 1
+
+        prekey_private, prekey_public, prekey_sig = _new_prekey(
+            alice_id, device_id, bundle.signing_private
+        )
+        new_wrapped, new_kdf = wrap_private_bundle(
+            replace(
+                bundle,
+                prekey_private=prekey_private,
+                prekey_public=prekey_public,
+                signed_prekey_signature=prekey_sig,
+            ),
+            PASSWORD,
+        )
+        r = await alice.put("/crypto/identity/prekey", json={
+            "device_id": str(device_id),
+            "signed_prekey_public": b64u_encode(prekey_public),
+            "signed_prekey_signature": b64u_encode(prekey_sig),
+            "encrypted_private_bundle": new_wrapped,
+            "kdf_params": new_kdf,
+        })
+        assert r.status_code == 200, r.text
+
+        keys = (await bob.get(f"/crypto/chats/{chat_id}/keys")).json()["data"]
+        assert keys["current_epoch"] == 2
+        assert keys["epochs"][-1]["reason"] == "manual"
+
+        roster = (await bob.get(f"/crypto/chats/{chat_id}/roster")).json()["data"]
+        assert roster["current_epoch"] == 2
+        assert roster["member_set_hash"] == compute_member_set_hash(roster["members"])
+        assert any(
+            m["signed_prekey_public"] == b64u_encode(prekey_public)
+            for m in roster["members"]
+        )
+    finally:
+        await alice.aclose()
+        await bob.aclose()
+
+
+async def _rotate_payload(user_id, device_id, bundle):
+    prekey_private, prekey_public, prekey_sig = _new_prekey(
+        user_id, device_id, bundle.signing_private
+    )
+    wrapped, kdf = wrap_private_bundle(
+        replace(
+            bundle,
+            prekey_private=prekey_private,
+            prekey_public=prekey_public,
+            signed_prekey_signature=prekey_sig,
+        ),
+        PASSWORD,
+    )
+    return {
+        "device_id": str(device_id),
+        "signed_prekey_public": b64u_encode(prekey_public),
+        "signed_prekey_signature": b64u_encode(prekey_sig),
+        "encrypted_private_bundle": wrapped,
+        "kdf_params": kdf,
+    }
+
+
+async def test_resubmitting_the_stored_prekey_is_a_no_op():
+    """A retry of an already-applied rotation must not open another epoch in every chat."""
+    from tests.crypto.test_epoch_api import _group_with, _publish_identity
+
+    alice, alice_id = await _register_user()
+    bob, bob_id = await _register_user()
+    try:
+        device_id, bundle = await _publish_identity(alice, alice_id)
+        await _publish_identity(bob, bob_id)
+        chat_id = await _group_with(alice, bob_id)
+        await alice.post(f"/crypto/chats/{chat_id}/enable")
+
+        payload = await _rotate_payload(alice_id, device_id, bundle)
+        r = await alice.put("/crypto/identity/prekey", json=payload)
+        assert r.status_code == 200, r.text
+        keys = (await bob.get(f"/crypto/chats/{chat_id}/keys")).json()["data"]
+        assert keys["current_epoch"] == 2
+
+        r = await alice.put("/crypto/identity/prekey", json=payload)
+        assert r.status_code == 200, r.text
+        assert r.json()["data"]["signed_prekey_public"] == payload["signed_prekey_public"]
+        keys = (await bob.get(f"/crypto/chats/{chat_id}/keys")).json()["data"]
+        assert keys["current_epoch"] == 2, "an identical resubmission must not churn epochs"
+    finally:
+        await alice.aclose()
+        await bob.aclose()
+
+
+class _FakeRedis:
+    async def incr(self, key):
+        return 1
+
+    async def expire(self, key, seconds):
+        return True
+
+
+async def test_failure_in_the_epoch_step_rolls_back_the_prekey():
+    """Fault injection: the epoch rotation runs for real (epochs are allocated and flushed) and
+    then raises. Neither the prekey nor any epoch may survive, and the caller gets the error."""
+    from unittest.mock import AsyncMock, patch
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from app.core.config import settings as app_settings
+    from app.domains.crypto.routers import crypto_routes
+    from app.domains.crypto.schemas.crypto_schemas import PrekeyRotateRequest
+    from app.domains.crypto.services import epoch_service
+    from app.domains.users.models import User
+
+    from tests.crypto.test_epoch_api import _group_with, _publish_identity
+
+    class Boom(RuntimeError):
+        pass
+
+    alice, alice_id = await _register_user()
+    bob, bob_id = await _register_user()
+    engine = create_async_engine(app_settings.DATABASE_URL)
+    try:
+        device_id, bundle = await _publish_identity(alice, alice_id)
+        await _publish_identity(bob, bob_id)
+        chat_id = await _group_with(alice, bob_id)
+        await alice.post(f"/crypto/chats/{chat_id}/enable")
+        before = (await alice.get("/crypto/identity/me")).json()["data"][0]
+
+        payload = await _rotate_payload(alice_id, device_id, bundle)
+        real = epoch_service.rotate_chats_for_member_change
+
+        async def rotate_then_fail(*args, **kwargs):
+            rotated = await real(*args, **kwargs)
+            assert rotated, "the fault must hit after epochs were really allocated"
+            raise Boom
+
+        async with async_sessionmaker(bind=engine, expire_on_commit=False)() as db:
+            user = await db.get(User, alice_id)
+            with patch.object(
+                epoch_service, "rotate_chats_for_member_change", rotate_then_fail
+            ):
+                try:
+                    await crypto_routes.rotate_prekey(
+                        PrekeyRotateRequest(**payload),
+                        user=user,
+                        db=db,
+                        redis=_FakeRedis(),
+                        publisher=AsyncMock(),
+                        mongo_db=None,
+                    )
+                except Boom:
+                    pass
+                else:
+                    raise AssertionError("the injected failure must propagate")
+
+        after = (await alice.get("/crypto/identity/me")).json()["data"][0]
+        assert after["signed_prekey_public"] == before["signed_prekey_public"]
+        assert after["encrypted_private_bundle"] == before["encrypted_private_bundle"]
+        keys = (await bob.get(f"/crypto/chats/{chat_id}/keys")).json()["data"]
+        assert keys["current_epoch"] == 1, "no epoch may survive a failed rotation"
+
+        # The same request succeeds once the fault is gone: nothing was left half-applied.
+        r = await alice.put("/crypto/identity/prekey", json=payload)
+        assert r.status_code == 200, r.text
+        keys = (await bob.get(f"/crypto/chats/{chat_id}/keys")).json()["data"]
+        assert keys["current_epoch"] == 2
+    finally:
+        await engine.dispose()
+        await alice.aclose()
+        await bob.aclose()
+
+
+async def test_invalid_requests_do_not_consume_rotation_slots():
+    """Bad signatures and unknown devices are rejected before the limiter counts them."""
+    from app.domains.crypto.routers.crypto_routes import PREKEY_ROTATE_LIMIT
+
+    client, user_id = await _register_user()
+    try:
+        device_id = uuid.uuid4()
+        bundle = await _register_without_prekey(client, user_id, device_id)
+        bad = await _rotate_payload(user_id, device_id, bundle)
+        bad["signed_prekey_signature"] = b64u_encode(bytes(64))
+
+        for _ in range(PREKEY_ROTATE_LIMIT + 2):
+            r = await client.put("/crypto/identity/prekey", json=bad)
+            assert r.status_code == 400, r.text
+
+        good = await _rotate_payload(user_id, device_id, bundle)
+        r = await client.put("/crypto/identity/prekey", json=good)
+        assert r.status_code == 200, r.text
+    finally:
+        await client.aclose()

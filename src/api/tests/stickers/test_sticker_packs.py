@@ -24,6 +24,7 @@ from app.core.exceptions import AppException
 from app.domains.users.models import User  # noqa: F401
 from app.domains.chats.models import ChatParticipant  # noqa: F401
 from app.domains.stickers.services import sticker_pack_service, sticker_service
+from tests.crypto.sealing import seal_for, send_sealed
 from tests.crypto.test_epoch_api import _group_with
 from tests.crypto.test_identity_api import _register_user
 
@@ -302,6 +303,7 @@ async def test_public_pack_listing_and_search():
     alice, _ = await _register_user()
     try:
         pack_id = await _create_pack(alice, title="Searchable Unique Title", is_public=True)
+        await _add_sticker(alice, pack_id)
 
         r = await alice.get("/stickers/packs/public", params={"search": "Unique"})
         assert r.status_code == 200, r.text
@@ -356,12 +358,9 @@ async def test_sending_a_sticker_attachment_from_another_users_pack_succeeds():
         chat_id = await _group_with(bob, alice_id)
 
         # Bob never uploaded this image and is not the pack owner.
-        r = await bob.post(
-            "/messages/",
-            json={
-                "chat_id": str(chat_id),
-                "encrypted_content": "x",
-                "attachments": [
+        r = await send_sealed(
+            bob, chat_id, "x",
+            attachments=[
                     {
                         "url": sticker["image_url"],
                         "name": "sticker.png",
@@ -370,9 +369,8 @@ async def test_sending_a_sticker_attachment_from_another_users_pack_succeeds():
                         "kind": "sticker",
                     }
                 ],
-            },
         )
-        assert r.status_code == 200, r.text
+        assert r.status_code == 201, r.text
     finally:
         await alice.aclose()
         await bob.aclose()
@@ -430,25 +428,18 @@ async def test_sticker_kind_cannot_be_used_to_claim_a_message_bucket_url():
         assert r.status_code == 200, r.text
         attachment = r.json()["data"]
 
-        await alice.post(
-            "/messages/",
-            json={
-                "chat_id": str(private_chat),
-                "encrypted_content": "x",
-                "attachments": [attachment],
-            },
+        r = await send_sealed(
+            alice, private_chat, "x",
+            attachments=[attachment],
         )
+        assert r.status_code == 201, r.text
 
         # Mallory knows the key (from the message above) but neither uploaded it nor is in a
         # chat that references it. Claiming kind='sticker' on it must not bypass that check.
         sticker_shaped = dict(attachment, kind="sticker")
-        r = await mallory.post(
-            "/messages/",
-            json={
-                "chat_id": str(mallory_chat),
-                "encrypted_content": "x",
-                "attachments": [sticker_shaped],
-            },
+        r = await send_sealed(
+            mallory, mallory_chat, "x",
+            attachments=[sticker_shaped],
         )
         assert r.status_code in (400, 403, 422), r.text
     finally:
@@ -470,12 +461,9 @@ async def test_real_sticker_in_a_visible_pack_still_sends_successfully():
 
         chat_id = await _group_with(bob, alice_id)
 
-        r = await bob.post(
-            "/messages/",
-            json={
-                "chat_id": str(chat_id),
-                "encrypted_content": "x",
-                "attachments": [
+        r = await send_sealed(
+            bob, chat_id, "x",
+            attachments=[
                     {
                         "url": sticker["image_url"],
                         "name": "sticker.png",
@@ -484,9 +472,8 @@ async def test_real_sticker_in_a_visible_pack_still_sends_successfully():
                         "kind": "sticker",
                     }
                 ],
-            },
         )
-        assert r.status_code == 200, r.text
+        assert r.status_code == 201, r.text
     finally:
         await alice.aclose()
         await bob.aclose()
@@ -504,12 +491,9 @@ async def test_sticker_shaped_url_with_no_backing_row_is_rejected():
         # MINIO_PUBLIC_URL), same as a real upload would produce — this must fail the *service*
         # layer's "no backing row" check, not the schema-level bucket-anchoring check.
         fake_url = f"{settings.MINIO_PUBLIC_URL}/{settings.MINIO_STICKER_BUCKET}/{uuid.uuid4()}.png"
-        r = await alice.post(
-            "/messages/",
-            json={
-                "chat_id": str(chat_id),
-                "encrypted_content": "x",
-                "attachments": [
+        r = await send_sealed(
+            alice, chat_id, "x",
+            attachments=[
                     {
                         "url": fake_url,
                         "name": "n",
@@ -518,7 +502,6 @@ async def test_sticker_shaped_url_with_no_backing_row_is_rejected():
                         "kind": "sticker",
                     }
                 ],
-            },
         )
         assert r.status_code == 400, r.text
     finally:
@@ -538,17 +521,15 @@ async def test_sticker_attachment_can_be_added_on_edit():
 
         chat_id = await _group_with(bob, alice_id)
 
-        r = await bob.post(
-            "/messages/", json={"chat_id": str(chat_id), "encrypted_content": "x"}
-        )
-        assert r.status_code == 200, r.text
+        r = await send_sealed(bob, chat_id, "x")
+        assert r.status_code == 201, r.text
         message_id = r.json()["data"]["_id"]
 
         # Bob never uploaded this image and is not the pack owner.
         r = await bob.put(
             f"/messages/{message_id}",
             json={
-                "encrypted_content": "x",
+                "envelope": await seal_for(bob, chat_id, "x"),
                 "attachments": [
                     {
                         "url": sticker["image_url"],
@@ -646,3 +627,145 @@ async def test_delete_pack_removes_its_stickers_from_minio_and_db():
         assert r.status_code == 404, r.text
     finally:
         await alice.aclose()
+
+
+# --- GET /stickers/by-url -------------------------------------------------------------------
+
+
+async def test_by_url_returns_own_private_pack():
+    alice, _ = await _register_user()
+    try:
+        pack_id = await _create_pack(alice)
+        sticker = await _add_sticker(alice, pack_id)
+
+        r = await alice.get("/stickers/by-url", params={"url": sticker["image_url"]})
+        assert r.status_code == 200, r.text
+        data = r.json()["data"]
+        assert data["id"] == pack_id
+        assert [s["id"] for s in data["stickers"]] == [sticker["id"]]
+    finally:
+        await alice.aclose()
+
+
+async def test_by_url_returns_public_pack_of_another_user():
+    alice, _ = await _register_user()
+    bob, _ = await _register_user()
+    try:
+        pack_id = await _create_pack(alice, is_public=True)
+        sticker = await _add_sticker(alice, pack_id)
+
+        r = await bob.get("/stickers/by-url", params={"url": sticker["image_url"]})
+        assert r.status_code == 200, r.text
+        assert r.json()["data"]["id"] == pack_id
+    finally:
+        await alice.aclose()
+        await bob.aclose()
+
+
+async def test_by_url_returns_subscribed_pack_after_it_goes_private():
+    alice, _ = await _register_user()
+    bob, _ = await _register_user()
+    try:
+        pack_id = await _create_pack(alice, is_public=True)
+        sticker = await _add_sticker(alice, pack_id)
+        r = await bob.post(f"/stickers/packs/{pack_id}/subscribe")
+        assert r.status_code == 200, r.text
+        r = await alice.patch(f"/stickers/packs/{pack_id}", json={"is_public": False})
+        assert r.status_code == 200, r.text
+
+        r = await bob.get("/stickers/by-url", params={"url": sticker["image_url"]})
+        assert r.status_code == 200, r.text
+        assert r.json()["data"]["id"] == pack_id
+    finally:
+        await alice.aclose()
+        await bob.aclose()
+
+
+async def test_by_url_private_pack_of_someone_else_is_indistinguishable_from_unknown():
+    alice, _ = await _register_user()
+    bob, _ = await _register_user()
+    try:
+        pack_id = await _create_pack(alice)
+        sticker = await _add_sticker(alice, pack_id)
+        unknown = sticker["image_url"].rsplit("/", 1)[0] + f"/{uuid.uuid4()}.png"
+
+        private = await bob.get("/stickers/by-url", params={"url": sticker["image_url"]})
+        missing = await bob.get("/stickers/by-url", params={"url": unknown})
+        assert private.status_code == missing.status_code == 404
+        assert private.json() == missing.json()
+        assert private.json()["error_code"] == "STICKER_PACK_UNAVAILABLE"
+    finally:
+        await alice.aclose()
+        await bob.aclose()
+
+
+@pytest.mark.parametrize(
+    "suffix_url",
+    [
+        "http://evil.example/x.png",
+        "BUCKET/",
+        "BUCKET/a/b.png",
+        "BUCKET_OTHER/x.png",
+        "",
+    ],
+)
+async def test_by_url_rejects_bad_url_with_422(suffix_url):
+    alice, _ = await _register_user()
+    try:
+        base = f"{settings.MINIO_PUBLIC_URL}/{settings.MINIO_STICKER_BUCKET}"
+        url = suffix_url.replace("BUCKET_OTHER", f"{settings.MINIO_PUBLIC_URL}/other")
+        url = url.replace("BUCKET", base) if url.startswith("BUCKET") else url
+        r = await alice.get("/stickers/by-url", params={"url": url})
+        assert r.status_code == 422, r.text
+    finally:
+        await alice.aclose()
+
+
+async def test_by_url_rejects_overlong_url_with_422():
+    alice, _ = await _register_user()
+    try:
+        base = f"{settings.MINIO_PUBLIC_URL}/{settings.MINIO_STICKER_BUCKET}"
+        r = await alice.get("/stickers/by-url", params={"url": f"{base}/{'a' * 3000}"})
+        assert r.status_code == 422, r.text
+    finally:
+        await alice.aclose()
+
+
+async def test_public_listing_excludes_empty_packs_pages_consistently_and_names_owner():
+    alice, _ = await _register_user()
+    bob, _ = await _register_user()
+    try:
+        tag = uuid.uuid4().hex[:10]
+        empty = await _create_pack(alice, title=f"{tag} empty", is_public=True)
+        full = []
+        for i in range(3):
+            pid = await _create_pack(alice, title=f"{tag} full {i}", is_public=True)
+            await _add_sticker(alice, pid)
+            full.append(pid)
+
+        r = await bob.get("/stickers/packs/public", params={"search": tag})
+        assert r.status_code == 200, r.text
+        rows = r.json()["data"]
+        ids = [p["id"] for p in rows]
+        assert empty not in ids
+        assert sorted(ids) == sorted(full)
+        assert all(p["sticker_count"] >= 1 for p in rows)
+
+        # Paging: two pages of 2 must cover exactly the 3 non-empty packs, no gaps or repeats.
+        page1 = (await bob.get("/stickers/packs/public", params={"search": tag, "limit": 2})).json()["data"]
+        page2 = (
+            await bob.get("/stickers/packs/public", params={"search": tag, "limit": 2, "offset": 2})
+        ).json()["data"]
+        assert len(page1) == 2 and len(page2) == 1
+        assert [p["id"] for p in page1 + page2] == ids
+
+        # owner_name is present and nothing private about the owner leaks.
+        me = (await alice.get("/profile/me")).json()["data"]
+        for p in rows:
+            assert p["owner_name"] == (me["full_name"] or me["username"])
+            assert not {"email", "phone", "phone_number"} & set(p)
+        body = r.text
+        assert me["email"] not in body
+    finally:
+        await alice.aclose()
+        await bob.aclose()

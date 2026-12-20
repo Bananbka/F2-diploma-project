@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128" role="img" aria-labelledby="t">
+<title id="t">Mess&amp;Gags — знак, прозорий фон</title>
+<defs>
+<style>
+/* Dark browser tabs: the deep indigo faces nearly vanish on them, so lift the two darker faces. */
+@media (prefers-color-scheme: dark) {
+  .b0 { stop-color: #a78bfa; } .b1 { stop-color: #8b5cf6; }
+  .c0 { stop-color: #8b5cf6; } .c1 { stop-color: #7c3aed; } .c2 { stop-color: #6d28d9; }
+}
+</style>
+<linearGradient id="hA" x1="0.1" y1="0" x2="0.9" y2="1"><stop offset="0" stop-color="#d4c7ff"/><stop offset="0.45" stop-color="#a78bfa"/><stop offset="1" stop-color="#8b5cf6"/></linearGradient>
+<linearGradient id="hB" x1="0" y1="0" x2="1" y2="1"><stop class="b0" offset="0" stop-color="#8b5cf6"/><stop class="b1" offset="1" stop-color="#6d28d9"/></linearGradient>
+<linearGradient id="hC" x1="0" y1="0" x2="0.7" y2="1"><stop class="c0" offset="0" stop-color="#6d28d9"/><stop class="c1" offset="0.6" stop-color="#511fa0"/><stop class="c2" offset="1" stop-color="#3f1c85"/></linearGradient>
+</defs>
+
+<g transform="translate(14 14)">
+<polygon points="40,54 94,52 12,94" fill="url(#hC)"/>
+<polygon points="12,6 94,48 40,48" fill="url(#hA)"/>
+<polygon points="12,6 40,48 26,50" fill="url(#hB)"/>
+</g>
+</svg>

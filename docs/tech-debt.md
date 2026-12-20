@@ -50,7 +50,7 @@ the user sees is correct and ordered, but that remains reconciliation at the edg
 **Обмеження потоку та зберігання (серверна частина).** Події живуть в окремому Redis
 (`redis-events`: `allkeys-lru`, 256 МБ, без RDB/AOF, не публікується на хост), а не в основному,
 де лежать відкликані токени. TTL 7 днів і до ~200 подій на користувача (не 30 днів, як у backlog),
-див. `docs/event-queue-plan.md` у репозиторії коду. Події лише в пам'яті: витіснення або перезапуск стирає потоки, і
+див. `docs/event-queue-plan.md`. Події лише в пам'яті: витіснення або перезапуск стирає потоки, і
 клієнт отримує `resync_required`. Подія понад 32 КБ або така, що Redis не зміг записати,
 публікується лише наживо, а для користувача ставиться маркер `stream-gap:{id}`; клієнт із
 курсором не новішим за маркер отримує `resync_required` з причиною `stream_gap` (надвелика подія
@@ -185,11 +185,15 @@ across `tests/crypto`+`tests/stickers`, all green with limits genuinely on. See 
   `add_header`. Harmless (browsers take the first) but untidy.
 - **Account deletion is a tombstone, not an erasure.** `DELETE /profile` anonymises the `users` row
   and keeps messages, public keys, distributions and grants, so other members can still open and
-  verify old history (see [ADR-002](adr/0002-account-deletion-as-tombstone.md)).
-- **Видалення власника каналу без адміністраторів.** Володіння переходить до найстаршого учасника,
-  тобто підписник без жодних прав стає власником каналу. Для груп це прийнятно, для каналу з
-  відкритою підпискою це підвищення привілеїв, яке власник не обирав. Вирішення: у каналі без
-  адміністраторів видаляти канал або вимагати явного призначення спадкоємця до видалення акаунта.
+  verify old history (see `docs/account-deletion-plan.md`).
+- **Видалення власника каналу без адміністраторів – виправлено.** Раніше володіння переходило до
+  найстаршого учасника, тобто підписник без жодних прав ставав власником каналу – підвищення
+  привілеїв, яке власник не обирав. Тепер `account_deletion_service` передає канал найстаршому
+  адміністратору, а якщо адміністратора немає, канал видаляється разом з акаунтом власника: тим самим
+  шляхом, що й чат без інших учасників (рядок `chats`, повідомлення й вкладення до коміту, подія
+  `chat_deleted` усім підписникам). Групи не змінено: без адміністратора їх успадковує найстаріший
+  учасник, бо учасник групи й так читає та пише все в ній. Явне призначення спадкоємця перед
+  видаленням акаунта не реалізовано.
 
 ---
 
@@ -284,12 +288,16 @@ Raised by the user on 2026-10-14; recorded here rather than acted on immediately
   termination (see §1), structured metrics/tracing, CI (lint/test/build on push), dependency/image
   scanning, and a documented deployment target – not just incremental fixes to the dev compose
   file like the gateway split or RustFS migration already done in §7 and this session.
-- **Chat-view side panel for emoji/stickers: closed.** The conversation now has a Telegram-style right
-  panel (`features/chat/chat-panel/`, toggled from the header, open state remembered in localStorage) with
-  Profile (chat info, embedded), Stickers and Emoji tabs; it is docked on wide screens and a slide-over
-  below 72rem. Both pickers keep their composer popovers; the panel reaches the composer only through the
-  bridge in `ChatPanelStoreService`, so the composer's editing/blocked/read-only guards apply to it too.
-  Not done: peer bio (no endpoint returns it by user id) and inserting emoji while editing a message.
+- **Chat-view side panel for emoji/stickers: closed.** The conversation has one right-hand panel
+  (`features/chat/chat-panel/`) with two views: the Emoji | Stickers picker, opened by the composer's
+  single smiley button, and Chat info (embedded `chat-info`), opened by the header's info button; each
+  button toggles its own view. It is docked and user-resizable (shared `app-resizable-panel`, 18-36rem,
+  width persisted) on wide screens and a fixed-width slide-over below 72rem. The old composer emoji
+  popover and sticker-tray button are gone. The panel reaches the composer only through the bridge in
+  `ChatPanelStoreService`, so the composer's editing/blocked/read-only/recording guards apply to it too.
+  Open state, view, tab and width are remembered in localStorage; recents are per user. Not done: peer
+  bio (no endpoint returns it by user id), emoji search by name (the curated data has no names, so
+  search matches the character or its category label), and inserting emoji while editing a message.
 - **Chat list shows a bare username/title, not a message preview, in some path(s) the user has
   seen.** `chat-sidebar.component.ts`/`.html` already has a `preview(chat)` mechanism driven by
   `chat.last_message` (readable/sealed states, used for the list's timestamp too), so this may be a
@@ -329,3 +337,187 @@ Origin поза списком `ALLOWED_ORIGINS`; події `typing` і `messag
 `/docs` повертає 404. `ALLOWED_ORIGINS` задається JSON-списком і керує також HTTP-записами:
 у виробничому середовищі там має бути справжній origin, інакше записи з браузера отримають
 403. Старе ім'я `ALLOWED_WS_ORIGINS` працює як запасне.
+
+## 11. Polls, location and export - accepted limits
+
+- **Poll anonymity is interface-level only.** The server knows who sent every vote, votes are signed
+  by the voter's chain key, and every member's client can decrypt them. `anonymous` only makes an
+  honest client (and the export) hide it; the UI says "the server knows who voted, and other members'
+  browsers can see it too. This app merely hides it." Real anonymity needs blind or ring signatures over a
+  sender-unlinked channel, which this protocol lacks. The UI and `docs/crypto-spec-v1.md` §4.7 say so.
+- **Votes are tallied by the client, from the full control-message list.** Opening a poll fetches
+  every vote (100 per page, capped at 50 pages) and decrypts them; a very busy poll costs one
+  decrypt per vote and the oldest votes are missing, with a visible warning, past the cap. A
+  voter who leaves the chat stops counting. The server cannot check poll rules, so a modified client
+  can send invalid votes; honest clients ignore them.
+- **Control messages share the sender's ratchet.** A vote consumes a chain index like any message,
+  so a chat with many votes advances chains faster, and decrypting votes after the history relies on
+  retained skipped keys (bounded by `MAX_RETAINED_SKIPPED`).
+- **Polls are not editable in the UI only.** The server accepts a `PUT` re-seal from a poll's
+  author (a modified client can change the question under existing votes); an honest client counts
+  only votes from after `edited_at` and labels the poll edited. Polls are not forwardable and not
+  available in channels.
+- **The tally is only as trustworthy as the server.** It is built from the control messages the server
+  returns, in the server's ObjectId order. Messages are authenticated, so votes cannot be forged, but
+  a malicious server can omit, delay or reorder them and so bias a result (or show members different
+  results). Clients flag truncated and unreadable votes, not omission. A removed member's votes
+  disappear. Voting is capped server-side (50 control messages per voter per poll, 4 KB each), so a
+  voter can change their mind a limited number of times; deleting a vote is refused.
+- **Clock skew affects only the "closed" display.** Which votes count uses server timestamps; the
+  closed indicator uses the device clock floored at the newest server timestamp seen.
+- **Message authorship is bound to the chain owner.** A chain's owner is recorded when its
+  distribution is ingested (the sender's identity key vouches for it), and a message whose
+  `sender_id` is not that owner is refused as failed before the ratchet is touched. Without this a
+  member could seal a message naming another member as the sender.
+- **No live location.** A location is a one-off snapshot sent after an explicit action. Sharing it
+  reveals it to every current member (and any member added later who can read it), and it cannot be
+  recalled except by deleting the message. The "Open in Google Maps" link discloses the coordinates to
+  Google when followed. The map itself is drawn from tiles fetched through the gateway, so OpenStreetMap
+  sees this server and the tile numbers of the area on screen (a place of about 1 km at zoom 15), never
+  the user's address; see `docs/maps.md` for what that does and does not hide.
+- **Export memory use.** The export decrypts the whole accessible history into memory and builds one
+  JSON string before handing it to the browser; a chat with hundreds of thousands of messages can
+  exhaust memory. It is JSON only, not streamed, and the file is plaintext: protecting it is the
+  user's job (the dialog warns). The decrypted-plaintext cache is not cleared afterwards.
+- **Export is point-in-time and local.** Names are those known at export time; poll tallies use the
+  votes the server returned at that moment. Messages the account could not read are listed with their
+  status.
+- **Microphone and geolocation need a secure context.** The gateway now allows both for its own origin (`Permissions-Policy: geolocation=(self), microphone=(self)`; camera and payment stay denied). Browsers only expose `getUserMedia` and `navigator.geolocation` on HTTPS or `localhost`, so voice messages and location sharing work on `localhost` but not over plain HTTP on any other host until TLS exists (§1).
+- **Poll control messages cannot be deleted by users.** A voter changes a vote by voting again and the author cannot delete their own close message (`409 CONTROL_MESSAGE_NOT_ALLOWED`); only deleting the poll removes them. Each sender is capped at 50 control messages per poll and 4096 characters of ciphertext each; the cap is checked without a lock and can be overshot by a concurrent burst. ObjectId order across API workers is not a reliable chronology within one second.
+- **The server cannot tell a poll from a message.** Editing a poll with `PUT` is accepted and keeps `is_control` false, because `is_control` is only set on votes.
+
+## 12. Меню чату (закріплення, непрочитане, очищення історії) - прийняті обмеження
+
+- **Очищення історії діє лише для мене і не видаляє дані.** Повідомлення лишаються в MongoDB для всіх інших учасників, а для автора очищення відсікаються позначкою `history_start_message_id`. Вкладення, що були в очищеній історії, залишаються в сховищі, доки їх не видалить власник повідомлення або чат. Позначка рухається лише вперед, тому «відновити» очищену історію з клієнта неможливо.
+- **Закріплених чатів не більше п'яти на користувача (`409 PINNED_CHAT_LIMIT`).** Порядок закріплених задає користувач (`pin_position`, `PUT /chats/pinned-order`), нове закріплення стає останнім; див. `docs/chat-list-state.md`.
+- **Позначка «непрочитане» - лише прапорець.** Вона не змінює `last_read_message_id` і лічильник непрочитаних, а знімається будь-яким кадром `message_read` від цього користувача (навіть якщо позиція не просунулась) або очищенням історії.
+- **Події `chat_updated` для цих дій надходять лише власним пристроям користувача** і є довговічними, тож відновлюються з потоку після перепідключення; решта учасників про них не дізнається.
+
+## 13. Context menus
+
+- **Rename folder has no menu entry.** `PATCH /chat-folder/{id}` accepts a title, but there is no rename UI to mirror, so the folder-tab menu only offers Delete (with confirmation).
+- **"Mark as read" is only offered for a manual unread flag.** Marking genuinely unread messages read means reading them; the menu cannot honestly claim that, so it is absent while `unread_count > 0`.
+- **A chat owner is not known from the chat list.** `GET /chats/` carries no roster, so a row offers "Leave" unless the chat was opened earlier; the server answers `OWNER_CANNOT_LEAVE` and the client says to transfer ownership or delete.
+- **"Recently used" removal is local only** (localStorage, per account), like adding to it.
+- **Long-press has no haptic cue and no text-selection hand-off on touch;** the native selection menu on iOS can still win over the 500 ms press on selectable text.
+- **Not verified in a browser** at the time of writing; covered by Karma specs only.
+- **Очищення історії пересуває `last_read_message_id` до позначки без трансляції.** Інші учасники (і `read-state`) побачать, що цей користувач «прочитав» усе до останнього повідомлення, але подія `message_read` не надсилається; це свідомо прийнято, бо на момент очищення вони й так бачать позицію лише після наступного завантаження `read-state`.
+- **Message bubbles do not use the directive's touch long-press.** Their menu is built by the chat view and opened from the bubble's own `contextmenu` handler, which Android raises on a long press but iOS Safari does not; iOS users reach it through the overflow button. Moving the bubble onto the directive would need the builder passed down as a provider.
+- **Roster-dependent member rules are client-mirrored.** Make admin/member (owner only) and Remove (strictly higher rank) follow the server rules but are checked again server-side; a role changed elsewhere shows until the next roster load.
+
+---
+
+## 14. Зміна ключа, закріплення співрозмовника та власні пристрої – прийняті обмеження
+
+Знайдено під час безпекового аудиту (листопад 2026, гілка `fix/security-findings`). Надсилання тепер
+блокується, коли змінився ключ перевіреного співрозмовника; ростер звіряється зі складом чату
+(приватний чат закріплено за парою «я + співрозмовник»); пристрій під моїм власним ідентифікатором,
+якого не було в жодному моєму списку пристроїв, відхиляється. Нижче те, що лишається свідомо.
+
+- **Перше закріплення приватного чату – довіра з першого погляду (TOFU).** Пара фіксується за
+  відповіддю сервера при першому відкритті чату в цьому браузері або одразу після створення чату.
+  Сервер, що від початку назве іншого співрозмовника, виграє закріплення; це рівнозначно звичайній
+  підміні ключа при TOFU і виявляється порівнянням номерів безпеки поза каналом.
+- **Закріплення не можна зняти в застосунку.** Законно співрозмовник приватного чату не змінюється:
+  видалений акаунт лишає свій рядок учасника, а новий акаунт має новий ідентифікатор і новий чат.
+  Скинути закріплення можна лише очищенням даних сайту. Закріплення не видаляються разом із чатом.
+- **Мапа закріплень і відмов у localStorage – метадані соціального графа**, доступні same-origin
+  скрипту (XSS). Сервер знає їх і так; ключового матеріалу там немає.
+- **Пристрій, доданий сервером до мого акаунта після розблокування, отримує ключі без блокування**,
+  якщо в чаті немає перевіреного співрозмовника. Перевірка ловить лише розбіжність між ростером і
+  `GET /crypto/identity/me`, а обидва списки віддає сервер; список на момент розблокування теж
+  серверний (TOFU для власних пристроїв). Клієнт показує неблокуюче повідомлення про новий пристрій.
+  Повне рішення – зберігати підтверджений набір власних пристроїв (або власний матеріал відбитка в
+  кожному записі довіри) і вимагати підтвердження змін.
+- **Склад групи підтверджує сервер.** Для груп очікуваний набір учасників береться з
+  `GET /chats/{id}` у момент публікації ланцюжка; результат одразу показується в списку учасників,
+  тож прихованого отримувача немає, але склад групи лишається твердженням сервера (спека §7).
+
+Додано другим проходом того ж аудиту (листопад 2026). Розблокування тепер перевіряє, що відкриті
+ключі належать саме тому обліковому запису, який назвав сервер; ланцюжок приймається лише від
+пристрою, що входить до номера безпеки; `envelope.n` більше не читається; редагування замінює
+повідомлення лише після успішного відкриття нової версії. Нижче те, що лишається свідомо.
+
+- **Порожній список ідентичностей – усе ще слово сервера.** Перевірка при розблокуванні
+  (`IdentityMismatchError`) спрацьовує, коли сервер віддав пакет ключів. Якщо він відповість, що
+  ключів немає взагалі, клієнт створить і опублікує нову ідентичність під тим ідентифікатором, який
+  назвав сервер, – і локальні записи довіри під справжнім ідентифікатором знову не будуть прочитані.
+  Це помітно (уся історія стає нечитабельною, співрозмовники бачать зміну номера), але клієнт сам не
+  б'є на сполох. Повне рішення – закріпити в браузері пару «мій ідентифікатор + мій ключ підпису»
+  після першого розблокування і відмовлятися створювати нову ідентичність, поки закріплення існує.
+- **Записи `ns.encrypted_chats` – довіра з першого погляду і лише в цьому браузері.** Тепер кожен
+  приватний чат і група зі списку чатів записуються як зашифровані одразу при завантаженні списку,
+  а не при першому відкритті. Але перший список усе одно віддає сервер: чат, який від першого показу
+  названо каналом, буде прийнято як канал. Запис живе в localStorage, тож очищення даних сайту, інший
+  браузер чи приватне вікно починають з нуля; для приватних чатів те саме стосується закріплення
+  співрозмовника.
+- **Історія видаленого облікового запису з підтвердженим номером стає `no_key` після перезавантаження.**
+  Розповсюдження ланцюжка приймається лише від активного пристрою з перевіреним підписом прив'язки,
+  тобто від пристрою, який входить до номера безпеки. Збережені ключі видаленого облікового запису
+  (неактивні) приймаються тільки тоді, коли в цього користувача у відповіді немає жодного активного
+  пристрою і для нього немає підтвердженого номера; щойно номер підтверджено, такий ланцюжок
+  перестає використовуватися. Причина: неактивний пристрій не впливає на номер, тож сервер міг би
+  підкласти власний «неактивний» пристрій перевіреному співрозмовнику без жодної тривоги. Ціна –
+  старі повідомлення перевіреного співрозмовника, який видалив обліковий запис, після перезавантаження
+  показуються як «ключ ще не отримано», хоча він уже не надійде. Повідомлення, відкриті до
+  підтвердження номера, лишаються на екрані до блокування сховища.
+- **Конверт не прив'язаний до ідентифікатора повідомлення – залишок обмежено одним чатом.** AAD
+  містить чат, епоху, відправника, ланцюжок та індекс, але не `_id`. Тому сервер може подати як
+  «редагування» інше справжнє, ще не відкрите повідомлення того самого відправника **з того самого
+  чату** з більшим індексом, або після перезавантаження віддати попередню версію відредагованого
+  повідомлення. Клієнт відхиляє все, що не відкривається, підписане іншим відправником, має не
+  більший індекс у тому самому ланцюжку або належить ранішій епосі. Між чатами підміна вже
+  неможлива: кеш відкритого тексту прив'язано до чату, для якого перевірено AAD (а не до `chat_id`
+  з відповіді сервера), запис іншого чату під тим самим `_id` не читається і не перезаписується, а
+  «редагування» такого запису відхиляється до витрати ключа. Те саме стосується власних надсилань:
+  чат і відправника запис бере у викликача, а не з відповіді сервера, і відповідь із чужим `_id`
+  не замінює ні повідомлення іншого чату, ні чуже повідомлення в цьому. Решта (підміна в межах
+  одного чату й відправника) потребує зміни формату: прив'язати `_id` або лічильник версій до AAD.
+- **Пропущене редагування не підтягується до блокування сховища.** Відкритий текст кешується за
+  ідентифікатором повідомлення, і повторне завантаження історії повертає кеш. Якщо подія
+  `message_edited` не дійшла, стара версія лишається на екрані до наступного розблокування.
+- **Назва, розмір і тип вкладення – твердження сервера.** Вони не входять до зашифрованого вмісту.
+  Клієнт лише прибирає з назви керівні символи, символи зміни напрямку тексту та роздільники шляху
+  (для показу і для збереження файлу); сама назва може бути будь-якою. Запечатування метаданих разом
+  із повідомленням – зміна формату, відкладена окремо.
+- **Злиття відмов між вкладками спирається на `StorageEvent.oldValue`.** Відмову, якої інша вкладка
+  не бачила під час запису, ця вкладка зберігає і записує назад; відмову, яка була в `oldValue` і
+  зникла, вважає знятою навмисно. Якщо інша вкладка встигла побачити відмову і все одно записала
+  копію без неї через помилку, а не через зняття, відмова зникне; наступна перевірка ростера в тому
+  чаті знову порівняє номер із підтвердженим і відмовить повторно, якщо він відрізняється.
+- **Angular лишається на 19.2.25 – останньому випуску гілки 19.x; `npm audit` і далі показує 7 high.**
+  Це `@angular/common`, `@angular/compiler`, `@angular/core`, `@angular/router` та `@angular/cli` з його
+  ланцюжком `pacote`/`sigstore`. Виправлення є лише в Angular 20.3.35+/21.2.26+, у 19.x їх не буде.
+  Що з цього реально стосується клієнта (перевірено пошуком по `src/front`):
+  SSR, гідратації та `HttpTransferCache` немає взагалі (жодного `@angular/ssr`,
+  `provideClientHydration`, `TransferState`), тож DOM clobbering під час гідратації, колізії ключів
+  `HttpTransferCache` і обидві DoS-вразливості маршрутизатора (матричні параметри, порожній шлях
+  outlet) – усі вони описані для SSR – тут не мають де спрацювати. i18n не використовується
+  (жодного `$localize` чи атрибута `i18n`), тож XSS через атрибути-обробники подій недосяжний.
+  Двобічних прив'язок до `innerHTML`/`src`/`href` немає. XSRF-механізм `HttpClient` не задіяний:
+  сервер не видає cookie `XSRF-TOKEN`, автентифікація – httpOnly-cookie, тож витікати нічому.
+  `pacote`/`sigstore` – інструменти CLI на машині розробника та в CI, у зібрану збірку (bundle) не потрапляють.
+  Лишається два місця, де вразливий код справді виконується. `DatePipe` (він викликає `formatDate`)
+  ужито в `chat-info` (`link.expires_at | date: 'short'`) та в списку пристроїв
+  (`created_at`, `signed_prekey_created_at`): рядки формату – літерали в шаблоні, але самі значення
+  надходять від сервера, тож зловмисний сервер теоретично може спричинити відмову в обслуговуванні
+  власної вкладки користувача – не витік і не підміну, і те саме він може зробити простіше. Та одна
+  host-прив'язка `[style]` у `chat-shell` (CSS-змінні оформлення чату з `appearanceVars`); чи
+  зачіпає її обхід санітизації через host-прив'язки, окремо не досліджувалось – значення беруться з
+  налаштувань оформлення, які зберігає сервер, а не з вмісту повідомлень. Отже, практична експозиція низька,
+  але це оцінка за описами advisory, а не доказ. Закрити – мажорне оновлення до Angular 20+ (краще
+  одразу 21.2.26+); після нього завдання `npm audit` у CI можна зробити блокуючим, як уже зроблено
+  для Python-аудиту.
+
+---
+
+## 15. GDPR – прийняті обмеження після швидкого пакета виправлень
+
+Повний перелік відкритих пунктів – у `docs/gdpr-audit.md`. Тут те, що змінює обіцянки системи.
+
+- **Пароль надсилається на сервер** під час реєстрації, входу, зміни, скидання та видалення акаунта, і
+  з нього ж виводиться ключ, що запечатує приватні ключі. Скомпрометований сервер може перехопити
+  пароль і прочитати повідомлення. Інтерфейс тепер це каже. Закрити – PAKE або окремий
+  клієнтський вивід секрету для входу; це зміна протоколу та міграція акаунтів.
+- **Метадані вже збережених зображень не вирізані** – очищення працює лише для нових завантажень.
+- **Немає повідомлення про приватність, експорту даних акаунта та строків зберігання повідомлень.**

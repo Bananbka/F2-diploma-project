@@ -1,10 +1,16 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { inject, Injectable, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
+import { DELETED_USER_LABEL } from '../../shared/utils/display';
 import { UserSearchResult } from '../models/chat.model';
 import { ChatApiService } from './chat-api.service';
 import { ContactsApiService } from './contacts-api.service';
 import { SessionService } from './session.service';
+
+/** A whole E.164 number, once the spaces and punctuation people type are removed. */
+const PHONE_NUMBER = /^\+\d{7,15}$/;
+const PHONE_SEPARATORS = /[\s().-]/g;
 
 export interface DisplayIdentity {
     userId: string;
@@ -13,12 +19,18 @@ export interface DisplayIdentity {
     avatarUrl: string | null;
     /** False when the name is a placeholder we derived from the id rather than a real profile. */
     resolved: boolean;
+    /**
+     * The account was deleted. Its messages are still readable and verifiable — the identity keys
+     * are retained for exactly that — but the person is gone, and the UI says so rather than
+     * showing the neutral name as if it were a profile.
+     */
+    deleted?: boolean;
 }
 
 /**
  * Maps user ids to something displayable.
  *
- * This exists because the API has no way to fetch a profile by user id: `GET /users/{query}`
+ * This exists because the API has no way to fetch a profile by user id: `POST /users/lookup`
  * matches on username or phone only, and neither the chat participant list nor the crypto roster
  * carries names. So the directory is assembled from the sources that *are* keyed by id — the signed
  * in user and `GET /contacts` — and warmed opportunistically from search results.
@@ -47,7 +59,7 @@ export class DirectoryService {
                 userId: me.id,
                 name: me.full_name,
                 username: me.username,
-                avatarUrl: me.avatar,
+                avatarUrl: me.avatar_url,
                 resolved: true,
             });
         }
@@ -83,29 +95,77 @@ export class DirectoryService {
         for (const result of results) {
             this.remember({
                 userId: result.id,
-                name: result.full_name,
-                username: result.username,
-                avatarUrl: result.avatar_url,
+                name: result.is_deleted ? DELETED_USER_LABEL : result.full_name,
+                username: result.is_deleted ? null : result.username,
+                avatarUrl: result.is_deleted ? null : result.avatar_url,
                 resolved: true,
+                deleted: result.is_deleted === true,
             });
         }
     }
 
+    /**
+     * Find people by username fragment, or one person by a whole phone number.
+     *
+     * Anything starting with `+` is a phone number, and a phone number must never travel in a URL,
+     * where server and proxy logs would keep it. So it goes in the body of the exact lookup, and a
+     * half-typed one is not sent anywhere.
+     */
     async search(query: string, limit = 10): Promise<UserSearchResult[]> {
-        const results = await firstValueFrom(this.chatApi.searchUsers(query, limit));
+        const results = query.trim().startsWith('+')
+            ? await this.searchByPhone(query)
+            : await firstValueFrom(this.chatApi.searchUsers(query, limit));
         this.rememberSearchResults(results);
         return results;
+    }
+
+    /** At most one result. Like the username search, it never offers the caller themselves. */
+    private async searchByPhone(query: string): Promise<UserSearchResult[]> {
+        const phone = query.replace(PHONE_SEPARATORS, '');
+        if (!PHONE_NUMBER.test(phone)) {
+            return [];
+        }
+
+        try {
+            const found = await firstValueFrom(this.chatApi.lookupUser(phone));
+            return this.isMe(found.id) ? [] : [found];
+        } catch (error) {
+            if (error instanceof HttpErrorResponse && error.status === 404) {
+                return [];
+            }
+            throw error;
+        }
     }
 
     /**
      * A private chat's title is the counterpart's display name, resolved server-side against the
      * contact alias. That makes it the one place a DM peer's name is reliably available.
      */
-    rememberPrivateChatPeer(userId: string, title: string | null, avatarUrl: string | null): void {
+    rememberPrivateChatPeer(userId: string, title: string | null, avatarUrl: string | null, deleted = false): void {
+        if (deleted) {
+            this.markDeleted(userId);
+            return;
+        }
         if (!title) {
             return;
         }
         this.remember({ userId, name: title, username: null, avatarUrl, resolved: true });
+    }
+
+    /** A user's account was deleted (a `chat_updated` push, or a flag on a fetched chat). */
+    markDeleted(userId: string): void {
+        this.remember({
+            userId,
+            name: DELETED_USER_LABEL,
+            username: null,
+            avatarUrl: null,
+            resolved: true,
+            deleted: true,
+        });
+    }
+
+    isDeleted(userId: string): boolean {
+        return this.known().get(userId)?.deleted === true;
     }
 
     /**
