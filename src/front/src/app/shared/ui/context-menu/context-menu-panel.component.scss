@@ -41,6 +41,10 @@
     &.is-danger {
         color: var(--danger);
 
+        .item-icon {
+            color: var(--danger);
+        }
+
         &:hover,
         &:focus {
             background: color-mix(in srgb, var(--danger) 12%, transparent);
@@ -65,6 +69,7 @@
     flex: none;
     width: 1.25rem;
     height: 1.25rem;
+    color: var(--muted-foreground);
 
     lucide-icon {
         width: 1rem;

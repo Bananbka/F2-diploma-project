@@ -24,6 +24,12 @@
         position: absolute;
         inset: -0.5rem;
         content: '';
+
+        // Its own ::after replaces the global one, which would reach --tap-target; this stays at 36px
+        // unless it is raised to match on touch.
+        @media (pointer: coarse) {
+            inset: calc((var(--tap-target) - 100%) / -2);
+        }
     }
 
     &:hover,

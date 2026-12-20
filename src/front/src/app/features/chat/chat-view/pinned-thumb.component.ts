@@ -62,11 +62,11 @@ const ICONS: Record<PinnedPreviewKind, LucideIconData> = {
                 alt=""
             />
         } @else if (decrypting()) {
-            <!-- Same 2rem square the picture will fill, so the bar does not move when it lands. -->
+            <!-- Same 1.375rem square the picture will fill, so the bar does not move when it lands. -->
             <app-skeleton
                 shape="rect"
-                width="2rem"
-                height="2rem"
+                width="1.375rem"
+                height="1.375rem"
             />
         } @else if (preview().kind !== 'text') {
             <lucide-icon
@@ -88,8 +88,8 @@ const ICONS: Record<PinnedPreviewKind, LucideIconData> = {
         }
 
         .thumb-img {
-            width: 2rem;
-            height: 2rem;
+            width: 1.375rem;
+            height: 1.375rem;
             border-radius: var(--radius-sm);
             object-fit: cover;
         }

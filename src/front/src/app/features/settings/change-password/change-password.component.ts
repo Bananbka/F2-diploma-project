@@ -3,9 +3,10 @@ import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, signa
 import { AbstractControl, FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Eye, EyeOff, LucideAngularModule, ShieldCheck } from 'lucide-angular';
 
+import { httpErrorCode, WrongPasswordError } from '../../../core/services/crypto-errors';
 import { SessionService } from '../../../core/services/session.service';
 import { formSnapshot } from '../../../shared/forms/form-signal';
-import { applyServerErrors, errorTextFor } from '../../../shared/forms/server-errors';
+import { applyServerErrors, errorTextFor, setServerError } from '../../../shared/forms/server-errors';
 import { HelpTipComponent } from '../../../shared/ui/help-tip/help-tip.component';
 import { SettingsService } from '../settings.service';
 
@@ -80,12 +81,18 @@ export class ChangePasswordComponent {
 
         try {
             await this.session.changePassword(oldPassword, newPassword);
+            // The typed passwords are spent: drop them, so they are not held in the form and the
+            // done state does not count as unsaved changes when Settings is closed.
+            this.form.reset();
             this.phase.set('done');
         } catch (error) {
             this.phase.set('input');
 
-            if (error instanceof HttpErrorResponse && error.status === 401) {
-                this.error.set('That is not your current password.');
+            if (
+                error instanceof WrongPasswordError ||
+                (error instanceof HttpErrorResponse && httpErrorCode(error) === 'INVALID_PASSWORD')
+            ) {
+                setServerError(this.form.controls.oldPassword, 'That is not your current password.');
                 return;
             }
 

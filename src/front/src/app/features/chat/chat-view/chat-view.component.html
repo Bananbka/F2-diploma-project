@@ -309,7 +309,6 @@
                 class="pinned-bar"
                 role="status"
             >
-                <lucide-icon [img]="pinIcon" />
                 <app-pinned-thumb
                     [preview]="previewOf(pinned.id)"
                     [chatId]="pinned.chatId"
@@ -320,7 +319,7 @@
                     [attr.aria-label]="'Pinned message: ' + previewOf(pinned.id).label + '. Go to message'"
                     (click)="jumpToPinned(pinned.id)"
                 >
-                    <span class="pinned-bar-label"> Pinned message{{ pinnedMessages().length > 1 ? 's' : '' }} </span>
+                    <span class="pinned-bar-label">Pinned{{ pinnedMessages().length > 1 ? " messages" : "" }}</span>
                     <span
                         class="pinned-bar-body"
                         [class.is-unreadable]="previewOf(pinned.id).kind === 'unreadable'"

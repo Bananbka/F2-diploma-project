@@ -42,6 +42,7 @@ import {
     RosterVerificationError,
     TrustChangedDuringPublishError,
     UnknownOwnDeviceError,
+    WrongPasswordError,
 } from './crypto-errors';
 import { KeyChangeStateService, ObservationSource } from './key-change-state.service';
 import { MAX_SKIPPED_AGE_MS, SkippedKeyStore } from './skipped-key-store.service';
@@ -489,11 +490,22 @@ export class KeyStoreService {
      * success response. Failing here instead costs nothing.
      */
     async rewrapBundleFor(published: OwnIdentity, oldPassword: string, newPassword: string): Promise<WrappedBundle> {
-        const opened = await unwrapPrivateBundle(
-            published.encrypted_private_bundle,
-            published.kdf_params as never,
-            oldPassword
-        );
+        let opened: Awaited<ReturnType<typeof unwrapPrivateBundle>>;
+        try {
+            opened = await unwrapPrivateBundle(
+                published.encrypted_private_bundle,
+                published.kdf_params as never,
+                oldPassword
+            );
+        } catch (error) {
+            // Only the AES-GCM tag check failing (WebCrypto reports it as an OperationError) means the
+            // password was wrong. Bad kdf parameters, an allocation failure or a corrupt bundle are
+            // faults and must not be reported to the user as a typo.
+            if (error instanceof DOMException && error.name === 'OperationError') {
+                throw new WrongPasswordError();
+            }
+            throw error;
+        }
 
         // `prekeyPrivate` and `prevPrekeyPrivate` carry through when present — dropping either here
         // would silently strand a rotated prekey (or its one-cycle grace window) the moment the

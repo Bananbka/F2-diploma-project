@@ -11,7 +11,7 @@
 >
     <form
         class="form"
-        (ngSubmit)="save()"
+        (submit)="$event.preventDefault(); save()"
     >
         <h3
             id="phone-title"

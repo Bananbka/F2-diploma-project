@@ -373,7 +373,6 @@ export class ChatViewComponent {
     readonly editIcon = Pencil;
     readonly forwardIcon = Forward;
     readonly trashIcon = Trash2;
-    readonly pinIcon = Pin;
     readonly pinOffIcon = PinOff;
 
     quotedName(message: DecryptedMessage): string {

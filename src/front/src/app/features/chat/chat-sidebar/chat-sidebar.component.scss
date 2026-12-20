@@ -175,7 +175,14 @@
 }
 
 .badge.is-warn {
-    @include ui.badge(var(--warn), var(--warn-surface), var(--warn-border));
+    @include ui.badge-kit(var(--warn));
+
+    padding: 0.125rem 0.4375rem;
+    font-size: 0.6875rem;
+
+    @media (max-width: 48rem), (pointer: coarse) {
+        font-size: 11px;
+    }
 
     lucide-icon {
         width: 0.625rem;
@@ -187,6 +194,11 @@
     flex-shrink: 0;
     color: var(--muted-foreground);
     font-size: 0.6875rem;
+
+    /* 0.6875rem is 10.3px at the 15px root: under the 11px floor for text read at arm's length. */
+    @media (max-width: 48rem), (pointer: coarse) {
+        font-size: 11px;
+    }
 }
 
 .mute-icon {

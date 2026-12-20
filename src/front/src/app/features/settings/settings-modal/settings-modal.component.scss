@@ -110,7 +110,7 @@
 
     &.is-active {
         background: color-mix(in srgb, var(--primary) 15%, transparent);
-        color: var(--primary);
+        color: var(--link);
         font-weight: 500;
     }
 

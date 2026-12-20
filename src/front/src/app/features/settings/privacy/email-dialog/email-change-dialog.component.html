@@ -12,7 +12,7 @@
     @if (step() === 1) {
         <form
             class="form"
-            (ngSubmit)="sendCode()"
+            (submit)="$event.preventDefault(); sendCode()"
         >
             <span class="step">Change email · step 1 of 2</span>
             <h3
@@ -78,7 +78,7 @@
     } @else {
         <form
             class="form"
-            (ngSubmit)="confirm()"
+            (submit)="$event.preventDefault(); confirm()"
         >
             <span class="step">Change email · step 2 of 2</span>
             <h3
